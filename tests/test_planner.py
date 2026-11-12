@@ -271,7 +271,7 @@ class TestPlan:
     def test_plan_target_size_respected(self, skip_if_no_ffprobe, sample_video_path):
         profile = find_profile_by_id(DEFAULT_PROFILES, PROFILE_ID_DISCORD_NITRO)
         p = plan(str(sample_video_path), profile)
-        assert p.target_size == 500 * 1024 * 1024
+        assert p.target_size == profile.target_size_bytes
 
     def test_plan_audio_bitrate_zero_when_no_audio(self, skip_if_no_ffprobe, sample_video_path):
         profile = find_profile_by_id(DEFAULT_PROFILES, PROFILE_ID_DISCORD_FREE)

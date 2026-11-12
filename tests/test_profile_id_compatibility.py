@@ -196,3 +196,32 @@ def test_backup_restore_preserves_colliding_profile_selections(tmp_path):
     assert preserved.profile_id != "discord-free"
     assert settings["default_profile_id"] == preserved.profile_id
     assert settings["pinned_profile_ids"] == ["discord-free", preserved.profile_id]
+
+
+def _saved_nitro(**changes):
+    # the Nitro preset as Tuck saved it before Discord raised Nitro to 1 GB
+    data = find_profile_by_id(DEFAULT_PROFILES, "discord-500mb").to_dict()
+    data.update(name="Discord Nitro - 500MB", target_size_bytes=500 * 1024 * 1024)
+    data.update(changes)
+    return data
+
+
+def test_discord_nitro_preset_is_one_gigabyte():
+    profile = find_profile_by_id(DEFAULT_PROFILES, "discord-500mb")
+    assert profile.name == "Discord Nitro - 1GB"
+    assert profile.target_size_bytes == 1024 * 1024 * 1024
+
+
+@pytest.mark.parametrize("schema_version", [6, 7])
+def test_saved_nitro_preset_follows_discord_to_one_gigabyte(schema_version):
+    profile = Profile.from_dict(_saved_nitro(schema_version=schema_version))
+    assert profile.profile_id == "discord-500mb"
+    assert profile.name == "Discord Nitro - 1GB"
+    assert profile.target_size_bytes == 1024 * 1024 * 1024
+
+
+def test_renamed_or_resized_nitro_preset_stays_as_saved():
+    renamed = Profile.from_dict(_saved_nitro(name="Big uploads"))
+    assert (renamed.name, renamed.target_size_bytes) == ("Big uploads", 500 * 1024 * 1024)
+    resized = Profile.from_dict(_saved_nitro(target_size_bytes=400 * 1024 * 1024))
+    assert (resized.name, resized.target_size_bytes) == ("Discord Nitro - 500MB", 400 * 1024 * 1024)

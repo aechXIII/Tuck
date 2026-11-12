@@ -765,6 +765,7 @@ _OLD_NAME_MAP = {
     "Discord Nitro Basic - 50MB": "discord-50mb",
     "Discord Nitro (500 MB)": "discord-500mb",
     "Discord Nitro - 500MB": "discord-500mb",
+    "Discord Nitro - 1GB": "discord-500mb",
     "Discord Nitro (100 MB)": "discord-50mb",
     "Custom": PROFILE_ID_DISCORD_FREE,
     "discord-10mb": PROFILE_ID_DISCORD_FREE,

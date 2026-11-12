@@ -531,7 +531,7 @@ class TestProfile:
         basic = find_profile_by_id(DEFAULT_PROFILES, PROFILE_ID_DISCORD_NITRO_BASIC)
         assert basic.target_size_bytes == 50 * 1024 * 1024
         nitro = find_profile_by_id(DEFAULT_PROFILES, PROFILE_ID_DISCORD_NITRO)
-        assert nitro.target_size_bytes == 500 * 1024 * 1024
+        assert nitro.target_size_bytes == 1024 * 1024 * 1024
 
     def test_find_profile_by_id(self):
         found = find_profile_by_id(DEFAULT_PROFILES, PROFILE_ID_DISCORD_FREE)

@@ -227,7 +227,8 @@ BUILTIN_PROFILE_IDS: frozenset[str] = frozenset(
 
 DISCORD_FREE_LIMIT = 20 * 1024 * 1024
 DISCORD_NITRO_BASIC_LIMIT = 50 * 1024 * 1024
-DISCORD_NITRO_LIMIT = 500 * 1024 * 1024
+# Discord raised Nitro from 500 MB to 1 GB in October 2026 (its Nitro page lists "1 GB uploads")
+DISCORD_NITRO_LIMIT = 1024 * 1024 * 1024
 MIN_TARGET_SIZE_BYTES = 2 * 1024 * 1024
 MIN_SEGMENT_DURATION = 0.05
 
@@ -1531,6 +1532,7 @@ class Profile:
         if source_schema_version < PROFILE_SCHEMA_VERSION:
             merged = _migrate_builtin_profile_defaults(merged, source_schema_version)
             merged["schema_version"] = PROFILE_SCHEMA_VERSION
+        merged = _follow_discord_nitro(merged)
         _validate_profile_dict(merged)
         transform_data = merged.get("transform_intent")
         return cls(
@@ -1703,7 +1705,7 @@ DEFAULT_PROFILES: list[Profile] = [
     ),
     Profile(
         profile_id=PROFILE_ID_DISCORD_NITRO,
-        name="Discord Nitro - 500MB",
+        name="Discord Nitro - 1GB",
         target_size_bytes=DISCORD_NITRO_LIMIT,
         resolution_mode=RES_MODE_SOURCE,
         max_width=3840,
@@ -1954,6 +1956,21 @@ _LEGACY_UPSCALE_SIZES: dict[str, tuple[str, int, int, int, str]] = {
     PROFILE_ID_1440P_UPSCALE: ("1440p Upscale (2560x1440)", 2560, 1440, 1440, "1440p Upscale"),
     PROFILE_ID_4K_UPSCALE: ("4K Upscale (3840x2160)", 3840, 2160, 2160, "4K Upscale"),
 }
+
+
+def _follow_discord_nitro(data: dict[str, Any]) -> dict[str, Any]:
+    """The saved Nitro preset follows Discord to 1 GB while it still has the old name and size.
+
+    It isn't tied to a schema version, because 0.7.x saved it at the current one. A preset that
+    was renamed or resized is the user's own and stays as it is.
+    """
+    if (
+        data.get("profile_id") != PROFILE_ID_DISCORD_NITRO
+        or data.get("name") != "Discord Nitro - 500MB"
+        or data.get("target_size_bytes") != 500 * 1024 * 1024
+    ):
+        return data
+    return {**data, "name": "Discord Nitro - 1GB", "target_size_bytes": DISCORD_NITRO_LIMIT}
 
 
 def _migrate_builtin_profile_defaults(
