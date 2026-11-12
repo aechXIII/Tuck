@@ -17,7 +17,7 @@ import type {
 } from "./types.ts";
 
 type MethodResult<K extends keyof BackendClient> = Awaited<
-  ReturnType<BackendClient[K]>
+  ReturnType<NonNullable<BackendClient[K]>>
 >;
 
 export type FakeBackendResponses = {
@@ -740,10 +740,10 @@ class DeterministicFakeBackend implements BackendClient {
     return this.#record("restartTuck", [], this.#responses.restartTuck ?? success({}));
   }
 
-  notifyWhenUnfocused(title: string, body: string) {
+  notifyWhenUnfocused(title: string, body: string, exportId?: string) {
     return this.#record(
       "notifyWhenUnfocused",
-      [title, body],
+      exportId ? [title, body, exportId] : [title, body],
       this.#responses.notifyWhenUnfocused ?? success({ shown: false }),
     );
   }

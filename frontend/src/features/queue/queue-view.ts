@@ -1,4 +1,5 @@
 import type { TaskbarProgressState } from "../../backend/types.ts";
+import { formatBytes } from "../editor/format.ts";
 
 // the states tuck/models QueueState sends; anything else is treated as unknown
 export const QUEUE_ITEM_STATES = ["pending", "running", "completed", "failed", "cancelled", "paused"] as const;
@@ -221,13 +222,22 @@ export function batchSummary(
   return { message: "Exports finished.", kind: "ok", failedIds };
 }
 
+export interface FinishedNotification {
+  readonly title: string;
+  readonly body: string;
+  /** one finished video: its notification can copy the file or show it in its folder */
+  readonly export?: { readonly id: string; readonly path: string };
+}
+
 /** What the system notification says when a batch finishes. */
 export function finishedNotification(
   items: readonly QueueItem[],
   batchIds: Readonly<Record<string, true>>,
-): { readonly title: string; readonly body: string } | null {
+  sourceSize: (path: string) => number = () => 0,
+): FinishedNotification | null {
   const batch = items.filter((item) => item.id && batchIds[item.id]);
-  const saved = batch.filter((item) => item.state === "completed").length;
+  const done = batch.filter((item) => item.state === "completed");
+  const saved = done.length;
   const failed = batch.filter((item) => item.state === "failed").length;
   const videos = (count: number): string => `${count} ${count === 1 ? "video" : "videos"}`;
   if (failed) {
@@ -238,6 +248,20 @@ export function finishedNotification(
   }
   // a batch that was cancelled has nothing to report
   if (!saved) return null;
+  const only = done.length === 1 ? done[0] : undefined;
+  if (only?.id && only.result_path) {
+    const name = only.result_path.split(/[\\/]/).pop() || only.result_path;
+    const to = Number(only.result_size) || 0;
+    // a GIF's size is its own, not a saving on the video
+    const from = only.gif !== true && only.source_path ? sourceSize(only.source_path) : 0;
+    const size = to && from ? `${formatBytes(to)}, was ${formatBytes(from)}` : to ? formatBytes(to) : "";
+    return {
+      title: "Export finished",
+      // the file on one line and its size on the next, as the shell lays them out
+      body: size ? `${name}\n${size}` : name,
+      export: { id: only.id, path: only.result_path },
+    };
+  }
   return { title: "Exports finished", body: `${videos(saved)} saved.` };
 }
 

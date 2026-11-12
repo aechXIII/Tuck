@@ -8,6 +8,7 @@ export interface FakeBackendCall extends BackendCall {}
 declare global {
   interface Window {
     __tuckReleaseHeld?: (method: string, value?: unknown) => void;
+    __tuckNotificationAction?: (action: unknown) => void;
   }
 }
 
@@ -85,6 +86,8 @@ export async function installFakeBackend(
     ({ holdMethods, queueStateAfterEnqueue, responseSequences, responses, startup, timelineSprites }) => {
       const calls: BackendCall[] = [];
       const held = new Map<string, Array<(value: unknown) => void>>();
+      const notificationListeners = new Set<(action: unknown) => void>();
+      window.__tuckNotificationAction = (action) => notificationListeners.forEach((listener) => listener(action));
       let hasEnqueuedWork = false;
       const clone = (value: unknown): unknown =>
         value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -269,8 +272,13 @@ export async function installFakeBackend(
           return { ok: true, value: { ...hardwarePlayback } };
         },
         restartTuck: () => respond("restartTuck", []),
-        notifyWhenUnfocused: (title: string, body: string) =>
-          respond("notifyWhenUnfocused", [title, body]),
+        notifyWhenUnfocused: (title: string, body: string, exportId?: string) =>
+          respond("notifyWhenUnfocused", exportId ? [title, body, exportId] : [title, body]),
+        // a test presses a notification button through window.__tuckNotificationAction
+        onNotificationAction: (listener: (action: unknown) => void) => {
+          notificationListeners.add(listener);
+          return () => notificationListeners.delete(listener);
+        },
         setTaskbarProgress: (state: string, progress: number | null, flash: boolean) =>
           respond("setTaskbarProgress", [state, progress, flash]),
       };

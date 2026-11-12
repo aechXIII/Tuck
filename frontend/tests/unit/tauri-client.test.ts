@@ -514,6 +514,56 @@ test("interface size and notifications are native commands", async () => {
   assert.equal(!result.ok && result.error.code, "INVALID_REQUEST");
 });
 
+test("a finished export's notification names it, and only its buttons come back from the shell", async () => {
+  const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+  const handlers: Array<(payload: unknown) => void> = [];
+  let stopped = 0;
+  const client = createTauriBackendClient(
+    async (command, args) => {
+      calls.push({ command, args });
+      return true;
+    },
+    async (event, handler) => {
+      assert.equal(event, "notification-action");
+      handlers.push(handler);
+      return () => {
+        stopped += 1;
+      };
+    },
+  );
+  await client.notifyWhenUnfocused("Export finished", "Clip_tucked.mp4\n9.8 MB, was 289.8 MB", "3f2a9c1b7d40");
+  assert.deepEqual(calls, [{
+    command: "notify_when_unfocused",
+    args: { title: "Export finished", body: "Clip_tucked.mp4\n9.8 MB, was 289.8 MB", exportId: "3f2a9c1b7d40" },
+  }]);
+
+  const heard: unknown[] = [];
+  const stop = client.onNotificationAction?.((action) => heard.push(action));
+  await Promise.resolve();
+  handlers[0]?.({ action: "copy-file", exportId: "3f2a9c1b7d40" });
+  handlers[0]?.({ action: "show-in-folder", exportId: "3f2a9c1b7d40" });
+  // anything else the event might carry is dropped before the queue sees it
+  handlers[0]?.({ action: "delete", exportId: "3f2a9c1b7d40" });
+  handlers[0]?.({ action: "copy-file", exportId: "" });
+  handlers[0]?.("copy-file");
+  assert.deepEqual(heard, [
+    { action: "copy-file", exportId: "3f2a9c1b7d40" },
+    { action: "show-in-folder", exportId: "3f2a9c1b7d40" },
+  ]);
+  stop?.();
+  assert.equal(stopped, 1);
+  handlers[0]?.({ action: "copy-file", exportId: "3f2a9c1b7d40" });
+  assert.equal(heard.length, 2);
+
+  // stopping before the shell has answered still stops it once it does
+  const early = client.onNotificationAction?.(() => assert.fail("stopped before it started"));
+  early?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  handlers[1]?.({ action: "copy-file", exportId: "3f2a9c1b7d40" });
+  assert.equal(stopped, 2);
+});
+
 test("update checks and download progress are validated at the native boundary", async () => {
   const replies: Record<string, unknown> = {
     check_for_updates: { available: true, version: "0.6.0", notes: "Faster startup" },

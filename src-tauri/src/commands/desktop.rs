@@ -1,9 +1,8 @@
 use std::sync::{Mutex, PoisonError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{LogicalSize, UserAttentionType};
-use tauri_plugin_notification::NotificationExt;
+use tauri::{Emitter, LogicalSize, UserAttentionType};
 
 use crate::backend::protocol::PublicBackendError;
 
@@ -16,6 +15,23 @@ static WINDOW_MIN_SIZE: Mutex<(f64, f64)> = Mutex::new((MIN_LAYOUT_WIDTH, MIN_LA
 
 const MAX_NOTIFICATION_TITLE: usize = 120;
 const MAX_NOTIFICATION_BODY: usize = 400;
+const MAX_EXPORT_ID: usize = 64;
+
+/// A finished export's notification buttons, as the action id sent back to the page and the label.
+const EXPORT_ACTIONS: [(&str, &str); 2] = [
+    ("copy-file", "Copy file"),
+    ("show-in-folder", "Show in folder"),
+];
+const NOTIFICATION_ACTION_EVENT: &str = "notification-action";
+
+/// A button pressed on a finished export's notification. The page does the rest, as it does for
+/// its own Copy file and Show in folder, so the file and its checks stay where they are.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct NotificationAction {
+    action: &'static str,
+    export_id: String,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -126,41 +142,187 @@ fn place_caption_overlay(window: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn place_caption_overlay(_window: &tauri::WebviewWindow) {}
 
-fn validate_notification(title: &str, body: &str) -> Result<(), PublicBackendError> {
-    let invalid = |text: &str, max: usize| {
-        text.trim().is_empty() || text.chars().count() > max || text.chars().any(char::is_control)
+fn validate_notification(
+    title: &str,
+    body: &str,
+    export_id: Option<&str>,
+) -> Result<(), PublicBackendError> {
+    let invalid = |text: &str, max: usize, lines: usize| {
+        text.trim().is_empty()
+            || text.chars().count() > max
+            || text.chars().any(|c| c.is_control() && c != '\n')
+            || text.lines().count() > lines
+            || text.lines().any(|line| line.trim().is_empty())
     };
-    if invalid(title, MAX_NOTIFICATION_TITLE)
-        || (!body.is_empty() && invalid(body, MAX_NOTIFICATION_BODY))
+    // a body may name the file on one line and its size on the next
+    if invalid(title, MAX_NOTIFICATION_TITLE, 1)
+        || (!body.is_empty() && invalid(body, MAX_NOTIFICATION_BODY, 2))
     {
         return Err(PublicBackendError::new(
             "INVALID_REQUEST",
             "The notification text is empty, too long, or has control characters.",
         ));
     }
+    if export_id.is_some_and(|id| {
+        id.is_empty()
+            || id.len() > MAX_EXPORT_ID
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }) {
+        return Err(PublicBackendError::new(
+            "INVALID_REQUEST",
+            "The notification names an export Tuck doesn't know.",
+        ));
+    }
     Ok(())
 }
 
 /// Shows a system notification, but only while Tuck isn't the focused window; when it is, the
-/// queue's own status already says the same thing. Returns whether one was shown.
+/// queue's own status already says the same thing. Returns whether one was asked for. With an
+/// export, the notification has Copy file and Show in folder, which come back to the page as
+/// a `notification-action` event.
 #[tauri::command]
 pub fn notify_when_unfocused(
     window: tauri::WebviewWindow,
     title: String,
     body: String,
+    export_id: Option<String>,
 ) -> Result<bool, PublicBackendError> {
-    validate_notification(&title, &body)?;
+    validate_notification(&title, &body, export_id.as_deref())?;
     if window.is_focused().unwrap_or(false) {
         return Ok(false);
     }
-    let mut notification = window.notification().builder().title(title);
-    if !body.is_empty() {
-        notification = notification.body(body);
-    }
-    notification.show().map_err(|_| {
-        PublicBackendError::new("INTERNAL_ERROR", "Could not show the notification.")
-    })?;
+    let notification = system_notification(&window, &title, &body, export_id.is_some());
+    // showing it talks to the notification server, and waiting for a click lasts as long as the
+    // notification, so neither runs on the thread that called
+    std::thread::Builder::new()
+        .name("notification".into())
+        .spawn(move || show_and_wait(notification, &window, export_id.as_deref()))
+        .map_err(|_| {
+            PublicBackendError::new("INTERNAL_ERROR", "Could not show the notification.")
+        })?;
     Ok(true)
+}
+
+fn system_notification(
+    window: &tauri::WebviewWindow,
+    title: &str,
+    body: &str,
+    export_buttons: bool,
+) -> notify_rust::Notification {
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(title);
+    // a Windows toast has a title and two lines under it, and only the second of those is the body
+    #[cfg(windows)]
+    match body.split_once('\n') {
+        Some((first, second)) => {
+            notification.subtitle(first).body(second);
+        }
+        None => {
+            notification.body(body);
+        }
+    }
+    #[cfg(not(windows))]
+    notification.body(body);
+    notification.auto_icon();
+    if export_buttons {
+        for (id, label) in EXPORT_ACTIONS {
+            notification.action(id, label);
+        }
+    }
+    // Windows shows a toast only for an app id it knows, which the installer registers; a build
+    // run from its target folder keeps notify-rust's default instead
+    #[cfg(windows)]
+    if installed_build() {
+        notification.app_id(&tauri::Manager::config(window).identifier);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    notification
+}
+
+#[cfg(windows)]
+fn installed_build() -> bool {
+    let Ok(exe) = tauri::utils::platform::current_exe() else {
+        return false;
+    };
+    let Some(folder) = exe.parent() else {
+        return false;
+    };
+    !["debug", "release"].iter().any(|profile| {
+        folder.file_name().is_some_and(|name| name == *profile)
+            && folder
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .is_some_and(|name| name == "target")
+    })
+}
+
+/// The action a pressed button stands for, only for a notification that had the buttons.
+fn export_action(action: &str, export_id: Option<&str>) -> Option<NotificationAction> {
+    let export_id = export_id?;
+    let (action, _) = EXPORT_ACTIONS.into_iter().find(|(id, _)| *id == action)?;
+    Some(NotificationAction {
+        action,
+        export_id: export_id.to_owned(),
+    })
+}
+
+fn send_action(window: &tauri::WebviewWindow, action: &str, export_id: Option<&str>) {
+    let Some(action) = export_action(action, export_id) else {
+        return;
+    };
+    if let Err(error) = window.emit(NOTIFICATION_ACTION_EVENT, action) {
+        eprintln!("could not pass on the notification button: {error}");
+    }
+}
+
+// Windows reports a click only while the toast is on screen; once it has gone to the Action
+// Center, the wait is over
+#[cfg(windows)]
+fn show_and_wait(
+    notification: notify_rust::Notification,
+    window: &tauri::WebviewWindow,
+    export_id: Option<&str>,
+) {
+    let handle = match notification.show() {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("could not show the notification: {error}");
+            return;
+        }
+    };
+    let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+        match response {
+            // a click on the toast itself brings Tuck forward
+            notify_rust::NotificationResponse::Default => {
+                crate::commands::startup::bring_forward(window);
+            }
+            notify_rust::NotificationResponse::Action(action) => {
+                send_action(window, action, export_id);
+            }
+            _ => {}
+        }
+    });
+}
+
+// the wait keeps the connection that sent the notification open, since GNOME takes a notification
+// down once that connection closes; a server without buttons shows the text alone
+#[cfg(not(windows))]
+fn show_and_wait(
+    notification: notify_rust::Notification,
+    window: &tauri::WebviewWindow,
+    export_id: Option<&str>,
+) {
+    let handle = match notification.show() {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("could not show the notification: {error}");
+            return;
+        }
+    };
+    handle.wait_for_action(|action| send_action(window, action, export_id));
 }
 
 /// What the taskbar button shows for the export queue.
@@ -262,12 +424,61 @@ mod tests {
 
     #[test]
     fn notification_text_is_checked() {
-        assert!(validate_notification("Exports finished", "3 videos saved").is_ok());
-        assert!(validate_notification("Exports finished", "").is_ok());
-        assert!(validate_notification("", "body").is_err());
-        assert!(validate_notification("   ", "body").is_err());
-        assert!(validate_notification("Title\u{0007}", "body").is_err());
-        assert!(validate_notification("Title", &"a".repeat(MAX_NOTIFICATION_BODY + 1)).is_err());
+        assert!(validate_notification("Exports finished", "3 videos saved", None).is_ok());
+        assert!(validate_notification("Exports finished", "", None).is_ok());
+        assert!(validate_notification("", "body", None).is_err());
+        assert!(validate_notification("   ", "body", None).is_err());
+        assert!(validate_notification("Title\u{0007}", "body", None).is_err());
+        assert!(
+            validate_notification("Title", &"a".repeat(MAX_NOTIFICATION_BODY + 1), None).is_err()
+        );
+    }
+
+    #[test]
+    fn a_finished_export_names_its_file_and_size_on_two_lines() {
+        let body = "Clip_tucked.mp4\n9.8 MB, was 289.8 MB";
+        assert!(validate_notification("Export finished", body, Some("3f2a9c1b7d40")).is_ok());
+        assert!(validate_notification("Export\nfinished", "body", None).is_err());
+        assert!(validate_notification("Title", "one\ntwo\nthree", None).is_err());
+        assert!(validate_notification("Title", "one\n\ntwo", None).is_err());
+        assert!(validate_notification("Title", "one\r\ntwo", None).is_err());
+    }
+
+    #[test]
+    fn only_a_plain_export_id_gets_buttons() {
+        assert!(validate_notification("Title", "body", Some("3f2a9c1b7d40")).is_ok());
+        assert!(validate_notification("Title", "body", Some("")).is_err());
+        assert!(validate_notification("Title", "body", Some("../x")).is_err());
+        assert!(validate_notification("Title", "body", Some("a b")).is_err());
+        assert!(
+            validate_notification("Title", "body", Some(&"a".repeat(MAX_EXPORT_ID + 1))).is_err()
+        );
+    }
+
+    #[test]
+    fn a_pressed_button_becomes_the_page_action_for_its_export() {
+        assert_eq!(
+            export_action("copy-file", Some("3f2a9c1b7d40")),
+            Some(NotificationAction {
+                action: "copy-file",
+                export_id: "3f2a9c1b7d40".to_owned()
+            })
+        );
+        assert_eq!(
+            export_action("show-in-folder", Some("3f2a9c1b7d40")).map(|action| action.action),
+            Some("show-in-folder")
+        );
+        // a click on the notification itself, a close, and buttons nobody offered do nothing
+        assert_eq!(export_action("default", Some("3f2a9c1b7d40")), None);
+        assert_eq!(export_action("__closed", Some("3f2a9c1b7d40")), None);
+        assert_eq!(export_action("delete", Some("3f2a9c1b7d40")), None);
+        assert_eq!(export_action("copy-file", None), None);
+        let payload =
+            serde_json::to_value(export_action("copy-file", Some("abc")).unwrap()).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({ "action": "copy-file", "exportId": "abc" })
+        );
     }
 
     #[test]

@@ -282,6 +282,32 @@ test("the finished notification counts only the batch that just ran", () => {
   assert.equal(finishedNotification([...items, { id: "d", state: "cancelled" }], { d: true }), null);
 });
 
+test("one finished video names its file and size, and offers its buttons", () => {
+  const sizes: Record<string, number> = { "C:\\videos\\Clip.mp4": 289.8 * 1024 * 1024 };
+  const size = (path: string): number => sizes[path] ?? 0;
+  const done: QueueItem = {
+    id: "3f2a9c1b7d40", state: "completed", source_path: "C:\\videos\\Clip.mp4",
+    result_path: "C:\\videos\\Clip_tucked.mp4", result_size: 9.8 * 1024 * 1024,
+  };
+  assert.deepEqual(finishedNotification([done], { "3f2a9c1b7d40": true }, size), {
+    title: "Export finished",
+    body: "Clip_tucked.mp4\n9.8 MB, was 289.8 MB",
+    export: { id: "3f2a9c1b7d40", path: "C:\\videos\\Clip_tucked.mp4" },
+  });
+  // a GIF's size is its own, and a source Tuck can't size leaves the size alone
+  const gif = { ...done, gif: true, result_path: "/home/me/Clip.gif", result_size: 2.5 * 1024 * 1024 };
+  assert.equal(finishedNotification([gif], { "3f2a9c1b7d40": true }, size)?.body, "Clip.gif\n2.5 MB");
+  assert.equal(finishedNotification([{ ...done, result_size: 0 }], { "3f2a9c1b7d40": true }, size)?.body, "Clip_tucked.mp4");
+  // with a failure, or two videos, it stays a count with no buttons
+  const failed: QueueItem = { id: "f", state: "failed" };
+  assert.equal(finishedNotification([done, failed], { "3f2a9c1b7d40": true, f: true }, size)?.export, undefined);
+  const second: QueueItem = { ...done, id: "b" };
+  assert.deepEqual(finishedNotification([done, second], { "3f2a9c1b7d40": true, b: true }, size), {
+    title: "Exports finished",
+    body: "2 videos saved.",
+  });
+});
+
 test("playback speed steps through the list and stops at both ends", () => {
   assert.equal(nextPlaybackSpeed(1, 1), 1.5);
   assert.equal(nextPlaybackSpeed(1, -1), 0.5);

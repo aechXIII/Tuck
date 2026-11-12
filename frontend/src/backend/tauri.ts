@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import { backendFailure, errorMessage, isBackendError } from "./errors.ts";
 import { isCutAnalysisPayload, isCutCancellation, isCutPlanPayload } from "./cutting-types.ts";
@@ -38,6 +39,7 @@ import type {
   LutHistoryClearedPayload,
   JsonObject,
   JsonValue,
+  NotificationAction,
   NotificationResult,
   PathSelection,
   PlanRequest,
@@ -60,6 +62,19 @@ export type TauriInvoke = (
   command: string,
   args: Readonly<Record<string, unknown>>,
 ) => Promise<unknown>;
+
+/** Listens for an event the shell sends; resolves to the function that stops listening. */
+export type TauriListen = (event: string, handler: (payload: unknown) => void) => Promise<() => void>;
+
+const NOTIFICATION_ACTION_EVENT = "notification-action";
+
+function notificationAction(payload: unknown): NotificationAction | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const action: unknown = Reflect.get(payload, "action");
+  const exportId: unknown = Reflect.get(payload, "exportId");
+  if ((action !== "copy-file" && action !== "show-in-folder") || typeof exportId !== "string" || !exportId) return null;
+  return { action, exportId };
+}
 
 export interface TauriBackendClient extends BackendClient {
   health(): Promise<BackendResult<JsonObject>>;
@@ -359,10 +374,12 @@ function normalizeBridgeResult<T>(
 
 class TauriTransport implements TauriBackendClient {
   readonly #invoke: TauriInvoke;
+  readonly #listen: TauriListen;
   readonly #fatalListeners = new Set<(error: BackendError) => void>();
 
-  constructor(invokeCommand: TauriInvoke) {
+  constructor(invokeCommand: TauriInvoke, listenEvent: TauriListen) {
     this.#invoke = invokeCommand;
+    this.#listen = listenEvent;
   }
 
   async #request<T>(
@@ -1168,14 +1185,31 @@ class TauriTransport implements TauriBackendClient {
     }
   }
 
-  async notifyWhenUnfocused(title: string, body: string): Promise<BackendResult<NotificationResult>> {
+  async notifyWhenUnfocused(title: string, body: string, exportId?: string): Promise<BackendResult<NotificationResult>> {
     try {
-      const shown = (await this.#invoke("notify_when_unfocused", { title, body })) === true;
+      const args = exportId ? { title, body, exportId } : { title, body };
+      const shown = (await this.#invoke("notify_when_unfocused", args)) === true;
       return { ok: true, value: { shown } };
     } catch (error) {
       if (isBackendError(error)) return { ok: false, error };
       return backendFailure("TAURI_INVOKE_FAILED", errorMessage(error, "Could not show the notification"), { method: "notifyWhenUnfocused" });
     }
+  }
+
+  onNotificationAction(listener: (action: NotificationAction) => void): () => void {
+    let stop: (() => void) | null = null;
+    let stopped = false;
+    void this.#listen(NOTIFICATION_ACTION_EVENT, (payload) => {
+      const action = notificationAction(payload);
+      if (action && !stopped) listener(action);
+    }).then((unlisten) => {
+      if (stopped) unlisten();
+      else stop = unlisten;
+    }, () => undefined);
+    return () => {
+      stopped = true;
+      stop?.();
+    };
   }
 
   async setTaskbarProgress(state: TaskbarProgressState, progress: number | null, flash: boolean): Promise<BackendResult<EmptyPayload>> {
@@ -1209,8 +1243,12 @@ class TauriTransport implements TauriBackendClient {
   }
 }
 
-export function createTauriBackendClient(invokeCommand: TauriInvoke): TauriBackendClient {
-  return new TauriTransport(invokeCommand);
+export function createTauriBackendClient(
+  invokeCommand: TauriInvoke,
+  // tests that never hear from the shell need no listener
+  listenEvent: TauriListen = async () => () => undefined,
+): TauriBackendClient {
+  return new TauriTransport(invokeCommand, listenEvent);
 }
 
 export function hasTauriInvoke(host: unknown): boolean {
@@ -1225,6 +1263,9 @@ export function hasTauriInvoke(host: unknown): boolean {
 
 export function createTauriBackendClientFromWindow(host: unknown): TauriBackendClient | undefined {
   return hasTauriInvoke(host)
-    ? createTauriBackendClient((command, arguments_) => invoke(command, arguments_))
+    ? createTauriBackendClient(
+      (command, arguments_) => invoke(command, arguments_),
+      (event, handler) => listen<unknown>(event, (message) => handler(message.payload)),
+    )
     : undefined;
 }

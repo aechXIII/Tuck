@@ -1,4 +1,4 @@
-import type { BackendClient, BackendResult, JsonObject, QueuedIdsPayload } from "../../backend/types.ts";
+import type { BackendClient, BackendResult, JsonObject, NotificationAction, QueuedIdsPayload } from "../../backend/types.ts";
 import { SegmentEditing } from "../timeline/segments.ts";
 import { legacyBackendResult } from "../editor/backend-compat.ts";
 import { formatBytes, formatTarget, formatTime, withReason } from "../editor/format.ts";
@@ -26,6 +26,7 @@ import {
   watchExports,
   singleExportsDone,
   type ExportRow,
+  type FinishedNotification,
   type QueueItem,
   type QueueViewState,
   type TaskbarProgress,
@@ -855,9 +856,9 @@ export function installQueue(deps: QueueDeps): QueueApi {
           removeVideos = videosToRemoveAfterExport(items, previous.activeItemIds, watchedExports, deps.editCount);
         }
         if (session.appSettings.notify_when_done !== false) {
-          const note = finishedNotification(items, previous.activeItemIds);
+          const note = finishedNotification(items, previous.activeItemIds, sourceSize);
           // the system notification only shows while Tuck is in the background
-          if (note) void client().notifyWhenUnfocused(note.title, note.body);
+          if (note) void notifyFinished(note);
         }
       }
       if (queueView.outputToOpen && session.appSettings.open_output_folder_after_queue) {
@@ -948,10 +949,42 @@ export function installQueue(deps: QueueDeps): QueueApi {
   async function copyResult(itemId: string): Promise<void> {
     const item = queueItemsById[itemId];
     if (item?.state !== "completed" || !item.result_path) return;
-    const path = item.result_path;
+    await copyExportFile(itemId, item.result_path);
+  }
+
+  async function copyExportFile(itemId: string, path: string): Promise<void> {
     const result = await fileCopy.copy(itemId, path);
     if (result === "copied") toast("File copied to clipboard.", "ok");
     else if (result === "error") toast(fileCopy.state(itemId, path).error, "err");
+  }
+
+  // a notification's buttons can be pressed after its export left the list (Clear finished, or
+  // the setting that clears it), so the file each one named is kept here
+  const notifiedFiles = new Map<string, string>();
+  let hearingNotifications = false;
+
+  async function notifyFinished(note: FinishedNotification): Promise<void> {
+    if (note.export) {
+      notifiedFiles.set(note.export.id, note.export.path);
+      // only the last few notifications can still be on screen
+      while (notifiedFiles.size > 20) {
+        const oldest = notifiedFiles.keys().next();
+        if (oldest.done) break;
+        notifiedFiles.delete(oldest.value);
+      }
+      if (!hearingNotifications) {
+        hearingNotifications = true;
+        client().onNotificationAction?.(notificationAction);
+      }
+    }
+    await client().notifyWhenUnfocused(note.title, note.body, note.export?.id);
+  }
+
+  function notificationAction({ action, exportId }: NotificationAction): void {
+    const path = notifiedFiles.get(exportId);
+    if (!path) return;
+    if (action === "copy-file") void copyExportFile(exportId, path);
+    else void openResult(path);
   }
 
   async function copyResults(itemIds: readonly string[]): Promise<void> {

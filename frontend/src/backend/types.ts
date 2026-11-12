@@ -116,6 +116,12 @@ export interface NotificationResult extends JsonObject {
   readonly shown: boolean;
 }
 
+/** A button pressed on a finished export's system notification. */
+export interface NotificationAction {
+  readonly action: "copy-file" | "show-in-folder";
+  readonly exportId: string;
+}
+
 export interface Profile extends JsonObject {
   readonly name?: string;
   readonly profile_id?: string;
@@ -333,7 +339,10 @@ export interface NativeBackendClient {
   setHardwarePlayback(on: boolean): Promise<BackendResult<HardwarePlayback>>;
   /** restarts Tuck at the user's request; running exports stop, so ask about them first */
   restartTuck(): Promise<BackendResult<EmptyPayload>>;
-  notifyWhenUnfocused(title: string, body: string): Promise<BackendResult<NotificationResult>>;
+  /** with an export id, the notification offers Copy file and Show in folder for that export */
+  notifyWhenUnfocused(title: string, body: string, exportId?: string): Promise<BackendResult<NotificationResult>>;
+  /** only the desktop shell has system notifications to press */
+  onNotificationAction?(listener: (action: NotificationAction) => void): () => void;
   setTaskbarProgress(state: TaskbarProgressState, progress: number | null, flash: boolean): Promise<BackendResult<EmptyPayload>>;
 }
 
