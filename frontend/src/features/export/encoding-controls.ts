@@ -766,9 +766,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     blending.apply(p.frame_blending);
     lut.apply(p.lut);
     applySectionVisibility();
-    const sizeMb = Math.round((num(p.target_size_bytes) || 0) / (1024 * 1024));
-    input("sz-slider").value = String(sizeMb);
-    input("sz-badge").value = String(sizeMb);
+    showSize(Math.round((num(p.target_size_bytes) || 0) / (1024 * 1024)));
     el("export-res-select").dataset.explicitCustom = "";
     const resolutionMode =
       p.resolution_mode === "custom" || p.resolution_mode === "short_side" ? p.resolution_mode : "source";
@@ -878,14 +876,20 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   const SIZE_PREVIEW_DELAY_MS = 120;
   let sizePreviewTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // the range grows before the value is set, or a range input cuts the value to its old maximum (500)
+  function showSize(size: number): void {
+    const slider = input("sz-slider");
+    input("sz-badge").value = String(size);
+    slider.max = String(Math.max(500, size));
+    slider.value = String(size);
+    slider.setAttribute("aria-valuenow", String(size));
+    slider.setAttribute("aria-valuemax", slider.max);
+  }
+
   function onSize(value: string): void {
     const size = parseInt(value, 10);
     if (!size || size < 2) return;
-    input("sz-badge").value = String(size);
-    input("sz-slider").max = String(Math.max(500, size));
-    input("sz-slider").value = String(size);
-    input("sz-slider").setAttribute("aria-valuenow", String(size));
-    input("sz-slider").setAttribute("aria-valuemax", input("sz-slider").max);
+    showSize(size);
     updateSizePresets(size);
     resizeSizeInput();
     // a drag sends a value for every pixel; the plan waits for a short pause instead
@@ -916,12 +920,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     goal = next;
     // the estimate's own column was clicked, so its number becomes the size
     if (next === "size" && estimate.state === "done") {
-      const size = Math.max(2, Math.round(estimate.sizeMb));
-      input("sz-badge").value = String(size);
-      input("sz-slider").max = String(Math.max(500, size));
-      input("sz-slider").value = String(size);
-      input("sz-slider").setAttribute("aria-valuenow", String(size));
-      input("sz-slider").setAttribute("aria-valuemax", input("sz-slider").max);
+      showSize(Math.max(2, Math.round(estimate.sizeMb)));
       resizeSizeInput();
     }
     paintGoal();

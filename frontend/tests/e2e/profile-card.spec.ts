@@ -727,3 +727,30 @@ test("the profile menu lights one row: the pointer's row goes dark when it leave
   await expect(page.locator("#prof-menu")).toBeHidden();
   await expect(page.locator("#prof-sel")).toHaveValue("extra-0");
 });
+
+test("a profile over 500 MB keeps its size and reads as chosen, not changed", async ({ page }) => {
+  const fixture = withVideo(healthyBackendFixture());
+  const base = { workflow: "compression", resolution_mode: "source", fps_mode: "source", video_encoder: "libx264", preset: "medium", audio_bitrate: 128000 };
+  fixture.responses.getSettings = {
+    ...fixture.responses.getSettings as object,
+    default_profile_id: "free",
+    profiles: [
+      { ...base, profile_id: "free", name: "Discord Free - 20MB", target_size_bytes: 20 * MB },
+      { ...base, profile_id: "nitro", name: "Discord Nitro - 1GB", target_size_bytes: 1024 * MB },
+    ],
+  };
+  await installFakeBackend(page, fixture);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(page.locator("#sz-badge")).toHaveValue("20");
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-menu [data-profile-id='nitro']").click();
+  await expect(page.locator("#sz-badge")).toHaveValue("1024");
+  await expect(page.locator("#sz-slider")).toHaveValue("1024");
+  await expect(page.locator("#prof-sub")).not.toHaveText("Unsaved changes");
+  // and back down: the slider's range shrinks again with a small profile
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-menu [data-profile-id='free']").click();
+  await expect(page.locator("#sz-badge")).toHaveValue("20");
+  await expect(page.locator("#sz-slider")).toHaveAttribute("max", "500");
+});
