@@ -450,6 +450,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
   stageVideo?.addEventListener(SOURCE_READY_EVENT, () => {
     if (nativePicture()) revealVideo();
   });
+  byId("library-removed-undo")?.addEventListener("click", () => undoRemoval());
 
   const probe = createProbeCoordinator({
     clip: (path) => session.clips[path],
@@ -1344,10 +1345,16 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     renderClips();
   }
 
-  // one message covers removals made while it is up, and its Undo brings them all back
+  // one message covers removals made while it is up, and its Undo brings them all back. A message
+  // goes after a few seconds, so once the Library is empty the Undo stays in the Library instead,
+  // until a video is added
   function offerUndo(): void {
     const first = removedClips[0];
     if (!first) return;
+    if (!session.clipOrder.length) {
+      showRemovedNote();
+      return;
+    }
     const message = removedClips.length === 1
       ? `Removed “${first.clip.name}”.`
       : `Removed ${removedClips.length} videos.`;
@@ -1357,8 +1364,28 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     });
   }
 
-  // Undo is gone, so the removed videos' audio and probe state can be let go
+  function showRemovedNote(): void {
+    const note = byId("library-removed");
+    const text = byId("library-removed-text");
+    if (!note || !text) return;
+    const count = removedClips.length;
+    text.textContent = count === 1 ? "1 video removed" : `${count} videos removed`;
+    note.hidden = false;
+  }
+
+  function hideRemovedNote(): void {
+    const note = byId("library-removed");
+    if (note) note.hidden = true;
+  }
+
+  function removedNoteShown(): boolean {
+    return byId("library-removed")?.hidden === false;
+  }
+
+  // Undo is gone, so the removed videos' audio and probe state can be let go; a message that
+  // leaves while the Library's own note still offers Undo lets nothing go
   function releaseRemovedClips(): void {
+    if (removedNoteShown()) return;
     const released = removedClips;
     removedClips = [];
     for (const { clip } of released) {
@@ -1368,6 +1395,9 @@ export function createLibrary(host: LibraryHost): LibraryApi {
   }
 
   function undoRemoval(): void {
+    // a hidden button keeps focus until the browser's next focus fixup, so ask before hiding it
+    const fromNote = byId("library-removed")?.contains(documentRef.activeElement) ?? false;
+    hideRemovedNote();
     // the cards around a returning video slide over to make room
     const before = cardTops();
     const restoring = removedClips;
@@ -1397,7 +1427,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     }));
     // the Undo button has gone, so focus moves to the video that came back
     const active = documentRef.activeElement;
-    if (!active || active === documentRef.body) focusCard(target ?? restoring[0]?.clip.path ?? "");
+    if (fromNote || !active || active === documentRef.body) focusCard(target ?? restoring[0]?.clip.path ?? "");
   }
 
   function restoreListFocus(list: HTMLElement, path: string, action: string): void {
@@ -1505,16 +1535,13 @@ export function createLibrary(host: LibraryHost): LibraryApi {
   function removeAllClips(): void {
     const keys = orderedClipKeys();
     if (!keys.length) return;
+    // Undo brings edits back with the videos, so only exports that will keep going are worth a question
     const exporting = keys.some((path) => isQueueActive(session.clips[path]?._queueState));
-    const edited = keys.filter((path) => host.history?.hasEdits?.(path)).length;
-    if (!exporting && !edited) {
+    if (!exporting) {
       doRemoveAllClips();
       return;
     }
-    const notes: string[] = [];
-    if (edited) notes.push(edited === 1 ? "Edits to 1 video go with it." : `Edits to ${edited} videos go with them.`);
-    if (exporting) notes.push("Exports already waiting or running keep going.");
-    confirmToast(notes.join(" "), doRemoveAllClips, {
+    confirmToast("Exports already waiting or running keep going.", doRemoveAllClips, {
       title: keys.length === 1 ? "Remove the video?" : `Remove all ${keys.length} videos?`,
       confirmLabel: "Remove all",
       cancelLabel: "Keep videos",
@@ -1536,6 +1563,11 @@ export function createLibrary(host: LibraryHost): LibraryApi {
       if (!session.clipOrder.includes(path)) session.clipOrder.push(path);
       if (!firstAdded) firstAdded = path;
       added += 1;
+    }
+    // a new video ends the emptied Library's Undo
+    if (added && removedNoteShown()) {
+      hideRemovedNote();
+      releaseRemovedClips();
     }
     applyLibraryOrder();
     renderClips();

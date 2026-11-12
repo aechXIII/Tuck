@@ -226,6 +226,41 @@
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
+/* an emptied Library keeps its own record of what went, with the way back in it */
+.library-removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: calc(4px * var(--density-scale)) var(--panel-inset) calc(8px * var(--density-scale));
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: 500 calc(12px * var(--text-scale)) var(--font);
+}
+.library-removed[hidden] {
+  display: none;
+}
+.library-removed-undo {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-light);
+  font: 600 calc(12px * var(--text-scale)) var(--font);
+  cursor: pointer;
+}
+.library-removed-undo:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+.library-removed-undo:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 1px;
+}
+
 #clips {
   flex: 1;
   overflow-y: auto;

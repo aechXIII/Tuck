@@ -87,32 +87,41 @@ test("Ctrl+Backspace in a text field edits the text and keeps the video", async 
   await expect(page.locator(".toast", { hasText: "Removed" })).toHaveCount(0);
 });
 
-test("Remove all asks first when videos have edits, and can be undone", async ({ page }) => {
-  await open(page, fixtureFor([MORNING, EVENING]), 2);
+test("Remove all goes at once even with edits, and the emptied Library keeps its Undo until a video is added", async ({ page }) => {
+  const fixture = fixtureFor([MORNING, EVENING]);
+  fixture.responses.pickFiles = { ok: true, files: ["C:\\videos\\Night.mp4"] };
+  await open(page, fixture, 2);
   await rotate(page);
   await page.locator("#btn-rmall").click();
-  const dialog = page.getByRole("dialog", { name: "Remove all 2 videos?" });
-  await expect(dialog).toContainText("Edits to 1 video go with it.");
-  await expect(dialog.getByRole("button", { name: "Keep videos" })).toBeFocused();
-  await dialog.getByRole("button", { name: "Keep videos" }).click();
-  await expect(page.locator(".clip")).toHaveCount(2);
-  await expect(page.locator("#btn-rmall")).toBeFocused();
-
-  await page.locator("#btn-rmall").click();
-  const remove = dialog.getByRole("button", { name: "Remove all" });
-  await expect(remove).toHaveClass(/danger/);
-  await remove.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".clip")).toHaveCount(0);
-  await page.locator(".toast", { hasText: "Removed 2 videos." }).getByRole("button", { name: "Undo" }).click();
+  const note = page.locator("#library-removed");
+  await expect(note).toHaveText(/2 videos removed/);
+  await expect(page.locator(".toast", { hasText: "Removed" })).toHaveCount(0);
+  // from the keyboard, so focus has to land on the video that came back, not the page
+  await note.getByRole("button", { name: "Undo" }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.locator(".clip")).toHaveCount(2);
   await expect(page.locator(".clip").first()).toContainText("Morning ride.mp4");
+  await expect(note).toBeHidden();
+  await expect(card(page, "Morning ride.mp4")).toBeFocused();
+  // a new video ends the Undo
+  await page.locator("#btn-rmall").click();
+  await expect(note).toBeVisible();
+  await page.locator("#btn-add").click();
+  await expect(page.locator(".clip")).toHaveCount(1);
+  await expect(note).toBeHidden();
 });
 
 test("dialogs keep focus inside and leave the editor inert until they close", async ({ page }) => {
-  await open(page, fixtureFor([MORNING, EVENING]), 2);
-  await rotate(page);
+  // Remove all still asks while an export runs, so that question is the dialog here
+  const fixture = fixtureFor([MORNING, EVENING]);
+  fixture.responses.getQueueState = { items: [{ id: "r1", source: "Morning ride.mp4", source_path: MORNING, state: "running", progress: 10 }] };
+  await open(page, fixture, 2);
+  await expect(card(page, "Morning ride.mp4")).toContainText("Exporting");
   await page.locator("#btn-rmall").click();
   const dialog = page.getByRole("dialog", { name: "Remove all 2 videos?" });
+  await expect(dialog).toContainText("Exports already waiting or running keep going.");
   await expect(dialog).toHaveAttribute("aria-modal", "true");
   expect(await page.locator("#editor-shell").evaluate((node) => (node as HTMLElement).inert)).toBe(true);
   await page.keyboard.press("Tab");
