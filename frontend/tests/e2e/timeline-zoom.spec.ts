@@ -91,3 +91,59 @@ test("Ctrl+wheel zooms around the pointer and a plain wheel still scrolls", asyn
   await expect(slider).toHaveValue("0");
   expect(await secondsOnScreen(page, 600)).toBeGreaterThan(590);
 });
+
+// where the playhead is across the visible lanes: 0 at their left edge, 1 at the frame's right edge
+function playheadInView(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const frame = document.getElementById("sequence-frame")!.getBoundingClientRect();
+    const track = document.getElementById("tl-track")!.getBoundingClientRect();
+    const head = document.getElementById("seq-playhead")!.getBoundingClientRect();
+    const left = Math.max(frame.left, track.left);
+    return (head.left + head.width / 2 - left) / (frame.right - left);
+  });
+}
+
+// moves the playhead as playing does: the test video has no media, so the page player gets its time
+// the way a playing video reports it, and the native engine takes the skip keys
+async function moveTo(page: Page, seconds: number, key: string): Promise<void> {
+  if (process.env.TUCK_E2E_NATIVE_PREVIEW === "engine") {
+    await page.keyboard.press(key);
+    return;
+  }
+  await page.evaluate((time) => {
+    const video = document.getElementById("vid") as HTMLVideoElement;
+    video.currentTime = time;
+    video.dispatchEvent(new Event("timeupdate"));
+  }, seconds);
+}
+
+test("a zoomed timeline turns a page when the playhead walks past its edge, and leaves a view scrolled elsewhere alone", async ({ page }) => {
+  await open(page, 60);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press("Control+=");
+  const shown = await secondsOnScreen(page, 60);
+  expect(shown).toBeLessThan(9);
+  const frame = page.locator("#sequence-frame");
+  await expect.poll(() => frame.evaluate((element) => element.scrollLeft)).toBe(0);
+
+  // three 3-second skips take the playhead past the right edge; the view turns once, and the
+  // playhead carries on from near its left
+  for (const seconds of [3, 6, 9]) await moveTo(page, seconds, "Shift+ArrowRight");
+  await expect(page.locator("#tl-corner-time")).toHaveText(/0:09/);
+  await expect.poll(() => frame.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  const after = await playheadInView(page);
+  expect(after).toBeGreaterThan(0);
+  expect(after).toBeLessThan(0.2);
+
+  // the beginning is a page back
+  await moveTo(page, 0, "Control+ArrowLeft");
+  await expect.poll(() => frame.evaluate((element) => element.scrollLeft)).toBe(0);
+
+  // a view scrolled away from the playhead stays where it was put
+  await frame.evaluate((element) => { element.scrollLeft = element.scrollWidth / 2; });
+  const away = await frame.evaluate((element) => element.scrollLeft);
+  await moveTo(page, 3, "Shift+ArrowRight");
+  await expect(page.locator("#tl-corner-time")).toHaveText(/0:03/);
+  await page.waitForTimeout(200);
+  expect(await frame.evaluate((element) => element.scrollLeft)).toBe(away);
+});

@@ -138,6 +138,35 @@ export function anchorScrollLeft(
   return Math.min(maximum, Math.max(0, content * ratio - viewport / 2));
 }
 
+/** A zoomed timeline's view, in the pixels of its scrolled content. */
+export interface FollowView {
+  readonly scroll: number;
+  readonly width: number;
+  readonly content: number;
+  /** where the playhead's lane starts and how wide it is */
+  readonly laneLeft: number;
+  readonly laneWidth: number;
+}
+
+// after a page turn the playhead starts this far into the view, so it has most of a page to cross
+const FOLLOW_LEAD = 0.08;
+// the playhead counts as gone once it is this close to the edge, while its cap still shows
+const FOLLOW_EDGE = 2;
+
+/**
+ * Where the view scrolls so the playhead at `percent` of its lane is back in sight: a page on when it
+ * went past the right edge, a page back past the left one. Null while it is in sight.
+ */
+export function followScroll(view: FollowView, percent: number): number | null {
+  const x = view.laneLeft + (Math.min(100, Math.max(0, percent)) / 100) * view.laneWidth;
+  const start = Math.max(view.scroll, view.laneLeft);
+  const end = view.scroll + view.width - FOLLOW_EDGE;
+  if (x >= start && x <= end) return null;
+  const wanted = x > end ? x - FOLLOW_LEAD * view.width : x - (1 - FOLLOW_LEAD) * view.width;
+  const target = Math.round(Math.min(Math.max(0, view.content - view.width), Math.max(0, wanted)));
+  return Math.abs(target - view.scroll) < 0.5 ? null : target;
+}
+
 export function rulerStep(duration: unknown, pixelsPerSecond: unknown): number {
   const pps = Number(pixelsPerSecond);
   if (Number.isFinite(pps) && pps > 0) {

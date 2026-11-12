@@ -981,6 +981,7 @@ function setPlayheadUI(sec: number, full?: number) {
   sec = Number.isFinite(sec) ? sec : 0;
   let pct = full > 0 ? Math.max(0, Math.min(100, (sec / full) * 100)) : 0;
   TimelineCore.placePlayhead(byId("seq-playhead"), pct);
+  followPlayhead(pct);
   if (full > 0) {
     byId("timeline")?.setAttribute("aria-valuemax", String(Math.round(full)));
     byId("timeline")?.setAttribute("aria-valuenow", String(Math.round(sec)));
@@ -1944,6 +1945,39 @@ function finishZoom() {
   let full = videoDuration();
   if (full > 0) paintSequenceRuler(full);
   refreshFrames();
+  readFollowView();
+}
+
+// the zoomed view's geometry, read when it changes (zoom, scroll, resize), so following the playhead
+// does no layout work in the frames of playback
+let followView: TimelineCore.FollowView | null = null;
+let playheadPercent = 0;
+let playheadInView = true;
+
+function readFollowView() {
+  const frame = byId("sequence-frame");
+  const layer = byId("seq-playhead-layer");
+  followView = frame && layer && timelineZoom > TL_ZOOM_MIN && layer.offsetWidth > 0
+    ? { scroll: frame.scrollLeft, width: frame.clientWidth, content: frame.scrollWidth, laneLeft: layer.offsetLeft, laneWidth: layer.offsetWidth }
+    : null;
+  // a view scrolled away from the playhead stays there until the playhead comes back into it
+  playheadInView = !followView || TimelineCore.followScroll(followView, playheadPercent) === null;
+}
+
+// a zoomed view turns a page when the playhead walks out of it, playing, stepping or jumping, but
+// not while something on the timeline is dragged, nor once the view was scrolled away from it
+function followPlayhead(percent: number) {
+  playheadPercent = percent;
+  if (!followView) return;
+  const target = TimelineCore.followScroll(followView, percent);
+  const wasInView = playheadInView;
+  playheadInView = target === null;
+  if (target === null || !wasInView || _tlDrag) return;
+  const frame = byId("sequence-frame");
+  if (!frame) return;
+  frame.scrollLeft = target;
+  followView = { ...followView, scroll: frame.scrollLeft };
+  playheadInView = true;
 }
 
 function applyTimelineZoom(anchorRatio?: number) {
@@ -2423,11 +2457,15 @@ function initTimelineResizer() {
   byId("sequence-frame")?.addEventListener("scroll", () => {
     refreshFrames();
     followRulerScroll();
+    readFollowView();
   }, {passive:true});
   byId("sequence-frame")?.addEventListener("wheel", onTimelineWheel, {passive:false});
   let frameResize: ResizeObserver | null = null;
   if (typeof windowRef.ResizeObserver === "function") {
-    frameResize = new windowRef.ResizeObserver(refreshFrames);
+    frameResize = new windowRef.ResizeObserver(() => {
+      refreshFrames();
+      readFollowView();
+    });
     for (const id of ["sequence-frame", "tl-track"]) {
       const element = byId(id);
       if (element) frameResize.observe(element);

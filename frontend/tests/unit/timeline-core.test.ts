@@ -71,6 +71,26 @@ test("zoom anchoring keeps the subject centered and clamps at both edges", () =>
   assert.equal(timeline.anchorScrollLeft(1000, 800, 0.5), 0);
 });
 
+test("a zoomed view turns a page when the playhead walks out of it, and stays put while it's in sight", () => {
+  // 1000 px of view over a 5000 px lane that starts after 135 px of track names
+  const view = { scroll: 0, width: 1000, content: 5141, laneLeft: 135, laneWidth: 5000 };
+  const at = (x: number) => ((x - view.laneLeft) / view.laneWidth) * 100;
+  assert.equal(timeline.followScroll(view, at(500)), null);
+  assert.equal(timeline.followScroll(view, at(997)), null);
+  // past the right edge the playhead lands 8% into the next page
+  assert.equal(timeline.followScroll(view, at(999)), 999 - 80);
+  // a jump far on also ends with the playhead in sight
+  const far = { ...view, scroll: 2000 };
+  assert.equal(timeline.followScroll(far, at(3500)), 3500 - 80);
+  // stepping back past the left edge turns back, with the playhead near the right
+  assert.equal(timeline.followScroll(far, at(1990)), 1990 - 920);
+  assert.equal(timeline.followScroll(far, at(2500)), null);
+  // the view stops at both ends of the content, where the lane's ends are in sight
+  assert.equal(timeline.followScroll({ ...view, scroll: 4141 }, 100), null);
+  assert.equal(timeline.followScroll({ ...view, scroll: 3000 }, at(5100)), 4141);
+  assert.equal(timeline.followScroll({ ...view, scroll: 1500 }, 0), 0);
+});
+
 test("ruler density responds to pixels per second", () => {
   assert.equal(timeline.rulerStep(36, 40), 1);
   assert.equal(timeline.rulerStep(36, 160), 0.25);
