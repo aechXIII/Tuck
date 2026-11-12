@@ -1135,6 +1135,11 @@ export function installEditorRuntime(
       enabled: () => session.selPath !== null,
       execute: () => library.moveSelection(1),
     });
+    // the bottom export button's own press, so the key does nothing while the button can't be used
+    shortcuts.registerAction("export.selected", {
+      enabled: () => byId<HTMLButtonElement>("btn-one")?.disabled === false,
+      execute: () => void encoding.compressOne(),
+    });
     // a task hidden in Settings has no tab and no shortcut
     for (const [command, id, index] of [["task.compress", "wf-c", 0], ["task.upscale", "wf-u", 1], ["task.cut", "wf-l", 2]] as const) {
       shortcuts.registerAction(command, {

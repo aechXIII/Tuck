@@ -145,6 +145,7 @@ const KEY_ALIASES: Readonly<Record<string, string>> = {
   up: "up arrow",
   down: "down arrow",
   space: "spacebar",
+  enter: "return",
   lbracket: "left bracket",
   rbracket: "right bracket",
 };
@@ -172,6 +173,7 @@ const KEY_IDS: Readonly<Record<string, string>> = {
   Del: "del",
   Delete: "del",
   Backspace: "backspace",
+  Enter: "enter",
   ",": "comma",
   ".": "period",
   // Shift with comma and period types < and >, so those keys light up for them
@@ -267,6 +269,15 @@ const COMMANDS: CommandDefinition[] = [
     label: "Compress / Upscale / Lossless cut",
     guideGroup: "task.switch",
     bindings: ["3"],
+    context: "editor-no-text-entry",
+  },
+  {
+    id: "export.selected",
+    category: "General",
+    column: 0,
+    label: "Export the selected video",
+    // not from a text field, where a half-typed value would be exported
+    bindings: ["Ctrl+Enter"],
     context: "editor-no-text-entry",
   },
   {
@@ -918,7 +929,7 @@ const KEYBOARD_LAYOUT: readonly (readonly KeyboardKeySpec[])[] = [
     [34, "L"],
     [34, ";"],
     [34, "'"],
-    [81, "Enter"],
+    [81, "Enter", "enter"],
     [34, "PgDn"],
   ],
   [

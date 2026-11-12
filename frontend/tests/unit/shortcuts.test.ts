@@ -58,6 +58,7 @@ test("production commands are the source of the existing shortcut guide", () => 
     "task.compress": ["1"],
     "task.upscale": ["2"],
     "task.cut": ["3"],
+    "export.selected": ["Ctrl+Enter"],
     "ui.dismiss": ["Escape"],
     "edit.undo": ["Ctrl+Z"],
     "edit.redo": ["Ctrl+Shift+Z", "Ctrl+Y"],
@@ -118,6 +119,7 @@ test("production commands are the source of the existing shortcut guide", () => 
           { label: "Open settings", bindings: "Ctrl + ," },
           { label: "Exit Tuck", bindings: "Ctrl + Q" },
           { label: "Compress / Upscale / Lossless cut", bindings: "1 or 2 or 3" },
+          { label: "Export the selected video", bindings: "Ctrl + Enter" },
           { label: "Close dialog", bindings: "Esc" },
         ],
       },
@@ -833,12 +835,14 @@ test("the production guide renders every physical key with one base keycap style
     ),
   );
 
-  assert.equal(shortcuts.search(shortcuts.sections, "").total, 32);
+  assert.equal(shortcuts.search(shortcuts.sections, "").total, 33);
   assert.deepEqual(
     Array.from(shortcutIds).filter((id) => !renderedIds.has(id)),
     [],
   );
   assert.match(markup, /class="kbs-key"[^>]*data-k="del"[^>]*>Del<\/div>/);
+  // Ctrl+Enter lights Enter, so it's a key of its own on the map
+  assert.match(markup, /class="kbs-key"[^>]*data-k="enter"[^>]*>Enter<\/div>/);
   assert.match(markup, /class="kbs-key"[^>]*>PgUp<\/div>/);
   assert.doesNotMatch(markup, /kbs-key-(?:util|live)/);
 });
@@ -883,6 +887,26 @@ test("Ctrl+Delete and Ctrl+Backspace remove the current video, but never while t
   assert.equal(typing.defaultPrevented, false);
   assert.equal(registry.dispatch(keyEvent("Delete", { ctrlKey: true }), { ...editor, settingsOpen: true }), null);
   assert.deepEqual(calls, ["remove", "remove", "delete", "delete"]);
+});
+
+test("Ctrl+Enter exports the selected video from anywhere but a text field, and plain Enter stays the control's", () => {
+  const registry = shortcuts.createRegistry(shortcuts.commands.filter((command) => command.id === "export.selected"));
+  const calls: string[] = [];
+  registry.registerAction("export.selected", () => calls.push("export"));
+  const editor = { modalOpen: false, settingsOpen: false, formControlFocused: false, textEntryFocused: false };
+
+  const press = keyEvent("Enter", { ctrlKey: true });
+  assert.equal(registry.dispatch(press, editor), "export.selected");
+  assert.equal(press.defaultPrevented, true);
+  // with a button focused too, as the task keys work
+  assert.equal(registry.dispatch(keyEvent("Enter", { ctrlKey: true }), { ...editor, formControlFocused: true }), "export.selected");
+  // a half-typed size isn't exported
+  const typing = keyEvent("Enter", { ctrlKey: true });
+  assert.equal(registry.dispatch(typing, { ...editor, formControlFocused: true, textEntryFocused: true }), null);
+  assert.equal(typing.defaultPrevented, false);
+  assert.equal(registry.dispatch(keyEvent("Enter"), editor), null);
+  assert.equal(registry.dispatch(keyEvent("Enter", { ctrlKey: true }), { ...editor, modalOpen: true }), null);
+  assert.deepEqual(calls, ["export", "export"]);
 });
 
 test("Ctrl+V pastes videos in the editor, but a text field keeps its own paste", () => {

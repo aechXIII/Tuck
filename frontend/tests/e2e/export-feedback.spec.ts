@@ -129,6 +129,30 @@ test("the export button leads to a queued video's export and opens it, and a cop
   await expect(page.locator(".toast")).toContainText("Added another copy of “Alpha.mp4”.");
 });
 
+test("Ctrl+Enter presses the export button: it exports once, then opens the export, and never from a text field", async ({ page }) => {
+  const fixture = fixtureWith([VIDEO]);
+  fixture.queueStateAfterEnqueue = running(40);
+  await open(page, fixture);
+  const exportButton = page.locator("#btn-one");
+  await expect(exportButton).toBeEnabled();
+  await expect(exportButton).toHaveAttribute("aria-keyshortcuts", "Control+Enter");
+
+  // typing a size and pressing Ctrl+Enter there exports nothing
+  await page.locator("#sz-badge").focus();
+  await page.keyboard.press("Control+Enter");
+  await page.waitForTimeout(200);
+  expect(await callCount(page, "enqueueWithOptions")).toBe(0);
+
+  await page.locator("#sz-badge").blur();
+  await page.keyboard.press("Control+Enter");
+  await expect(exportButton).toHaveText("In Exports");
+  expect(await callCount(page, "enqueueWithOptions")).toBe(1);
+  // the video is in Exports now, so the key leads there, as the button does
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator("#exports-panel")).toBeVisible();
+  expect(await callCount(page, "enqueueWithOptions")).toBe(1);
+});
+
 test("a batch with a failure shows a warning, never the success check", async ({ page }) => {
   const fixture = fixtureWith([VIDEO]);
   fixture.responses.getQueueState = {
