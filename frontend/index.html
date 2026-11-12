@@ -812,7 +812,7 @@
               <span class="audio-master-title">Output audio</span>
               <button type="button" id="audio-master-toggle" class="audio-master-toggle on" role="switch" aria-checked="true" aria-label="Include audio in export" data-action-click="audio-toggle-master">
                 <span>Include in export</span>
-                <span class="audio-toggle-track" aria-hidden="true"><span class="audio-toggle-thumb"></span></span>
+                <span class="toggle-track" aria-hidden="true"></span>
               </button>
             </div>
             <div class="audio-option" id="audio-layout-row" hidden>
@@ -829,7 +829,7 @@
               <div class="audio-option-head">
                 <span class="audio-option-title" id="audio-loudness-title">Even out loudness</span>
                 <button type="button" id="audio-loudness-toggle" class="audio-master-toggle" role="switch" aria-checked="false" aria-labelledby="audio-loudness-title" aria-describedby="audio-loudness-note">
-                  <span class="audio-toggle-track" aria-hidden="true"><span class="audio-toggle-thumb"></span></span>
+                  <span class="toggle-track" aria-hidden="true"></span>
                 </button>
               </div>
               <p class="audio-option-note" id="audio-loudness-note">Brings quiet voices up and loud moments down to a steady level for sharing. The preview plays without it.</p>
@@ -1442,10 +1442,7 @@
             data-tip="Snap to playhead and clip edges"
             disabled
           >
-            Snap
-            <span class="timeline-switch" aria-hidden="true">
-              <span class="timeline-switch-thumb"></span>
-            </span>
+            <span data-label="Snap">Snap</span>
           </button>
           <button
             type="button"
@@ -1458,10 +1455,7 @@
             hidden
             disabled
           >
-            Keyframes
-            <span class="timeline-switch" aria-hidden="true">
-              <span class="timeline-switch-thumb"></span>
-            </span>
+            <span data-label="Keyframes">Keyframes</span>
           </button>
           <div class="dock-zoom" role="group" aria-label="Timeline zoom">
             <button

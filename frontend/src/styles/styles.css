@@ -856,38 +856,6 @@ body.custom-titlebar:has(.mod-overlay.open) .tb-editor > * {
   outline-offset: 2px;
   border-radius: var(--r-chip);
 }
-.audio-toggle-track {
-  position: relative;
-  width: 30px;
-  height: 16px;
-  flex-shrink: 0;
-  border: 1px solid var(--border2);
-  border-radius: 999px;
-  background: var(--raised);
-  transition:
-    border-color 140ms ease,
-    background 140ms ease;
-}
-.audio-toggle-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition:
-    transform 140ms ease,
-    background 140ms ease;
-}
-.audio-master-toggle.on .audio-toggle-track {
-  border-color: var(--accent-light);
-  background: var(--sel);
-}
-.audio-master-toggle.on .audio-toggle-thumb {
-  background: var(--text);
-  transform: translateX(14px);
-}
 .audio-section-heading {
   display: flex;
   align-items: center;
@@ -1417,7 +1385,7 @@ select {
 .user-hidden {
   display: none !important;
 }
-/* native inputs own state and keyboard behavior; the track is decorative */
+/* native inputs and switch buttons own state and keyboard behavior; the track only draws it */
 label.toggle-row {
   position: relative;
   display: flex;
@@ -1441,66 +1409,128 @@ label.toggle-row {
   opacity: 0;
   cursor: inherit;
 }
+/* the switch is Tuck's slider with two stops: off is an outlined thumb at the start of an empty rail, on
+   is the accent square at the end with the rail filled behind it, so place, size and fill say the state
+   as well as color. #8a8992 is the lightest gray that keeps the outline at 3:1 on every panel */
 .toggle-track {
+  --switch-width: 30px;
+  --switch-thumb: 12px;
+  --switch-rail: var(--raised-2);
+  --switch-fill: color-mix(in srgb, var(--accent) 70%, var(--raised-2));
+  --switch-line: #8a8992;
+  --switch-on: var(--accent);
+  --switch-on-hover: var(--accent-light);
+  --switch-travel: calc(var(--switch-width) - var(--switch-thumb));
   position: relative;
   order: 1;
+  flex: 0 0 var(--switch-width);
+  width: var(--switch-width);
+  height: var(--switch-thumb);
+  border-radius: 4px;
   pointer-events: none;
-  flex: 0 0 32px;
-  height: 18px;
-  border: 1px solid #77767e;
-  border-radius: 999px;
-  background: var(--raised);
-  transition: border-color 160ms ease, background-color 160ms ease;
 }
+/* the rail starts at the thumb's edge, so the hollow thumb shows the panel through it */
+.toggle-track::before {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 2px) 0 auto;
+  height: 4px;
+  border-radius: 999px;
+  background:
+    linear-gradient(var(--switch-fill), var(--switch-fill)) left / 0 100% no-repeat,
+    linear-gradient(90deg, transparent calc(var(--switch-thumb) - 2px), var(--switch-rail) calc(var(--switch-thumb) - 2px));
+  transition: background-size var(--dur-quick) var(--ease-out);
+}
+/* off, the 12 px thumb is drawn at 10 px, so its 1.8 px line lands at 1.5 px */
 .toggle-track::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--muted);
-  transform: translateX(var(--toggle-offset, 0));
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease;
+  top: 0;
+  left: 0;
+  width: var(--switch-thumb);
+  height: var(--switch-thumb);
+  border-radius: 2px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.8px var(--switch-line);
+  transform: translateX(0) scale(0.8333);
+  transition:
+    transform var(--dur-quick) var(--ease-out),
+    background-color var(--dur-quick) ease,
+    box-shadow var(--dur-quick) ease,
+    scale var(--dur-press) ease;
 }
-.toggle-row input:checked + .toggle-track {
-  background: var(--accent);
-  border-color: var(--accent);
+.toggle-row input:checked + .toggle-track::before,
+[role="switch"][aria-checked="true"] > .toggle-track::before {
+  background-size: 100% 100%, auto;
 }
-.toggle-row input:checked + .toggle-track::after {
-  background: var(--on-accent);
-  --toggle-offset: 14px;
+.toggle-row input:checked + .toggle-track::after,
+[role="switch"][aria-checked="true"] > .toggle-track::after {
+  background: var(--switch-on);
+  box-shadow: inset 0 0 0 1.8px var(--switch-on);
+  transform: translateX(var(--switch-travel)) scale(1);
 }
-.toggle-row:hover input:enabled + .toggle-track {
-  border-color: var(--muted);
+.toggle-row:hover input:enabled + .toggle-track,
+button[role="switch"]:hover:enabled > .toggle-track {
+  --switch-line: var(--text);
+  --switch-on: var(--switch-on-hover);
 }
-.toggle-row:hover input:checked:enabled + .toggle-track {
-  background: color-mix(in srgb, var(--accent) 88%, var(--accent-light));
-  border-color: var(--accent);
+/* pressing answers at once, the way Tuck's slider thumbs grow */
+.toggle-row:active input:enabled + .toggle-track::after,
+button[role="switch"]:active:enabled > .toggle-track::after {
+  scale: 1.12;
 }
-.toggle-row:hover input:enabled + .toggle-track::after {
-  background: var(--text);
+/* while it's dragged (ui/switches.ts) the thumb keeps its look at full size, follows the pointer, and
+   the fill follows the thumb; these match the on rules' weight, so they win for an on switch too */
+.toggle-row input + .toggle-track.dragging::after,
+[role="switch"] > .toggle-track.dragging::after {
+  transform: translateX(var(--switch-drag, 0px)) scale(1);
+  scale: 1.12;
+  transition: none;
 }
-.toggle-row:active input:enabled + .toggle-track::after {
-  transform: translateX(var(--toggle-offset, 0)) scale(.92);
+.toggle-row input + .toggle-track.dragging::before,
+[role="switch"] > .toggle-track.dragging::before {
+  background-size: calc(var(--switch-drag, 0px) + var(--switch-thumb) / 2) 100%, auto;
+  transition: none;
+}
+/* a change from the keyboard (Space, undo, a shortcut) lands without sliding; ui/switches.ts sets this
+   from a key press until the next pointer press */
+:root[data-keys] .toggle-track::before,
+:root[data-keys] .toggle-track::after {
+  transition: none;
 }
 .toggle-row input:focus-visible + .toggle-track {
   outline: 2px solid var(--accent-light);
-  outline-offset: 3px;
+  outline-offset: 4px;
 }
 .toggle-row:has(input:disabled) {
   color: var(--muted);
   cursor: default;
 }
-.toggle-row input:disabled + .toggle-track {
+.toggle-row input:disabled + .toggle-track,
+button[role="switch"]:disabled > .toggle-track {
   opacity: .4;
 }
 @media (forced-colors: active) {
-  .toggle-track { background: Canvas; border-color: ButtonText; }
-  .toggle-track::after { background: ButtonText; }
-  .toggle-row input:checked + .toggle-track { background: Highlight; border-color: Highlight; }
-  .toggle-row input:checked + .toggle-track::after { background: HighlightText; }
+  .toggle-track {
+    forced-color-adjust: none;
+    --switch-rail: ButtonText;
+    --switch-fill: Highlight;
+    --switch-line: ButtonText;
+    --switch-on: Highlight;
+    --switch-on-hover: Highlight;
+  }
+  .toggle-row:hover input:enabled + .toggle-track,
+  button[role="switch"]:hover:enabled > .toggle-track {
+    --switch-line: Highlight;
+  }
+  .toggle-row input:disabled + .toggle-track,
+  button[role="switch"]:disabled > .toggle-track {
+    --switch-rail: GrayText;
+    --switch-line: GrayText;
+    --switch-on: GrayText;
+    --switch-fill: GrayText;
+    opacity: 1;
+  }
 }
 .mod-overlay {
   position: fixed;

@@ -967,13 +967,14 @@ body.task-cut #timeline-audio-tools {
   color: var(--danger);
 }
 
+/* toolbars hold buttons that stay pressed, not switches: Snap and Keyframes are words like Fit beside
+   them, and on gives them a raised surface and a bold label, so the state isn't color alone */
 #btn-snap-toggle,
 #btn-kf-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 8px;
   border-bottom: 0;
   font: 500 calc(12px * var(--text-scale)) var(--font);
 }
@@ -982,44 +983,42 @@ body.task-cut #timeline-audio-tools {
   display: none;
 }
 
-/* the switch alone shows the state, so the label stays grey either way */
+/* two keys that are both on read as two, not one wide key */
+#btn-kf-toggle {
+  margin-left: 4px;
+}
+
 #btn-snap-toggle.on,
-#btn-kf-toggle.on {
-  background: transparent;
-  color: var(--tl-tool-text);
-  box-shadow: none;
+#btn-kf-toggle.on,
+#btn-snap-toggle.on:hover:not(:disabled),
+#btn-kf-toggle.on:hover:not(:disabled) {
+  background: var(--raised-2);
+  color: var(--text);
+  font-weight: 700;
 }
 
-.timeline-switch {
-  display: inline-flex;
-  align-items: center;
-  width: 24px;
-  height: 14px;
-  padding: 2px;
-  box-sizing: border-box;
-  border-radius: 7px;
-  background: #4b4c54;
-  box-shadow: none;
-  transition: background 160ms ease;
+/* each label keeps room for its bold width, so turning one on never moves the toolbar */
+#btn-snap-toggle > span,
+#btn-kf-toggle > span {
+  display: inline-grid;
 }
 
-.timeline-switch-thumb {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent-light) 14%, white);
-  box-shadow: none;
-  transition: transform 160ms ease;
+#btn-snap-toggle > span::after,
+#btn-kf-toggle > span::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
 }
 
-#btn-snap-toggle.on .timeline-switch,
-#btn-kf-toggle.on .timeline-switch {
-  background: color-mix(in srgb, var(--accent) 80%, var(--panel));
-}
-
-#btn-snap-toggle.on .timeline-switch-thumb,
-#btn-kf-toggle.on .timeline-switch-thumb {
-  transform: translateX(10px);
+@media (forced-colors: active) {
+  #btn-snap-toggle.on,
+  #btn-kf-toggle.on {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 /* zoom is one group: Fit, then real buttons either side of the slider */

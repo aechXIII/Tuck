@@ -30,7 +30,7 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await expect(page.locator(".settings-dialog")).toHaveCSS("animation-name", "settings-enter");
       expect(await page.locator(".toggle-track").first().evaluate(element =>
-        getComputedStyle(element, "::after").transitionDuration)).toContain("0.16s");
+        getComputedStyle(element, "::after").transitionDuration)).toContain("0.12s");
     });
   }
 }

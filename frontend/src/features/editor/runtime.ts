@@ -1,5 +1,6 @@
 import { installPanelScrollSpacing } from "../../ui/panel-scroll-spacing.ts";
 import { installFocusRings } from "../../ui/focus-rings.ts";
+import { installSwitches } from "../../ui/switches.ts";
 import { installSelectControls } from "../../ui/select.ts";
 import { selectGuidance } from "../export/select-guidance.ts";
 import { getBackendClient, hasBackendClient } from "../../backend/client.ts";
@@ -113,6 +114,7 @@ export function installEditorRuntime(
 ): EditorRuntime {
   installPanelScrollSpacing(windowRef.document);
   installFocusRings(windowRef.document);
+  installSwitches(windowRef.document);
   const selects = installSelectControls(windowRef.document, selectGuidance);
   const session = createEditorSession();
   let started = false;

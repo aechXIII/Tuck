@@ -519,9 +519,6 @@ body.settings-open .settings-dialog {
   inset-inline-end: 16px;
   width: 32px;
 }
-.set-row.toggle-row .toggle-track {
-  flex: 0 0 32px;
-}
 .set-row.toggle-row:has(input:disabled) .set-label {
   color: var(--muted);
 }
