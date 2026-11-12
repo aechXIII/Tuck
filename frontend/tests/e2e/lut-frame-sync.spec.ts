@@ -93,8 +93,12 @@ test(`LUT playback, switching and seeking with ${stalledCallbacks ? "stalled" : 
   await expect(page.locator("#vid")).toHaveAttribute("src","https://media.test/blue.mp4");
   await expect.poll(()=>canvas.getAttribute("data-pixel")).toMatch(/^25[0-5],25[0-5],([0-9]|1[0-9])$/);
   await expect(page.locator("#vid")).toHaveJSProperty("paused",true);
+  // coming back puts the playhead where it was left, in the green part, which the LUT draws magenta
   await page.locator('.clip[data-clip-path="C:/red.mp4"]').click();
-  await expect.poll(()=>canvas.getAttribute("data-pixel")).toMatch(/^([0-9]|1[0-9]),25[0-5],25[0-5]$/);
+  await expect.poll(async () => {
+    const pixel = (await canvas.getAttribute("data-pixel"))!.split(",").map(Number);
+    return pixel[0]! > 245 && pixel[1]! > 100 && pixel[1]! < 150 && pixel[2]! > 245;
+  }).toBe(true);
   const track = await page.locator("#tl-track").boundingBox();
   const ruler = await page.locator("#sequence-ruler").boundingBox();
   expect(track).not.toBeNull();

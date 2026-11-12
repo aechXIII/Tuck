@@ -138,6 +138,8 @@ export interface EditorClip {
   _hadEstimate?: boolean;
   _queueError?: string;
   _previewRequestId?: number;
+  // where the playhead was when another video was chosen, so coming back puts it there again
+  _playhead?: number;
   // the Library picture: undefined until asked for, "" when there is none
   _thumbnail?: string;
   trimStart?: number | null;

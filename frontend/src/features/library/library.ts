@@ -74,6 +74,9 @@ export interface LibraryEncodingHooks {
   openMediaSettings?: () => void;
   // the editor picks the player for a video before its preview loads
   choosePlayer?: (path: string) => void;
+  // the playhead's place on the timeline, read when leaving a video and set again on coming back
+  playheadTime?: () => number;
+  seekPlayhead?: (seconds: number) => void;
   // Tuck's own dropdowns redraw their button after a value set in code, such as Sort's
   syncSelects?: () => void;
   // the file itself: renamed in a dialog, or moved to the Trash
@@ -1252,7 +1255,19 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     focusCard(next);
   }
 
+  // the new source starts at zero, so the remembered place waits for the player to say the source is ready
+  function returnToPlayhead(path: string, seconds: number): void {
+    const video = byId("vid");
+    if (!video || !(seconds > 0)) return;
+    const ready = nativePicture() ? SOURCE_READY_EVENT : "loadedmetadata";
+    video.addEventListener(ready, () => {
+      if (session.selPath === path) host.seekPlayhead?.(seconds);
+    }, { once: true });
+  }
+
   function selectClip(path: string): void {
+    const leaving = session.selPath ? session.clips[session.selPath] : undefined;
+    if (leaving && leaving.path !== path && host.playheadTime) leaving._playhead = host.playheadTime();
     host.choosePlayer?.(path);
     picked = new Set();
     preview.select(path);
@@ -1269,6 +1284,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     if (play) play.classList.remove("playing");
     const clip = session.clips[path];
     if (!clip) return;
+    if (leaving !== clip && clip._playhead) returnToPlayhead(path, clip._playhead);
     host.audio?.selectVideo?.(clip);
     host.syncTimelineUI?.();
     host.syncTransformControls?.();

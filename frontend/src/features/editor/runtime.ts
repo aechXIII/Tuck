@@ -469,6 +469,8 @@ export function installEditorRuntime(
     session,
     documentRef: windowRef.document,
     choosePlayer,
+    playheadTime: () => player.timelineTime(),
+    seekPlayhead: (seconds) => player.seekPreview(seconds),
     renameVideo: (path) => fileActions?.rename(path),
     moveVideosToTrash: (paths) => fileActions?.moveToTrash(paths),
     syncSelects: () => selects.sync(windowRef.document),

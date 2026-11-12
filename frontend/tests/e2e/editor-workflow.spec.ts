@@ -830,3 +830,33 @@ test("the skip length setting changes how far Shift with the arrows jumps", asyn
   await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => (document.getElementById("vid") as HTMLVideoElement).currentTime)).toBeCloseTo(5, 0);
 });
+
+test("each video keeps its playhead when you go to another and come back", async ({ page }) => {
+  const fixture = editorFixture();
+  fixture.startup.files = [VIDEO_A, "C:\\media\\Evening clip.mp4"];
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator("#clips .clip")).toHaveCount(2);
+  const corner = page.locator("#tl-corner-time");
+  // the test video has no media: the HTML player hears a loaded source from its element, the native
+  // player's engine says it is ready by itself
+  const sourceLoaded = async () => {
+    if (process.env.TUCK_E2E_NATIVE_PREVIEW !== "engine") await page.locator("#vid").dispatchEvent("loadedmetadata");
+  };
+  const choose = async (index: number) => {
+    await page.locator("#clips .clip").nth(index).click();
+    await sourceLoaded();
+  };
+  await sourceLoaded();
+  await seekOnRuler(page, 0.5);
+  await expect(corner).not.toHaveText("0:00.00");
+  const first = await corner.textContent();
+  await choose(1);
+  await seekOnRuler(page, 0.25);
+  await expect(corner).not.toHaveText(first!);
+  const second = await corner.textContent();
+  await choose(0);
+  await expect(corner).toHaveText(first!);
+  await choose(1);
+  await expect(corner).toHaveText(second!);
+});
