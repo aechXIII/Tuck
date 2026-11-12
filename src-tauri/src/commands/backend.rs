@@ -137,6 +137,9 @@ pub enum BackendCommand {
     RetryAllItems,
     /// exports brought back paused from an earlier run
     ResumeExports,
+    /// holds the running export where it is until ContinueExports
+    PauseExports,
+    ContinueExports,
     MoveItem {
         item_id: String,
         new_index: i64,
@@ -331,6 +334,8 @@ impl BackendCommand {
             Self::ClearFinished => ("clear_finished", json!({})),
             Self::RetryAllItems => ("retry_all_items", json!({})),
             Self::ResumeExports => ("resume_exports", json!({})),
+            Self::PauseExports => ("pause_exports", json!({})),
+            Self::ContinueExports => ("continue_exports", json!({})),
             Self::MoveItem { item_id, new_index } => (
                 "move_item",
                 json!({ "item_id": item_id, "new_index": new_index }),
@@ -502,6 +507,8 @@ mod tests {
             ("clear_finished", "clear_finished"),
             ("retry_all_items", "retry_all_items"),
             ("resume_exports", "resume_exports"),
+            ("pause_exports", "pause_exports"),
+            ("continue_exports", "continue_exports"),
         ] {
             let parsed: BackendCommand = serde_json::from_value(json!({ "command": command }))
                 .expect("queue action is allowlisted");

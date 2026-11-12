@@ -828,6 +828,8 @@ impl BackendCommand {
             | Self::ClearFinished
             | Self::RetryAllItems
             | Self::ResumeExports
+            | Self::PauseExports
+            | Self::ContinueExports
             | Self::MoveItem { .. }
             | Self::StopAfterCurrent
             | Self::GetDiagnostics { .. }
@@ -951,6 +953,8 @@ mod launch_config_tests {
         for command in [
             BackendCommand::RetryAllItems,
             BackendCommand::ResumeExports,
+            BackendCommand::PauseExports,
+            BackendCommand::ContinueExports,
             BackendCommand::ClearFinished,
         ] {
             assert_eq!(command.timeout(), LIGHT_REQUEST_TIMEOUT);

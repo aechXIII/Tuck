@@ -87,6 +87,8 @@ class ProcessingQueue:
         self._current_item: QueueItem | None = None
         self._worker_thread: threading.Thread | None = None
         self._stop_after_current = False
+        # Pause holds the running export where it is and starts no other until Resume
+        self._paused = False
         self._cancelling = 0
         self._cancel_generation = 0
         self._retry_work: set[RequestWork] = set()
@@ -104,6 +106,40 @@ class ProcessingQueue:
     def pending_ids(self) -> list[str]:
         with self._condition:
             return list(self._pending)
+
+    @property
+    def paused(self) -> bool:
+        with self._condition:
+            return self._paused
+
+    def pause(self) -> bool:
+        """Holds the running export where it is and keeps the waiting ones waiting."""
+        with self._condition:
+            if self._paused or (self._current_item is None and not self._pending):
+                return False
+            self._paused = True
+            current = self._current_item
+            if current is not None:
+                current.status_text = "Paused"
+            self._condition.notify_all()
+        try:
+            self._engine.pause()
+        except OSError:
+            with self._condition:
+                self._paused = False
+                if current is not None:
+                    current.status_text = "Encoding"
+            raise
+        return True
+
+    def unpause(self) -> bool:
+        with self._condition:
+            if not self._paused:
+                return False
+            self._paused = False
+            self._condition.notify_all()
+        self._engine.resume()
+        return True
 
     def snapshot(self) -> tuple[list[QueueItem], QueueItem | None, list[str]]:
         with self._condition:
@@ -178,6 +214,8 @@ class ProcessingQueue:
                     item.status_text = "Canceled"
                     item.finished_at = datetime.now(timezone.utc).isoformat()
             self._pending.clear()
+            # nothing is left to hold once everything stops
+            self._paused = False
         self._save_unfinished()
         self._cancel_engine()
 
@@ -384,7 +422,7 @@ class ProcessingQueue:
         while True:
             with self._condition:
                 # a late cancel must finish before the next job resets the engine
-                while self._running and (not self._pending or self._cancelling):
+                while self._running and (not self._pending or self._cancelling or self._paused):
                     self._condition.wait()
                 if not self._running:
                     break
@@ -503,6 +541,9 @@ class ProcessingQueue:
                     self._running = False
                     self._stop_after_current = False
                 idle = not self._pending
+                # nothing is left to hold, so a new export isn't kept waiting by an old pause
+                if idle:
+                    self._paused = False
             self._save_unfinished()
 
             # released outside the queue lock; on Linux it waits for the helper to exit
@@ -595,6 +636,9 @@ class ProcessingQueue:
             else:
                 item.progress = float(progress)
                 item.status_text = f"{item.progress:.0f}%"
+            # a line FFmpeg wrote just before it was held still reads as paused
+            if self._paused and item is self._current_item:
+                item.status_text = "Paused"
 
     def _remove_pending_id(self, item_id: str) -> None:
         with contextlib.suppress(ValueError):

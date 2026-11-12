@@ -108,6 +108,8 @@ type TauriBackendCommand =
   | { command: "move_item"; payload: { item_id: string; new_index: number } }
   | { command: "retry_item"; payload: { item_id: string } }
   | { command: "stop_after_current" }
+  | { command: "pause_exports" }
+  | { command: "continue_exports" }
   | { command: "get_diagnostics"; payload?: { context: DiagnosticsContext } }
   | { command: "get_settings" }
   | { command: "save_settings"; payload: { settings: SettingsPatch } }
@@ -679,6 +681,14 @@ class TauriTransport implements TauriBackendClient {
 
   stopAfterCurrent(): Promise<BackendResult<EmptyPayload>> {
     return this.#request("stopAfterCurrent", { command: "stop_after_current" }, isJsonObject);
+  }
+
+  pauseExports(): Promise<BackendResult<EmptyPayload>> {
+    return this.#request("pauseExports", { command: "pause_exports" }, isJsonObject);
+  }
+
+  continueExports(): Promise<BackendResult<EmptyPayload>> {
+    return this.#request("continueExports", { command: "continue_exports" }, isJsonObject);
   }
 
   getDiagnostics(context?: DiagnosticsContext): Promise<BackendResult<DiagnosticsPayload>> {

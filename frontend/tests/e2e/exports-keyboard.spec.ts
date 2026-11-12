@@ -34,6 +34,8 @@ for (const [width, height] of [[1440, 900], [960, 640]] as const) {
     await expect(panel).toBeVisible();
     await expect(panel.locator("#exports-title")).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(page.locator(":focus")).toHaveText("Pause");
+    await page.keyboard.press("Tab");
     await expect(page.locator(":focus")).toHaveText("Stop after this");
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();

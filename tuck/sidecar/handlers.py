@@ -312,6 +312,16 @@ def _resume_exports(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.resume_exports()
 
 
+def _pause_exports(api: BridgeAPI, params: dict[str, object]) -> object:
+    _empty(params)
+    return api.pause_exports()
+
+
+def _continue_exports(api: BridgeAPI, params: dict[str, object]) -> object:
+    _empty(params)
+    return api.continue_exports()
+
+
 def _move_item(api: BridgeAPI, params: dict[str, object]) -> object:
     if (
         set(params) != {"item_id", "new_index"}
@@ -602,6 +612,8 @@ _HANDLERS: dict[str, Handler] = {
     "clear_finished": _clear_finished,
     "retry_all_items": _retry_all_items,
     "resume_exports": _resume_exports,
+    "pause_exports": _pause_exports,
+    "continue_exports": _continue_exports,
     "move_item": _move_item,
     "stop_after_current": _stop_after_current,
     "get_queue_state": _get_queue_state,

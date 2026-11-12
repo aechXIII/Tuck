@@ -46,6 +46,14 @@ class RecordingApi:
         self.calls.append(("resume_exports", None))
         return {"ok": True, "item_ids": ["c"], "count": 1}
 
+    def pause_exports(self) -> dict[str, object]:
+        self.calls.append(("pause_exports", None))
+        return {"ok": True, "paused": True}
+
+    def continue_exports(self) -> dict[str, object]:
+        self.calls.append(("continue_exports", None))
+        return {"ok": True, "continued": True}
+
     def clear_finished(self) -> dict[str, object]:
         self.calls.append(("clear_finished", None))
         return {"ok": True, "count": 3}
@@ -321,3 +329,12 @@ def test_media_url_takes_an_optional_audio_track() -> None:
             is False
         )
     assert len(api.calls) == 3
+
+
+def test_pause_and_continue_take_no_parameters() -> None:
+    api = RecordingApi()
+    assert dispatch(api, _request("pause_exports", {})).result == {"paused": True}
+    assert dispatch(api, _request("continue_exports", {})).result == {"continued": True}
+    for method in ("pause_exports", "continue_exports"):
+        assert dispatch(api, _request(method, {"item_id": "a"})).ok is False
+    assert api.calls == [("pause_exports", None), ("continue_exports", None)]

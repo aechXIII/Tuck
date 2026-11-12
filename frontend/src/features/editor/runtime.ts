@@ -927,6 +927,7 @@ export function installEditorRuntime(
         "encoding-goal": (target) => encoding.chooseGoal(target.dataset.goal ?? ""),
         "encoding-chip": (target) => encoding.onEncoderChip(target.dataset.chip ?? ""),
         "queue-stop-after-current": () => queue.stopAfterCurrent(),
+        "queue-pause": () => void queue.togglePause(),
         "queue-cancel-all": () => queue.cancelAll(),
         "queue-clear-finished": () => void queue.clearFinished(),
         "queue-move-originals": () => queue.moveOriginals(),

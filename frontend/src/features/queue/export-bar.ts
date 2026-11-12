@@ -1,4 +1,4 @@
-import { attemptStatus, exportRows, itemName, targetFit, type QueueItem, type QueueViewState } from "./queue-view.ts";
+import { attemptStatus, exportRows, isPausedExport, itemName, targetFit, type QueueItem, type QueueViewState } from "./queue-view.ts";
 
 /**
  * What the bottom bar says about exports. A running export keeps one shape, so the numbers that
@@ -21,6 +21,8 @@ export type ExportBarView =
       readonly attempt: string;
       readonly fps: number | null;
       readonly eta: number | null;
+      /** Held by Pause: the bar keeps its shape and says so where the fps and time left were. */
+      readonly paused: boolean;
       readonly waiting: number;
       /** Exports of this batch that already failed, so a failure shows before the batch ends. */
       readonly failed: number;
@@ -79,6 +81,8 @@ function runningView(item: QueueItem, view: QueueViewState, waiting: number, fai
   const measured = running && !view.indeterminate && !info.indeterminate && (stage ? MEASURED_STAGES.has(stage) : view.progress > 0);
   const fps = Number(info.fps);
   const eta = Number(info.eta_seconds);
+  // the backend names a held export "Paused"; its speed and time left would be out of date
+  const paused = running && isPausedExport(item);
   return {
     kind: "running",
     itemId: item.id ?? "",
@@ -88,8 +92,9 @@ function runningView(item: QueueItem, view: QueueViewState, waiting: number, fai
     passes: item.two_pass ? 2 : 1,
     stage: running ? stageName(item) : "Waiting",
     attempt: (running && attemptStatus(item, view.attempt)) || "",
-    fps: running && info.fps != null && fps > 0 ? fps : null,
-    eta: running && info.eta_seconds != null && eta >= 0 ? eta : null,
+    fps: running && !paused && info.fps != null && fps > 0 ? fps : null,
+    eta: running && !paused && info.eta_seconds != null && eta >= 0 ? eta : null,
+    paused,
     waiting,
     failed,
   };

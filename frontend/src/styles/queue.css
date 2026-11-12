@@ -373,6 +373,10 @@
 #qbar:not([data-kind="running"]) #qstats {
   display: none;
 }
+/* the percent is already beside the name, so Paused sits alone in the middle of the column */
+#qbar.export-paused #qleft {
+  display: none;
+}
 #qfps {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -528,8 +532,27 @@
 }
 .exports-head-actions {
   display: flex;
+  align-items: center;
   gap: 2px;
   margin-left: auto;
+}
+/* Pause keeps the width of Resume, the word it turns into, so the actions beside it never move */
+#btn-pause {
+  display: inline-grid;
+  place-items: center;
+}
+#btn-pause > span,
+#btn-pause::after {
+  grid-area: 1 / 1;
+}
+#btn-pause::after {
+  content: attr(data-label);
+  visibility: hidden;
+}
+/* a held export keeps its progress in gray, and its words say Paused, so it isn't told by color alone */
+.exports-row.paused-export .exports-bar span,
+#qbar.export-paused .qfill {
+  background: var(--muted);
 }
 .exports-btn {
   height: 24px;

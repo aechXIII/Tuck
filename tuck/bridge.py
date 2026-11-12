@@ -912,12 +912,27 @@ class BridgeAPI:
         self._queue.stop_after_current()
         return {"ok": True}
 
+    def pause_exports(self) -> BridgeResult:
+        try:
+            paused = self._queue.pause()
+        except OSError as exc:
+            return {"ok": False, "error": f"Couldn't pause the export. {exc}"}
+        return {"ok": True, "paused": paused}
+
+    def continue_exports(self) -> BridgeResult:
+        try:
+            continued = self._queue.unpause()
+        except OSError as exc:
+            return {"ok": False, "error": f"Couldn't resume the export. {exc}"}
+        return {"ok": True, "continued": continued}
+
     def get_queue_state(self) -> BridgeResult:
         items, current, pending_ids = self._queue.snapshot()
         return {
             "items": [_item_to_dict(i) for i in items],
             "current_id": current.id if current else None,
             "pending_ids": pending_ids,
+            "paused": self._queue.paused,
         }
 
     def get_diagnostics(self, context: object | None = None) -> BridgeResult:

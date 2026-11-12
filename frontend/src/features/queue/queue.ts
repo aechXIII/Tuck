@@ -73,6 +73,7 @@ export interface QueueApi {
    * of them on Tuck is that drag let go, not files to add. */
   isDraggingOut: (paths?: readonly string[]) => boolean;
   stopAfterCurrent: () => void;
+  togglePause: () => Promise<void>;
   cancelAll: () => void;
   // completed and canceled exports leave the list; failed ones stay for Retry
   clearFinished: () => Promise<void>;
@@ -310,6 +311,7 @@ export function installQueue(deps: QueueDeps): QueueApi {
     if (!bar || !status || !shownLead || !name || !percent || !shownTrack || !line || !shownFps || !left || !shownActions || !progress) return;
     const doc = bar.ownerDocument;
     bar.dataset.kind = view.kind;
+    bar.classList.toggle("export-paused", view.kind === "running" && view.paused);
     const lead = doc.createElement("span");
     const track = doc.createElement("span");
     const actions = doc.createElement("span");
@@ -340,14 +342,16 @@ export function installQueue(deps: QueueDeps): QueueApi {
         second = view.attempt || [view.stage, waiting].filter(Boolean).join(" · ");
         progress.removeAttribute("value");
       }
-      if (view.fps !== null) {
+      if (view.paused) {
+        fps.textContent = "Paused";
+      } else if (view.fps !== null) {
         const unit = doc.createElement("small");
         unit.textContent = "fps";
         fps.append(`${view.fps < 10 ? view.fps.toFixed(1) : Math.round(view.fps)} `, unit);
       }
       if (view.eta !== null) left.textContent = `${formatTime(view.eta)} left`;
       label = [
-        `Exporting ${view.title}`,
+        `${view.paused ? "Paused" : "Exporting"} ${view.title}`,
         view.percent !== null ? `${view.percent}%` : view.stage,
         view.attempt,
         view.fps !== null ? `${Math.round(view.fps)} frames a second` : "",
@@ -469,7 +473,7 @@ export function installQueue(deps: QueueDeps): QueueApi {
 
   function exportRowElement(doc: Document, row: ExportRow): HTMLElement {
     const element = doc.createElement("div");
-    element.className = `exports-row ${row.kind}`;
+    element.className = `exports-row ${row.kind}${row.held ? " paused-export" : ""}`;
     element.dataset.exportId = row.id;
     const name = doc.createElement("span");
     name.className = "exports-name";
@@ -867,6 +871,7 @@ export function installQueue(deps: QueueDeps): QueueApi {
       byId("qbar")?.classList.toggle("finished", queueView.finished);
       byId("qbar")?.classList.toggle("paused", !queueView.active && queueView.paused > 0);
       setDisabled("btn-stop-after", queueView.stopAfterDisabled);
+      paintPause(state.paused === true, queueView.stopAfterDisabled);
       setDisabled("btn-cancel", queueView.cancelDisabled);
       setDisabled("btn-clear", queueView.clearDisabled);
       paintMoveOriginals(items);
@@ -1074,6 +1079,34 @@ export function installQueue(deps: QueueDeps): QueueApi {
     } catch {
       toast("Couldn’t show the export in its folder. Try again.", "err");
     }
+  }
+
+  let queuePaused = false;
+  let pauseRequest = false;
+  // one button, Pause while exports run and Resume while they are held
+  function paintPause(paused: boolean, nothingToHold: boolean): void {
+    queuePaused = paused;
+    const button = byId<HTMLButtonElement>("btn-pause");
+    const label = button?.querySelector("span");
+    if (!button || !label) return;
+    label.textContent = paused ? "Resume" : "Pause";
+    button.dataset.label = paused ? "Pause" : "Resume";
+    button.disabled = pauseRequest || (!paused && nothingToHold);
+  }
+
+  async function togglePause(): Promise<void> {
+    if (pauseRequest) return;
+    pauseRequest = true;
+    const resume = queuePaused;
+    try {
+      const r = await legacyBackendResult(resume ? client().continueExports() : client().pauseExports());
+      if (!r.ok) toast(withReason(resume ? "Couldn’t resume the export." : "Couldn’t pause the export.", r.error), "err");
+    } catch {
+      toast(resume ? "Couldn’t resume the export. Try again." : "Couldn’t pause the export. Try again.", "err");
+    } finally {
+      pauseRequest = false;
+    }
+    await pollQueue();
   }
 
   function stopAfterCurrent(): void {
@@ -1369,6 +1402,7 @@ export function installQueue(deps: QueueDeps): QueueApi {
     dragExportsOut,
     isDraggingOut,
     stopAfterCurrent,
+    togglePause,
     cancelAll,
     clearFinished,
     moveOriginals,

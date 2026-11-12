@@ -431,6 +431,8 @@ export interface ExportRow {
   readonly progress: number | null;
   readonly action: "cancel" | "retry" | "show" | null;
   readonly resultPath: string;
+  /** A running export that Pause holds where it is. */
+  readonly held?: boolean;
 }
 
 export interface ExportRows {
@@ -466,7 +468,7 @@ export function exportRows(
       const progress = Math.round(item.progress ?? 0);
       const attempt = view && item.id === view.runningItemId ? view.attempt : 1;
       running.push({...base, kind: "running", detail: runningDetail(item, progress, formatDuration, attempt), sizes: null,
-        progress: item.progress_info?.indeterminate ? null : progress, action: "cancel"});
+        progress: item.progress_info?.indeterminate ? null : progress, action: "cancel", held: isPausedExport(item)});
     } else if (item.state === "pending") {
       waiting.push({...base, kind: "waiting", detail: "Waiting", sizes: null, progress: null, action: "cancel"});
     } else if (item.state === "paused") {
@@ -494,6 +496,11 @@ export function formatFps(fps: number): string {
   return `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps`;
 }
 
+/** A running export held by Pause; the backend names it so while it waits. */
+export function isPausedExport(item: QueueItem): boolean {
+  return item.state === "running" && item.status_text === "Paused";
+}
+
 // plain encoding needs no verb; other steps such as a second pass or a cut's joining say theirs
 function runningDetail(
   item: QueueItem,
@@ -502,6 +509,8 @@ function runningDetail(
   attempt = 1,
 ): string {
   const info = item.progress_info ?? {};
+  // a held export's speed and time left are out of date, so only where it stopped is said
+  if (isPausedExport(item)) return progress > 0 ? `Paused at ${progress}%` : "Paused";
   const parts: string[] = [];
   const retrying = attemptStatus(item, attempt);
   if (retrying) parts.push(retrying);

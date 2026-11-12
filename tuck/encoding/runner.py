@@ -5,6 +5,7 @@ import copy
 import errno
 import logging
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -161,6 +162,32 @@ def _emit(on_progress: ProgressCallback | None, progress: EncodeProgress | float
             raise
 
 
+def _suspend_process(proc: subprocess.Popen, *, suspend: bool) -> None:
+    """Stops or restarts a running process in place, the way a debugger does."""
+    if sys.platform == "win32":
+        import ctypes
+
+        process_suspend_resume = 0x0800
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(process_suspend_resume, False, proc.pid)
+        if not handle:
+            raise OSError(f"Could not open FFmpeg (pid {proc.pid}) to pause it")
+        try:
+            call = (
+                ctypes.windll.ntdll.NtSuspendProcess
+                if suspend
+                else ctypes.windll.ntdll.NtResumeProcess
+            )
+            status = call(handle)
+        finally:
+            kernel32.CloseHandle(handle)
+        if status != 0:
+            action = "pause" if suspend else "resume"
+            raise OSError(f"Windows refused to {action} FFmpeg ({status & 0xFFFFFFFF:#x})")
+    else:
+        os.kill(proc.pid, signal.SIGSTOP if suspend else signal.SIGCONT)
+
+
 class FFmpegEngine:
     def __init__(self) -> None:
         self._process: subprocess.Popen | None = None
@@ -176,6 +203,9 @@ class FFmpegEngine:
         self._stream_plan: EncodePlan | None = None
         self._cut_runner = CutRunner()
         self._low_priority = False
+        # set while exports may run; a pause clears it, and a new FFmpeg waits for it
+        self._unpaused = threading.Event()
+        self._unpaused.set()
 
     @property
     def last_stderr(self) -> str:
@@ -877,11 +907,37 @@ class FFmpegEngine:
         self._cancel_event.clear()
         self._cut_runner.reset_cancel()
 
+    def pause(self) -> None:
+        """Holds the running FFmpeg where it is; a later pass of the same export waits too."""
+        with self._lock:
+            if not self._unpaused.is_set():
+                return
+            self._unpaused.clear()
+            proc = self._process
+            if proc and proc.poll() is None:
+                _suspend_process(proc, suspend=True)
+
+    def resume(self) -> None:
+        with self._lock:
+            if self._unpaused.is_set():
+                return
+            self._unpaused.set()
+            proc = self._process
+            if proc and proc.poll() is None:
+                _suspend_process(proc, suspend=False)
+
     def cancel(self) -> None:
         self._cancel_event.set()
         self._cut_runner.cancel()
         with self._lock:
             proc = self._process
+            # a stopped process acts on no signal but a kill until it runs again; the queue's
+            # own pause keeps the next export from starting
+            if not self._unpaused.is_set():
+                if proc and proc.poll() is None:
+                    with contextlib.suppress(OSError):
+                        _suspend_process(proc, suspend=False)
+                self._unpaused.set()
             if proc and proc.poll() is None:
                 if os.name == "nt":
                     self._kill_process_tree_windows(proc)
@@ -1079,6 +1135,9 @@ class FFmpegEngine:
     ) -> subprocess.Popen:
         if self._low_priority and sys.platform == "win32":
             creationflags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        # a paused export starts its next pass only once it is resumed; cancel lifts the hold
+        # too, and the cancel check below then stops it
+        self._unpaused.wait()
         with self._lock:
             # cancel() takes this lock before killing the current process, so checking here
             # means a cancel between runs is never followed by a fresh FFmpeg

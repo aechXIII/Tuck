@@ -340,6 +340,14 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  pauseExports() {
+    return this.#record("pauseExports", [], this.#responses.pauseExports ?? success({ paused: true }));
+  }
+
+  continueExports() {
+    return this.#record("continueExports", [], this.#responses.continueExports ?? success({ continued: true }));
+  }
+
   getQueueState() {
     return this.#record(
       "getQueueState",

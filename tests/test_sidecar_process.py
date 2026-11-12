@@ -366,7 +366,12 @@ def test_subprocess_keeps_two_request_ids_and_stdout_as_ndjson(sidecar: SidecarP
     responses = {str(first["id"]): first, str(second["id"]): second}
 
     assert set(responses) == {"queue-1", "health-2"}
-    assert responses["queue-1"]["result"] == {"items": [], "current_id": None, "pending_ids": []}
+    assert responses["queue-1"]["result"] == {
+        "items": [],
+        "current_id": None,
+        "pending_ids": [],
+        "paused": False,
+    }
     assert responses["health-2"]["result"] == {"status": "ok"}
 
 

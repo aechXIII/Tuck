@@ -260,6 +260,8 @@ export interface DomainBackendClient {
   // exports that came back paused after Tuck closed mid-batch
   resumeExports(): Promise<BackendResult<QueuedIdsPayload>>;
   stopAfterCurrent(): Promise<BackendResult<EmptyPayload>>;
+  pauseExports(): Promise<BackendResult<EmptyPayload>>;
+  continueExports(): Promise<BackendResult<EmptyPayload>>;
   getQueueState(): Promise<BackendResult<QueueState>>;
   getDiagnostics(context?: DiagnosticsContext): Promise<BackendResult<DiagnosticsPayload>>;
   copyText(text: string): Promise<BackendResult<EmptyPayload>>;
