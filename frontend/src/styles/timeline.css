@@ -1146,6 +1146,42 @@ body.task-cut #timeline-audio-tools {
 .tl-corner-time.hid {
   display: none;
 }
+/* the time is a button: a click turns it into a field for typing another one, in the same place
+   and the same type, so the text doesn't move (the corner outranks the app's wide text fields) */
+.tl-corner-time .tl-time-go,
+.tl-corner-time .tl-time-field {
+  height: 18px;
+  margin: 0 0 0 -4px;
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.tl-corner-time .tl-time-go {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  cursor: text;
+}
+.tl-corner-time .tl-time-go:hover {
+  background: var(--raised);
+}
+/* drawn inside the edge: the corner sits at the very top of the timeline, which would cut a ring off */
+.tl-corner-time .tl-time-go:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
+}
+/* a focused field looks as every text field in Tuck does, and a time it can't go to turns it red */
+.tl-corner-time .tl-time-field {
+  width: auto;
+  padding: 0 3px;
+  border: 1px solid var(--accent);
+  background: var(--raised-2);
+}
+.tl-corner-time .tl-time-field[aria-invalid="true"] {
+  border-color: var(--danger);
+}
 
 #sequence-frame {
   position: relative;

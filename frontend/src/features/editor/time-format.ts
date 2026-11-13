@@ -42,6 +42,33 @@ export function formatClockTime(seconds: number, format: TimeFormat, fps?: numbe
   return `${formatTime(Math.floor(centiseconds / 100))}.${String(centiseconds % 100).padStart(2, "0")}`;
 }
 
+/**
+ * Reads a typed time back into seconds: what `formatClockTime` writes in any format ("1:03.40",
+ * "00:01:03:12", "1902 f"), plain seconds, or hours, minutes and seconds. A comma works as the
+ * decimal point. Null when the text isn't a time.
+ */
+export function parseClockTime(text: string, format: TimeFormat, fps?: number): number | null {
+  const rate = frameRate(fps);
+  const value = text.trim().replace(/,/g, ".");
+  if (!value) return null;
+  const frames = /^(\d+)\s*f$/i.exec(value)?.[1] ?? (format === "frames" && /^\d+$/.test(value) ? value : null);
+  if (frames !== null) return Number(frames) / rate;
+  const parts = value.split(":");
+  if (parts.some((part) => !/^(\d+(\.\d*)?|\.\d+)$/.test(part))) return null;
+  // only the last part can have a fraction
+  if (parts.slice(0, -1).some((part) => part.includes("."))) return null;
+  const numbers = parts.map(Number);
+  if (numbers.length === 4) {
+    // timecode counts its frames at the nominal rate, as formatClockTime writes them
+    const nominal = Math.max(1, Math.round(rate));
+    const [hours = 0, minutes = 0, seconds = 0, frame = 0] = numbers;
+    if ((parts[3] ?? "").includes(".") || frame >= nominal) return null;
+    return ((hours * 3600 + minutes * 60 + seconds) * nominal + frame) / rate;
+  }
+  if (numbers.length > 3) return null;
+  return numbers.reduce((total, part) => total * 60 + part, 0);
+}
+
 function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }

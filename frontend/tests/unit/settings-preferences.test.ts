@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { accentColor, applyAppearance, createInterfaceSizer, interfaceSize, textSize } from "../../src/features/appearance/appearance.ts";
-import { checkedAtText, formatClockTime, timeFormat } from "../../src/features/editor/time-format.ts";
+import { checkedAtText, formatClockTime, parseClockTime, timeFormat } from "../../src/features/editor/time-format.ts";
 import { createSessionFiles, SESSION_FILES_MAX } from "../../src/features/library/session-files.ts";
 import { finishedNotification, type QueueItem } from "../../src/features/queue/queue-view.ts";
 import { nextPlaybackSpeed, PLAYBACK_SPEEDS } from "../../src/features/player/player.ts";
@@ -96,6 +96,33 @@ test("the last update check reads as today, yesterday, or a date in local time",
   // anything Python didn't save as a time reads as never checked
   for (const stored of ["", "1", "yesterday", "<b>2026-10-24</b>", 1729771531, null]) {
     assert.equal(checkedAtText(stored, now), "");
+  }
+});
+
+test("a typed time reads back in every format, and anything else isn't a time", () => {
+  const close = (actual: number | null, expected: number) =>
+    assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  // what each format shows comes back as the same moment
+  for (const format of ["seconds", "timecode", "frames"] as const) {
+    for (const [seconds, fps] of [[63.4, 30], [1, 29.97], [3600, 30000 / 1001], [12.4, 60]] as const) {
+      const shown = formatClockTime(seconds, format, fps);
+      const read = parseClockTime(shown, format, fps);
+      assert.equal(formatClockTime(read ?? -1, format, fps), shown, `${format} ${shown}`);
+    }
+  }
+  close(parseClockTime("1:03.40", "seconds"), 63.4);
+  close(parseClockTime("63.4", "seconds"), 63.4);
+  close(parseClockTime("1:02:03.5", "seconds"), 3723.5);
+  close(parseClockTime(" 12,4 ", "seconds"), 12.4);
+  close(parseClockTime(".5", "seconds"), 0.5);
+  // frames can be typed in any format with an f, and plainly when frames are shown
+  close(parseClockTime("1902 f", "seconds", 30), 63.4);
+  close(parseClockTime("1902", "frames", 30), 63.4);
+  close(parseClockTime("00:01:03:12", "timecode", 30), 63.4);
+  // a timecode-style time works whatever the timeline shows
+  close(parseClockTime("1:03.40", "timecode", 30), 63.4);
+  for (const text of ["", "abc", "1:", ":30", "1.5:30", "-3", "1:2:3:4:5", "00:00:01:30", "00:00:01:2.5", "12 seconds"]) {
+    assert.equal(parseClockTime(text, "timecode", 30), null, text);
   }
 });
 

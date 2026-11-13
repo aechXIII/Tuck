@@ -16,6 +16,7 @@ import { frameLayout, FrameStripStore, type FrameSprite } from "./frames.ts";
 import { installMarkers, splitAtMarkers as splitSegmentsAtMarkers, type MarkerApi } from "./markers.ts";
 import { installEditMenu } from "./edit-menu.ts";
 import { installHoverTime } from "./hover-time.ts";
+import { installGoToTime } from "./go-to-time.ts";
 import { takeOut } from "./ripple.ts";
 
 export interface TimelineHost {
@@ -1001,8 +1002,11 @@ function setPlayheadUI(sec: number, full?: number) {
 function paintTimelineReadout(sec: number, full: number) {
   const corner = byId("tl-corner-time");
   if (corner) {
-    corner.textContent = formatTimelineTime(sec);
-    corner.setAttribute("aria-label", "Playhead at " + formatTimelineTime(sec) + " of " + formatTimelineTime(full));
+    // the time is the button that opens the field for typing another one, which stays while it's open
+    const shown = byId("tl-time-go") ?? corner;
+    const text = formatTimelineTime(sec);
+    if (shown.textContent !== text) shown.textContent = text;
+    corner.setAttribute("aria-label", "Playhead at " + text + " of " + formatTimelineTime(full));
   }
   const readout = byId("tl-time");
   if (!readout) return;
@@ -2313,6 +2317,13 @@ function initTimelineResizer() {
     const clip = selectedClip(session);
     return clip && probeStatus(clip) === "ready" ? videoDuration() : 0;
   };
+  installGoToTime({
+    document: documentRef,
+    duration: readyDuration,
+    format: () => host.timeFormat?.() ?? "seconds",
+    fps: () => selectedClip(session)?.probeData?.fps,
+    seek: (seconds) => host.seekPreview?.(seconds),
+  });
   installHoverTime({
     document: documentRef,
     duration: readyDuration,
