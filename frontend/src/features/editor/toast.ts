@@ -43,6 +43,13 @@ export interface ConfirmIntent {
   readonly danger?: boolean;
 }
 
+/** For a question whose other answer does something too, which Escape doesn't. */
+export interface ConfirmOptions {
+  readonly onCancel?: () => void;
+  // when neither answer loses anything, Enter takes the suggested one
+  readonly focusConfirm?: boolean;
+}
+
 export const discardChangesIntent: ConfirmIntent = {
   title: "Unsaved changes",
   confirmLabel: "Discard changes",
@@ -374,7 +381,7 @@ function dismissToast(id: string): void {
   }, 140);
 }
 
-export function confirmToast(msg: string, cb: () => void, intent: ConfirmIntent): void {
+export function confirmToast(msg: string, cb: () => void, intent: ConfirmIntent, options: ConfirmOptions = {}): void {
   const box = prepareModalBox("mod-box confirm-dialog");
   const title = document.createElement("h2");
   title.id = "confirm-title";
@@ -390,7 +397,10 @@ export function confirmToast(msg: string, cb: () => void, intent: ConfirmIntent)
   cancelButton.className = "btn2";
   cancelButton.id = "confirm-cancel";
   cancelButton.textContent = intent.cancelLabel;
-  cancelButton.addEventListener("click", closeMod);
+  cancelButton.addEventListener("click", () => {
+    closeMod();
+    options.onCancel?.();
+  });
   const acceptButton = document.createElement("button");
   acceptButton.type = "button";
   acceptButton.className = intent.danger ? "btn1 danger" : "btn1";
@@ -399,7 +409,11 @@ export function confirmToast(msg: string, cb: () => void, intent: ConfirmIntent)
   acceptButton.addEventListener("click", acceptConfirm);
   actions.append(cancelButton, acceptButton);
   box.replaceChildren(title, copy, actions);
-  openModal(box, { labelledBy: "confirm-title", describedBy: "confirm-copy", initialFocus: cancelButton });
+  openModal(box, {
+    labelledBy: "confirm-title",
+    describedBy: "confirm-copy",
+    initialFocus: options.focusConfirm ? acceptButton : cancelButton,
+  });
   pendingConfirm = cb;
 }
 

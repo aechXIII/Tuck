@@ -147,6 +147,20 @@ class ProcessingQueue:
                 (list(self._items.values()), self._current_item, list(self._pending))
             )
 
+    def unfinished_plans(self) -> list[tuple[EncodePlan, float]]:
+        """The video exports still to write and how far each is, for the free space check.
+
+        The plans aren't copied: the check only reads their sizes, and an export that changes
+        its bitrate for a retry while being read is close enough for an estimate.
+        """
+        with self._condition:
+            items = [self._items[item_id] for item_id in self._pending if item_id in self._items]
+            if self._current_item is not None:
+                items.insert(0, self._current_item)
+            return [
+                (item.plan, item.progress) for item in items if isinstance(item.plan, EncodePlan)
+            ]
+
     def enqueue(self, plan: EncodePlan | CutPlan, *, work: RequestWork | None = None) -> QueueItem:
         with self._condition:
             item = self._add_pending(plan, work)

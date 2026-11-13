@@ -103,6 +103,13 @@ def _normalize_result(request: Request, value: object) -> Response:
                     entries = value.get(key)
                     if isinstance(entries, list) and _is_json_value(entries):
                         details[key] = entries
+                space = value.get("space")
+                if (
+                    value.get("code") == "low_space"
+                    and isinstance(space, dict)
+                    and _is_json_value(space)
+                ):
+                    details["space"] = space
                 code = _domain_code(request.method, field, value.get("code"))
                 return Response.failure(
                     request.request_id,
@@ -143,6 +150,9 @@ def _domain_code(method: str, field: object, code: object) -> str | None:
     # the page waits for the exports, or drops a result a newer request stopped
     if method in {"estimate_size", "make_gif_preview"} and code in {"export_running", "cancelled"}:
         return code
+    # the page asks whether to export anyway or pick another folder
+    if method in {"enqueue_with_options", "enqueue_batch"} and code == "low_space":
+        return "LOW_SPACE"
     # a probe's message is plain words now, so a missing file says so with its code
     if method in {"probe_file", "probe_audio_file"} and code == "invalid_path":
         return "INVALID_PATH"

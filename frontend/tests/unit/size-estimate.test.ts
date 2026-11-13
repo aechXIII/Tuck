@@ -139,3 +139,18 @@ test("nothing to estimate stops the running one and goes back to Auto", async ()
   await tick();
   assert.equal(h.estimates.view().state, "idle");
 });
+
+test("an export finds the size a finished estimate gave for its exact settings", async () => {
+  const h = harness((req) => (Number((req as unknown as { crf: number }).crf) === 23 ? ok(96) : fail("failed")));
+  h.estimates.update(request(23), false);
+  await tick();
+  await tick();
+  // the export's request has no request id, and still matches
+  const exported = { source: "a.mp4", rate_control_method: "crf", crf: 23 } as unknown as PlanRequest;
+  assert.equal(h.estimates.sizeFor(exported), 96 * MB);
+  h.estimates.update(request(24), false);
+  await tick();
+  await tick();
+  assert.equal(h.estimates.sizeFor(request(24)), null);
+  assert.equal(h.estimates.sizeFor(request(30)), null);
+});

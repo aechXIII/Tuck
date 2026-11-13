@@ -18,6 +18,8 @@ export interface SizeEstimates {
   /** the selected video's Quality request, or null when it has nothing to estimate */
   update(request: PlanRequest | null, exportsRunning: boolean): void;
   view(): EstimateView;
+  /** the size a finished estimate gave for exactly this request, in bytes, or null */
+  sizeFor(request: PlanRequest): number | null;
 }
 
 export interface SizeEstimateDeps {
@@ -158,5 +160,9 @@ export function createSizeEstimates(deps: SizeEstimateDeps): SizeEstimates {
       timer = setTimeout(() => void run(key, request), settle);
     },
     view: () => shown,
+    sizeFor(request) {
+      const known = results.get(estimateKey(request));
+      return known?.state === "done" ? Math.round(known.sizeMb * 1024 * 1024) : null;
+    },
   };
 }

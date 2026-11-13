@@ -12,7 +12,8 @@ import { cropForAspect, isFullCrop, type CropTransform } from "../transform/crop
 import { SegmentEditing } from "../timeline/segments.ts";
 import { hiddenParts, launchTask, taskAt, taskIndex, visibleTasks } from "../settings/visibility.ts";
 import { legacyBackendResult } from "../editor/backend-compat.ts";
-import { closeMod, showMod, toast } from "../editor/toast.ts";
+import { closeMod, confirmToast, showMod, toast } from "../editor/toast.ts";
+import { lowSpaceOf, lowSpaceQuestion } from "./space-check.ts";
 import { reasonSentence, withReason } from "../editor/format.ts";
 import { profileChangeSummary, profileSummary } from "../profiles/profile-summary.ts";
 import { formatMbps, keyframeLabel, maxBitrateRow, parseMaxBitrate, tenBitRow } from "./encoding-extras.ts";
@@ -1649,7 +1650,48 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     await enqueueSelected(true);
   }
 
-  async function enqueueSelected(copy: boolean): Promise<void> {
+  // the request carries the Quality estimate made for these exact settings, so the backend can
+  // tell whether the file fits on its drive; allow_low_space is the answer Export anyway
+  function exportRequest(path: string, allowLowSpace: boolean): Record<string, unknown> {
+    const request = buildRequest(path);
+    const estimate = estimates.sizeFor(request as PlanRequest);
+    return {
+      ...request,
+      ...(estimate ? { expected_size_bytes: estimate } : {}),
+      ...(allowLowSpace ? { allow_low_space: true } : {}),
+    };
+  }
+
+  // the export won't fit where it saves: pick another folder, or export anyway. Returns false
+  // when the refusal carries no sizes, so it is reported like any other
+  function askAboutSpace(details: unknown, again: (allowLowSpace: boolean) => Promise<void>): boolean {
+    const space = lowSpaceOf(details);
+    if (!space) return false;
+    const { title, body } = lowSpaceQuestion(space);
+    confirmToast(body, () => void changeFolderThen(() => again(false)), {
+      title,
+      confirmLabel: "Change folder…",
+      cancelLabel: "Export anyway",
+    }, { onCancel: () => void again(true), focusConfirm: true });
+    return true;
+  }
+
+  // the folder is the export folder in Settings, so later exports don't run into the same drive
+  async function changeFolderThen(again: () => Promise<void>): Promise<void> {
+    const picked = await legacyBackendResult(client().pickFolder());
+    if (!(picked.ok && typeof picked.path === "string" && picked.path)) return;
+    const patch = { output_location: "folder", output_dir: picked.path };
+    const saved = await legacyBackendResult(client().saveSettings(patch as never));
+    if (!saved.ok) {
+      toast(withReason("Couldn’t change the export folder.", saved.error), "err");
+      return;
+    }
+    Object.assign(appSettings(), patch);
+    toast(`Exports now go to ${picked.path}.`, "info");
+    await again();
+  }
+
+  async function enqueueSelected(copy: boolean, allowLowSpace = false): Promise<void> {
     if (enqueueing) return;
     if (!lut.valid() || !blending.reportValidity() || !videoSettingsValid()) return;
     const path = session.selPath;
@@ -1666,8 +1708,9 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     }
     await whileEnqueueing(async () => {
       const r = await legacyBackendResult(
-        client().enqueueWithOptions(buildRequest(clip.path) as never),
+        client().enqueueWithOptions(exportRequest(clip.path, allowLowSpace) as never),
       );
+      if (!r.ok && r.code === "LOW_SPACE" && askAboutSpace(r.details, (allow) => enqueueSelected(copy, allow))) return;
       if (!r.ok && r.code === "BACKEND_TIMEOUT") {
         // the request may still have reached the queue, so it is checked before being called a failure
         await deps.pollQueue();
@@ -1723,7 +1766,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   // every video given, in Library order, the way Compress all sends them: unreadable ones are
   // skipped and named, and ones already in Exports aren't queued twice
-  async function exportVideos(paths: readonly string[]): Promise<void> {
+  async function exportVideos(paths: readonly string[], allowLowSpace = false): Promise<void> {
     if (wf === 2) { await cutting.exportCuts(paths); return; }
     if (enqueueing) return;
     if (!lut.valid() || !blending.reportValidity() || !videoSettingsValid()) return;
@@ -1748,9 +1791,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       toast(alreadyQueued.length === 1 ? "That video is already in Exports." : "These videos are already in Exports.", "info");
       return;
     }
-    const requests = toQueue.map((path) => buildRequest(session.clips[path]!.path) as never);
+    const requests = toQueue.map((path) => exportRequest(session.clips[path]!.path, allowLowSpace) as never);
     await whileEnqueueing(async () => {
       const r = await legacyBackendResult(client().enqueueBatch(requests));
+      if (!r.ok && r.code === "LOW_SPACE" && askAboutSpace(r.details, (allow) => exportVideos(paths, allow))) return;
       const errors = toStringArray(r.errors);
       if (!r.ok && r.code === "BACKEND_TIMEOUT") {
         await deps.pollQueue();

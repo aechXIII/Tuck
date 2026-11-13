@@ -53,6 +53,7 @@ from .encoding.runner import EncodeCancelled
 from .engine import cleanup_cache, is_ffmpeg_available
 from .engine import get_available_encoders as _engine_available_encoders
 from .frame_export import export_frame
+from .free_space import LowSpace, allows_low_space, check_space, requested_estimate
 from .gif_preview import GifPreviews
 from .joining.plan import JoinError
 from .joining.service import JoinService
@@ -123,6 +124,16 @@ from .size_estimate import SizeEstimator
 from .timeline_frames import TILE_HEIGHT, TILE_WIDTH, validate_timeline_request
 
 logger = logging.getLogger(__name__)
+
+
+def _low_space_refusal(low: LowSpace) -> BridgeResult:
+    # nothing was added; the page asks, and sends the exports again with allow_low_space
+    return {
+        "ok": False,
+        "code": "low_space",
+        "error": f"Not enough space on {low.drive or 'the drive'}",
+        "space": low.to_dict(),
+    }
 
 
 class BridgeAPI:
@@ -755,6 +766,12 @@ class BridgeAPI:
 
         try:
             enc_plan = self._build_plan(req, profile)
+            if not allows_low_space(raw):
+                low = check_space(
+                    [(enc_plan, requested_estimate(raw))], self._queue.unfinished_plans()
+                )
+                if low is not None:
+                    return _low_space_refusal(low)
             item = self._queue.enqueue(enc_plan)
             return {"ok": True, "item_id": item.id}
         except Exception as e:
@@ -799,19 +816,15 @@ class BridgeAPI:
         enqueued: list[str] = []
         errors: list[str] = []
         rejections: list[JsonValue] = []
+        # every video is planned before any is added, so the space check sees the whole batch
+        planned: list[tuple[int, dict[str, Any], EncodePlan | None]] = []
 
         for idx, entry in enumerate(raw):
             if not isinstance(entry, dict):
                 errors.append(f"Request {idx}: expected JSON object")
                 continue
             if entry.get("operation") == "cut":
-                response = self._enqueue_cut(entry, work)
-                item_id = response.get("item_id")
-                if response["ok"] and isinstance(item_id, str):
-                    enqueued.append(item_id)
-                else:
-                    errors.append(str(response["error"]))
-                    rejections.append({"index": idx, **response})
+                planned.append((idx, entry, None))
                 continue
             # the request's time budget is for preparing cuts; encodes plan quickly
             try:
@@ -829,11 +842,35 @@ class BridgeAPI:
             try:
                 if planning_options is None:
                     planning_options = self._planning_options()
-                enc_plan = self._build_plan(req, profile, planning_options)
-                item = self._queue.enqueue(enc_plan)
-                enqueued.append(item.id)
+                planned.append((idx, entry, self._build_plan(req, profile, planning_options)))
             except Exception as e:
                 errors.append(f"{Path(req.source).name}: {e}")
+
+        low = check_space(
+            (
+                (enc_plan, requested_estimate(entry))
+                for _, entry, enc_plan in planned
+                if enc_plan is not None and not allows_low_space(entry)
+            ),
+            self._queue.unfinished_plans(),
+        )
+        if low is not None:
+            return _low_space_refusal(low)
+
+        for idx, entry, enc_plan in planned:
+            if enc_plan is None:
+                response = self._enqueue_cut(entry, work)
+                item_id = response.get("item_id")
+                if response["ok"] and isinstance(item_id, str):
+                    enqueued.append(item_id)
+                else:
+                    errors.append(str(response["error"]))
+                    rejections.append({"index": idx, **response})
+                continue
+            try:
+                enqueued.append(self._queue.enqueue(enc_plan).id)
+            except Exception as e:
+                errors.append(f"{Path(enc_plan.source).name}: {e}")
 
         if not enqueued:
             return {
