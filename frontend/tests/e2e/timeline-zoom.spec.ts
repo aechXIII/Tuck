@@ -92,16 +92,50 @@ test("Ctrl+wheel zooms around the pointer and a plain wheel still scrolls", asyn
   expect(await secondsOnScreen(page, 600)).toBeGreaterThan(590);
 });
 
-// where the playhead is across the visible lanes: 0 at their left edge, 1 at the frame's right edge
+// where the playhead is across the lanes in sight, which start where the track names end: 0 at
+// their left edge, 1 at the frame's right edge
 function playheadInView(page: Page): Promise<number> {
   return page.evaluate(() => {
     const frame = document.getElementById("sequence-frame")!.getBoundingClientRect();
-    const track = document.getElementById("tl-track")!.getBoundingClientRect();
+    const layer = document.getElementById("seq-playhead-layer")!;
     const head = document.getElementById("seq-playhead")!.getBoundingClientRect();
-    const left = Math.max(frame.left, track.left);
+    const left = frame.left + layer.offsetLeft;
     return (head.left + head.width / 2 - left) / (frame.right - left);
   });
 }
+
+test("the track names and the playhead time stay at the left while a zoomed timeline scrolls", async ({ page }) => {
+  await open(page, 60);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press("Control+=");
+  const frame = page.locator("#sequence-frame");
+  const names = () => page.evaluate(() => {
+    const box = document.getElementById("sequence-frame")!.getBoundingClientRect();
+    return ["video-track-head", "source-audio-head"].map((id) => {
+      const head = document.getElementById(id)!.getBoundingClientRect();
+      const at = document.elementFromPoint(head.left + 20, head.top + head.height / 2);
+      return { offset: Math.round(head.left - box.left), onTop: !!at?.closest(`#${id}`) };
+    });
+  });
+  const before = await names();
+  await frame.evaluate((element) => { element.scrollLeft = element.scrollWidth / 2; });
+  await expect.poll(() => frame.evaluate((element) => element.scrollLeft)).toBeGreaterThan(1000);
+  // the names didn't move, and nothing of the lanes is drawn over them
+  expect(await names()).toEqual(before);
+  expect(before.every((name) => name.onTop)).toBe(true);
+
+  // a ruler number that scrolled to the left goes under the playhead time instead of through it
+  const covered = await page.evaluate(() => {
+    const corner = document.getElementById("tl-corner-time")!.getBoundingClientRect();
+    const under = [...document.querySelectorAll<HTMLElement>(".seq-tick span")]
+      .map((label) => label.getBoundingClientRect())
+      .find((label) => label.left > corner.left + 4 && label.right < corner.right - 4);
+    if (!under) return "no number under the time";
+    const at = document.elementFromPoint(under.left + under.width / 2, under.top + under.height / 2);
+    return at?.closest("#tl-corner-time") ? "covered" : `showing over it: ${at?.className}`;
+  });
+  expect(covered).toBe("covered");
+});
 
 // moves the playhead as playing does: the test video has no media, so the page player gets its time
 // the way a playing video reports it, and the native engine takes the skip keys

@@ -72,18 +72,19 @@ test("zoom anchoring keeps the subject centered and clamps at both edges", () =>
 });
 
 test("a zoomed view turns a page when the playhead walks out of it, and stays put while it's in sight", () => {
-  // 1000 px of view over a 5000 px lane that starts after 135 px of track names
+  // 1000 px of view over a 5000 px lane; the track names stay over the first 135 px, so 865 px of
+  // lanes are in sight, and a page on lands the playhead 8% into them, at 204.2 px
   const view = { scroll: 0, width: 1000, content: 5141, laneLeft: 135, laneWidth: 5000 };
   const at = (x: number) => ((x - view.laneLeft) / view.laneWidth) * 100;
   assert.equal(timeline.followScroll(view, at(500)), null);
   assert.equal(timeline.followScroll(view, at(997)), null);
   // past the right edge the playhead lands 8% into the next page
-  assert.equal(timeline.followScroll(view, at(999)), 999 - 80);
+  assert.equal(timeline.followScroll(view, at(999)), Math.round(999 - 204.2));
   // a jump far on also ends with the playhead in sight
   const far = { ...view, scroll: 2000 };
-  assert.equal(timeline.followScroll(far, at(3500)), 3500 - 80);
-  // stepping back past the left edge turns back, with the playhead near the right
-  assert.equal(timeline.followScroll(far, at(1990)), 1990 - 920);
+  assert.equal(timeline.followScroll(far, at(3500)), Math.round(3500 - 204.2));
+  // going under the names counts as leaving the view: it turns back, the playhead near the right
+  assert.equal(timeline.followScroll(far, at(2100)), Math.round(2100 - 930.8));
   assert.equal(timeline.followScroll(far, at(2500)), null);
   // the view stops at both ends of the content, where the lane's ends are in sight
   assert.equal(timeline.followScroll({ ...view, scroll: 4141 }, 100), null);

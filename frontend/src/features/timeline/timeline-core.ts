@@ -143,7 +143,8 @@ export interface FollowView {
   readonly scroll: number;
   readonly width: number;
   readonly content: number;
-  /** where the playhead's lane starts and how wide it is */
+  /** where the playhead's lane starts and how wide it is; the track names stay over the first
+   * `laneLeft` pixels of the view, so the lanes show only to their right */
   readonly laneLeft: number;
   readonly laneWidth: number;
 }
@@ -159,11 +160,13 @@ const FOLLOW_EDGE = 2;
  */
 export function followScroll(view: FollowView, percent: number): number | null {
   const x = view.laneLeft + (Math.min(100, Math.max(0, percent)) / 100) * view.laneWidth;
-  const start = Math.max(view.scroll, view.laneLeft);
+  const start = view.scroll + view.laneLeft;
   const end = view.scroll + view.width - FOLLOW_EDGE;
   if (x >= start && x <= end) return null;
-  const wanted = x > end ? x - FOLLOW_LEAD * view.width : x - (1 - FOLLOW_LEAD) * view.width;
-  const target = Math.round(Math.min(Math.max(0, view.content - view.width), Math.max(0, wanted)));
+  // where in the view the playhead lands, measured across the lanes the names leave in sight
+  const shown = view.width - view.laneLeft;
+  const landing = view.laneLeft + (x > end ? FOLLOW_LEAD : 1 - FOLLOW_LEAD) * shown;
+  const target = Math.round(Math.min(Math.max(0, view.content - view.width), Math.max(0, x - landing)));
   return Math.abs(target - view.scroll) < 0.5 ? null : target;
 }
 

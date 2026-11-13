@@ -34,11 +34,17 @@ body.timeline-resizing * {
   cursor: ns-resize !important;
   user-select: none !important;
 }
+/* a dimmed track name dims what's in it, not its background, which the lanes scroll under */
+#audio-editor.disabled .seq-lane,
+#audio-editor.disabled .seq-head > *,
+.seq-row.disabled .seq-lane,
+.seq-row.disabled .seq-head > * {
+  opacity: 0.4;
+}
 #audio-editor.disabled .seq-lane,
 #audio-editor.disabled .seq-head,
 .seq-row.disabled .seq-lane,
 .seq-row.disabled .seq-head {
-  opacity: 0.4;
   pointer-events: none;
 }
 #timeline-row.seq-toolbar::-webkit-scrollbar {
@@ -844,7 +850,7 @@ body.task-cut .seq-row.imported .seq-track-mute {
   visibility: hidden;
 }
 body.task-cut #imported-audio-tracks .seq-row.imported .seq-lane,
-body.task-cut #imported-audio-tracks .seq-row.imported .seq-head {
+body.task-cut #imported-audio-tracks .seq-row.imported .seq-head > * {
   opacity: 0.4;
 }
 
@@ -1107,16 +1113,17 @@ body.task-cut #timeline-audio-tools {
 }
 
 /* the timeline's time sits over the track names, level with the ruler, and stays put while the
-   tracks scroll */
+   tracks scroll; the ruler's numbers pass under it, as the lanes pass under the names */
 .tl-corner-time {
   position: sticky;
   left: 0;
   top: 0;
-  z-index: 6;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 4px;
-  width: var(--timeline-head-width);
+  width: calc(var(--timeline-head-width) + 8px - var(--tl-inset));
+  background: var(--timeline-surface);
   height: 26px;
   margin-bottom: -26px;
   /* lines up with the track icons below it and shares a baseline with the ruler's numbers */
@@ -1128,7 +1135,6 @@ body.task-cut #timeline-audio-tools {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-overflow: ellipsis;
-  pointer-events: none;
 }
 .tl-corner-time.hid {
   display: none;
@@ -1193,6 +1199,28 @@ body.task-cut #timeline-audio-tools {
   min-width: 0;
   padding: 0 0 0 2px;
   border-right: 0;
+  /* the names stay at the left while a zoomed timeline scrolls, and the lanes, playhead and
+     markers pass under them */
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background: var(--timeline-surface);
+  /* reaches over the 1 to 2 px between rows, where the playhead would otherwise show through */
+  box-shadow: 0 -2px 0 var(--timeline-surface), 0 2px 0 var(--timeline-surface);
+}
+/* covers the gap beside the names up to where a lane's own edge starts, so a scrolled lane ends
+   where it does at rest */
+.seq-head::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  /* shadows reach over the gaps between rows without adding to the timeline's scroll height */
+  box-shadow: 0 -2px 0 var(--timeline-surface), 0 2px 0 var(--timeline-surface);
+  width: calc(8px - var(--tl-inset));
+  background: var(--timeline-surface);
+  pointer-events: none;
 }
 
 .seq-row.video .seq-head {
