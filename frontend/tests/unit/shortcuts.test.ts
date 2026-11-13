@@ -65,6 +65,7 @@ test("production commands are the source of the existing shortcut guide", () => 
     "edit.copy-edits": ["Ctrl+Shift+C"],
     "edit.paste-edits": ["Ctrl+Shift+V"],
     "playback.toggle": ["Space"],
+    "playback.copy-frame": [],
     "playback.save-frame": ["Ctrl+Shift+S"],
     "playback.step-backward": ["ArrowLeft"],
     "playback.step-forward": ["ArrowRight"],
@@ -887,6 +888,20 @@ test("Ctrl+Delete and Ctrl+Backspace remove the current video, but never while t
   assert.equal(typing.defaultPrevented, false);
   assert.equal(registry.dispatch(keyEvent("Delete", { ctrlKey: true }), { ...editor, settingsOpen: true }), null);
   assert.deepEqual(calls, ["remove", "remove", "delete", "delete"]);
+});
+
+test("the guide lists only actions with a key, so Copy frame joins it once it's given one", () => {
+  const labels = () => shortcuts.currentSections().flatMap((section) => section.items.map((item) => item.label));
+  try {
+    assert.equal(labels().includes("Copy frame"), false);
+    shortcuts.setShortcutOverrides({ "playback.copy-frame": ["Ctrl+Alt+C"] });
+    assert.equal(labels().includes("Copy frame"), true);
+    // removing every key of an action takes it out of the guide too
+    shortcuts.setShortcutOverrides({ "playback.save-frame": [] });
+    assert.equal(labels().includes("Save frame"), false);
+  } finally {
+    shortcuts.setShortcutOverrides({});
+  }
 });
 
 test("Ctrl+Enter exports the selected video from anywhere but a text field, and plain Enter stays the control's", () => {

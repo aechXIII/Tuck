@@ -272,6 +272,7 @@ export async function installFakeBackend(
           return { ok: true, value: { ...hardwarePlayback } };
         },
         restartTuck: () => respond("restartTuck", []),
+        copyFrame: (request: unknown) => respond("copyFrame", [request]),
         notifyWhenUnfocused: (title: string, body: string, exportId?: string) =>
           respond("notifyWhenUnfocused", exportId ? [title, body, exportId] : [title, body]),
         // a test presses a notification button through window.__tuckNotificationAction

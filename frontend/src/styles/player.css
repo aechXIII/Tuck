@@ -426,6 +426,18 @@ body:not(.task-cut) #stage-controls [data-cut-only] {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* only the desktop shell can put a picture on the clipboard, so elsewhere Copy frame isn't there */
+.pbtn.frame-copy[hidden] {
+  display: none;
+}
+/* once the picture is on the clipboard the copy icon turns into a check for a moment */
+.frame-copy .frame-copied-icon,
+.frame-copy[data-state="copied"] .frame-copy-icon {
+  display: none;
+}
+.frame-copy[data-state="copied"] .frame-copied-icon {
+  display: block;
+}
 #btn-play {
   width: calc(30px * var(--density-scale));
   height: calc(30px * var(--density-scale));

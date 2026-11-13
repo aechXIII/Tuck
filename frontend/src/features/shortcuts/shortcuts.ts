@@ -341,6 +341,15 @@ const COMMANDS: CommandDefinition[] = [
     context: "editor-no-typing",
   },
   {
+    id: "playback.copy-frame",
+    category: "Playback & navigation",
+    column: 0,
+    label: "Copy frame",
+    // Ctrl+Shift+C is Copy edits, so this starts with no key; Settings > Keyboard can give it one
+    bindings: [],
+    context: "editor-no-typing",
+  },
+  {
     id: "playback.step-backward",
     editLabel: "Previous frame",
     category: "Playback & navigation",
@@ -753,7 +762,11 @@ function commandSections(
     });
   });
 
-  return sections;
+  // the guide lists keys; an action with none (Copy frame until it's given one, or one whose keys
+  // were all removed) is in Settings > Keyboard instead
+  return sections
+    .map((section) => ({ ...section, items: section.items.filter((item) => item.keys.length) }))
+    .filter((section) => section.items.length);
 }
 
 function freezeTree<T>(value: T): T {

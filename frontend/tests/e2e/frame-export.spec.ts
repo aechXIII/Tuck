@@ -87,6 +87,53 @@ test("keyboard save works without a playable preview and keeps focus through mea
   expect(await calls(page, "pickSaveFile")).toEqual([["C:\\media\\Recording-frame-00-00-00-000.png", "png"]]);
 });
 
+test("Copy frame, beside Save frame, copies the picture you're on and shows that it did", async ({ page }) => {
+  const data = fixture();
+  data.responses.copyFrame = { warnings: [] };
+  await open(page, data);
+  const copy = page.locator("#btn-copy-frame");
+  await expect(copy).toBeVisible();
+  await expect(copy).toBeEnabled();
+  await expect(copy).toHaveAttribute("aria-label", "Copy frame");
+  // right of the camera
+  const save = (await page.locator("#btn-save-frame").boundingBox())!;
+  expect((await copy.boundingBox())!.x).toBeGreaterThan(save.x);
+
+  await playheadAtThreeSeconds(page);
+  await copy.click();
+  // the frame Save frame would write, with no file of its own and nothing asked
+  await expect.poll(() => calls(page, "copyFrame")).toHaveLength(1);
+  const [[request]] = await calls(page, "copyFrame") as [[Record<string, unknown>]];
+  expect(request).toMatchObject({ source: SOURCE, time: 3 });
+  expect(request).not.toHaveProperty("output");
+  expect(await calls(page, "pickSaveFile")).toHaveLength(0);
+  await expect(copy).toHaveAttribute("aria-label", "Copied");
+  await expect(copy.locator(".frame-copied-icon")).toBeVisible();
+  await expect(copy.locator(".frame-copy-icon")).toBeHidden();
+  await expect(page.locator("#toast-ct")).toContainText("Frame copied to clipboard.");
+  // and a moment later it's a copy button again
+  await expect(copy).toHaveAttribute("aria-label", "Copy frame", { timeout: 5000 });
+  await expect(copy.locator(".frame-copy-icon")).toBeVisible();
+
+  // it has no key of its own, so the guide leaves it out and Settings > Keyboard offers to add one
+  await page.keyboard.press("?");
+  await expect(page.locator(".kbs-row", { hasText: "Save frame" })).toBeVisible();
+  await expect(page.locator(".kbs-row", { hasText: "Copy frame" })).toHaveCount(0);
+});
+
+test("without a picture clipboard there is no Copy frame", async ({ page }) => {
+  await installFakeBackend(page, fixture());
+  // a backend without copyFrame, like the editor running outside the desktop app
+  await page.addInitScript(() => {
+    const client = window.tuckBackendClient as unknown as Record<string, unknown> | undefined;
+    if (client) delete client.copyFrame;
+  });
+  await page.goto("/");
+  await expect(page.locator("#player-bar")).toBeVisible();
+  await expect(page.locator("#btn-save-frame")).toBeVisible();
+  await expect(page.locator("#btn-copy-frame")).toBeHidden();
+});
+
 test("Save frame shortcuts can be changed in Keyboard settings and appear in the guide", async ({ page }) => {
   await open(page);
   const button = page.getByRole("button", { name: "Save frame", exact: true });

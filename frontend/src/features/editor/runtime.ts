@@ -822,6 +822,7 @@ export function installEditorRuntime(
     byId,
     notify: toast,
     client: getBackendClient,
+    pictureClipboard: () => hasBackendClient() && typeof getBackendClient().copyFrame === "function",
     ready: () => isProbeReady(session.selPath ? session.clips[session.selPath] : null) && player.sourceTime() != null,
     capture: () => {
       const clip = session.selPath ? session.clips[session.selPath] : undefined;
@@ -883,6 +884,7 @@ export function installEditorRuntime(
         "player-toggle-mute": () => player.toggleMute(),
         "player-fullscreen": () => player.toggleFullscreen(),
         "player-save-frame": () => void frameExport?.save(),
+        "player-copy-frame": () => void frameExport?.copy(),
         "transform-crop-aspect": (target) =>
           transform.setCropAspect(target.dataset.aspect ?? "off"),
         "transform-rotation": (target) =>
@@ -1079,6 +1081,10 @@ export function installEditorRuntime(
     shortcuts.registerAction("playback.save-frame", {
       enabled: () => frameExport?.available() ?? false,
       execute: () => void frameExport?.save(),
+    });
+    shortcuts.registerAction("playback.copy-frame", {
+      enabled: () => frameExport?.canCopy() ?? false,
+      execute: () => void frameExport?.copy(),
     });
     shortcuts.registerAction("playback.step-backward", {
       enabled: () => session.selPath !== null,

@@ -27,6 +27,13 @@ export interface FrameExportRequest {
   readonly lut?: LutSettingsJSON;
 }
 
+/** a frame for the clipboard: the picture Save frame writes, without a file to choose */
+export type FrameCopyRequest = Omit<FrameExportRequest, "output">;
+
+export interface FrameCopyResult {
+  readonly warnings: readonly string[];
+}
+
 export interface FrameExportResult {
   readonly path: string;
   readonly width: number;

@@ -215,6 +215,87 @@ pub async fn copy_file_to_clipboard(
     copy_files(window, vec![path]).await
 }
 
+/// Puts the frame Save frame would write on the clipboard as a picture, which chats and editors
+/// paste. The sidecar draws it into a file of Tuck's own, removed once the picture is copied;
+/// returns the export's warnings, as Save frame shows them.
+#[tauri::command]
+pub async fn copy_frame(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, BackendState>,
+    request: Value,
+) -> Result<Vec<String>, PublicBackendError> {
+    let Value::Object(mut request) = request else {
+        return Err(PublicBackendError::new(
+            "INVALID_REQUEST",
+            "The frame to copy is missing.",
+        ));
+    };
+    let file = frame_copy_file(&app)?;
+    // the shell picks where the picture is drawn; a path sent by the page is never used
+    request.insert(
+        "output".into(),
+        Value::String(file.to_string_lossy().into_owned()),
+    );
+    let exported = state
+        .request(BackendCommand::ExportFrame {
+            request: Value::Object(request),
+        })
+        .await;
+    let copied = match exported {
+        Ok(result) => {
+            let path = file.clone();
+            let clipboard = app.clone();
+            tauri::async_runtime::spawn_blocking(move || put_picture(&clipboard, &path))
+                .await
+                .map_err(|_| PublicBackendError::new("INTERNAL_ERROR", "Could not copy the frame."))
+                .and_then(|done| done)
+                .map(|()| export_warnings(&result))
+        }
+        Err(error) => Err(error),
+    };
+    let _ = std::fs::remove_file(&file);
+    copied
+}
+
+fn frame_copy_file(app: &tauri::AppHandle) -> Result<PathBuf, PublicBackendError> {
+    let unavailable =
+        || PublicBackendError::new("INTERNAL_ERROR", "Could not make room for the frame.");
+    let folder = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| unavailable())?
+        .join("frame-copies");
+    std::fs::create_dir_all(&folder).map_err(|_| unavailable())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    Ok(folder.join(format!("frame-{stamp}.png")))
+}
+
+fn put_picture(app: &tauri::AppHandle, path: &std::path::Path) -> Result<(), PublicBackendError> {
+    let bytes = std::fs::read(path)
+        .map_err(|_| PublicBackendError::new("INTERNAL_ERROR", "Could not read the frame."))?;
+    let picture = tauri::image::Image::from_bytes(&bytes)
+        .map_err(|_| PublicBackendError::new("INTERNAL_ERROR", "Could not read the frame."))?;
+    app.clipboard()
+        .write_image(&picture)
+        .map_err(|_| PublicBackendError::new("INTERNAL_ERROR", "Could not write to the clipboard."))
+}
+
+fn export_warnings(result: &Value) -> Vec<String> {
+    result
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map(|warnings| {
+            warnings
+                .iter()
+                .filter_map(|warning| warning.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Copies several files as one clipboard entry, so they paste together.
 #[tauri::command]
 pub async fn copy_files_to_clipboard(

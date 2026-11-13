@@ -62,7 +62,12 @@ test("command buttons announce the keys that run them", async ({ page }) => {
     })),
   );
   expect(hints.length).toBeGreaterThan(0);
-  for (const hint of hints) expect(hint.keys, hint.commands).toBeTruthy();
+  // Copy frame has no key until one is set in Settings
+  const keyless = new Set(["playback.copy-frame"]);
+  for (const hint of hints) {
+    if (keyless.has(hint.commands ?? "")) expect(hint.keys, hint.commands).toBeFalsy();
+    else expect(hint.keys, hint.commands).toBeTruthy();
+  }
   // the player controls are hidden until a video is open, so find them by their command
   const button = (command: string) => page.locator(`[data-shortcut-commands="${command}"]`).first();
   await expect(button("playback.toggle")).toHaveAttribute("aria-keyshortcuts", "Space");

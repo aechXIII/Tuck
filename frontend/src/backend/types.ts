@@ -1,11 +1,11 @@
 import type { CutAnalysisPayload, CutCancellation, CutPlanPayload, CutPlanRequest, KeyframeCursor } from "./cutting-types.ts";
-import type { FrameExportRequest, FrameExportResult } from "./frame-types.ts";
+import type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult } from "./frame-types.ts";
 import type { JoinCancellation, JoinStatus } from "./join-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
 import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estimate-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
 import type { TimelineFramesPayload } from "./timeline-frame-types.ts";
-export type { FrameExportRequest, FrameExportResult, VideoTransformJSON, LutSettingsJSON } from "./frame-types.ts";
+export type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult, VideoTransformJSON, LutSettingsJSON } from "./frame-types.ts";
 
 export type JsonPrimitive = boolean | number | string | null;
 export type JsonValue = JsonPrimitive | JsonObject | readonly JsonValue[];
@@ -343,6 +343,8 @@ export interface NativeBackendClient {
   notifyWhenUnfocused(title: string, body: string, exportId?: string): Promise<BackendResult<NotificationResult>>;
   /** only the desktop shell has system notifications to press */
   onNotificationAction?(listener: (action: NotificationAction) => void): () => void;
+  /** puts the frame Save frame would write on the clipboard as a picture; only the desktop shell can */
+  copyFrame?(request: FrameCopyRequest): Promise<BackendResult<FrameCopyResult>>;
   setTaskbarProgress(state: TaskbarProgressState, progress: number | null, flash: boolean): Promise<BackendResult<EmptyPayload>>;
 }
 

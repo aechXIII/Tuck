@@ -12,7 +12,7 @@ import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estim
 import { isGifPreviewCancellation, isGifPreviewPayload } from "./gif-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
-import type { FrameExportRequest, FrameExportResult } from "./frame-types.ts";
+import type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult } from "./frame-types.ts";
 import { isTimelineFramesPayload } from "./timeline-frame-types.ts";
 import type { TimelineFrameMode, TimelineFramesPayload } from "./timeline-frame-types.ts";
 import type { CutAnalysisPayload, CutCancellation, CutPlanPayload, CutPlanRequest, KeyframeCursor } from "./cutting-types.ts";
@@ -1193,6 +1193,19 @@ class TauriTransport implements TauriBackendClient {
     } catch (error) {
       if (isBackendError(error)) return { ok: false, error };
       return backendFailure("TAURI_INVOKE_FAILED", errorMessage(error, "Could not show the notification"), { method: "notifyWhenUnfocused" });
+    }
+  }
+
+  async copyFrame(request: FrameCopyRequest): Promise<BackendResult<FrameCopyResult>> {
+    try {
+      const warnings = await this.#invoke("copy_frame", { request });
+      if (!Array.isArray(warnings) || !warnings.every((warning) => typeof warning === "string")) {
+        return backendFailure("INVALID_RESPONSE", "Copy frame answered in a shape Tuck doesn't know.", { method: "copyFrame" });
+      }
+      return { ok: true, value: { warnings } };
+    } catch (error) {
+      if (isBackendError(error)) return { ok: false, error };
+      return backendFailure("TAURI_INVOKE_FAILED", errorMessage(error, "Could not copy the frame"), { method: "copyFrame" });
     }
   }
 

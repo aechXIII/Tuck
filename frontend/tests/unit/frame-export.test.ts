@@ -8,6 +8,8 @@ import {
 } from "../../src/features/player/frame-export.ts";
 import type {
   BackendResult,
+  FrameCopyRequest,
+  FrameCopyResult,
   FrameExportRequest,
   FrameExportResult,
   PathSelection,
@@ -218,4 +220,83 @@ test("folder errors belong to the saved file and survive state refreshes", async
   s.exporter.folderFailed("out.png", "Folder unavailable");
   assert.equal(s.exporter.state().folderError, "Folder unavailable");
   assert.equal(s.exporter.state().path, "out.png");
+});
+
+function copySetup(withClipboard = true) {
+  const snapshot: FrameSnapshot = {
+    source: "C:\\media\\Recording.mp4",
+    name: "Recording.mp4",
+    time: 3.25,
+    transform: {
+      crop: { x: 10, y: 20, width: 100, height: 80 },
+      crop_aspect: "free",
+      rotation: 90,
+      flip_horizontal: true,
+      flip_vertical: false,
+      sizing_mode: "fit",
+    },
+  };
+  const copied = deferred<BackendResult<FrameCopyResult>>();
+  const requests: FrameCopyRequest[] = [];
+  const notifications: { message: string; kind: string }[] = [];
+  const pending: Array<() => void> = [];
+  const exporter = createFrameExporter({
+    capture: () => snapshot,
+    ready: () => true,
+    client: () => ({
+      pickSaveFile: async () => success({ path: "" }),
+      exportFrame: async () => failure,
+      openOutputFolder: async () => success({}),
+      ...(withClipboard ? {
+        copyFrame: async (request: FrameCopyRequest) => {
+          requests.push(request);
+          return copied.promise;
+        },
+      } : {}),
+    }),
+    changed: () => { },
+    notify: (message, kind = "") => notifications.push({ message, kind }),
+    later: (run) => pending.push(run),
+  });
+  return { exporter, snapshot, copied, requests, notifications, pending };
+}
+
+test("Copy frame copies the picture Save frame would write, says so, and turns back after a moment", async () => {
+  const s = copySetup();
+  const copying = s.exporter.copy();
+  assert.equal(s.exporter.copyState(), "copying");
+  // the frame as it was at the click, with no file of its own
+  assert.deepEqual(s.requests, [{ source: s.snapshot.source, time: 3.25, transform: s.snapshot.transform }]);
+  assert.equal("output" in s.requests[0]!, false);
+  s.snapshot.transform!.crop!.width = 12;
+  assert.equal(s.requests[0]!.transform!.crop!.width, 100);
+  // a second press while it copies does nothing
+  await s.exporter.copy();
+  assert.equal(s.requests.length, 1);
+
+  s.copied.resolve(success({ warnings: [] }));
+  await copying;
+  assert.equal(s.exporter.copyState(), "copied");
+  assert.deepEqual(s.notifications, [{ message: "Frame copied to clipboard.", kind: "ok" }]);
+  assert.equal(s.pending.length, 1);
+  s.pending[0]!();
+  assert.equal(s.exporter.copyState(), "idle");
+});
+
+test("a frame that can't be copied says why and leaves the button as it was", async () => {
+  const s = copySetup();
+  const copying = s.exporter.copy();
+  s.copied.resolve(failure);
+  await copying;
+  assert.equal(s.exporter.copyState(), "idle");
+  assert.deepEqual(s.notifications, [{ message: "Could not copy the frame. The disk is full", kind: "err" }]);
+  assert.equal(s.pending.length, 0);
+});
+
+test("without a picture clipboard there is nothing to copy with", async () => {
+  const s = copySetup(false);
+  assert.equal(s.exporter.canCopy(), false);
+  await s.exporter.copy();
+  assert.equal(s.exporter.copyState(), "idle");
+  assert.equal(s.notifications.length, 0);
 });

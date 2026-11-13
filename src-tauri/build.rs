@@ -32,6 +32,7 @@ fn main() {
             "pick_save_file",
             "copy_text",
             "copy_files_to_clipboard",
+            "copy_frame",
             "move_videos_to_trash",
             "rename_video",
             "open_output_folder",
