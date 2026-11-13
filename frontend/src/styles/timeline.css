@@ -265,7 +265,9 @@ body.library-empty #timeline-row > * {
 }
 /* what the lit item of the timeline's right-click menu will do; drawn only while it is lit, over
    the playhead so its times aren't hidden under the playhead's cap */
-#seq-edit-preview {
+/* the right-click menu's line and its time, and the same two parts under the pointer */
+#seq-edit-preview,
+#seq-hover {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -274,9 +276,14 @@ body.library-empty #timeline-row > * {
   pointer-events: none;
   z-index: 9;
 }
-#seq-edit-preview > * {
+#seq-edit-preview > *,
+#seq-hover > * {
   position: absolute;
   box-sizing: border-box;
+}
+/* out of sight but still measured, since the pointer is checked against its box */
+#seq-hover:not(.on) {
+  visibility: hidden;
 }
 /* footage or sound that goes: faint and grey, the way muted sound looks on the timeline, so the
    frames underneath stay readable */

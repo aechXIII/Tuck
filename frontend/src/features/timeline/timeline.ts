@@ -15,6 +15,7 @@ import { withShortcut } from "../shortcuts/shortcuts.ts";
 import { frameLayout, FrameStripStore, type FrameSprite } from "./frames.ts";
 import { installMarkers, splitAtMarkers as splitSegmentsAtMarkers, type MarkerApi } from "./markers.ts";
 import { installEditMenu } from "./edit-menu.ts";
+import { installHoverTime } from "./hover-time.ts";
 import { takeOut } from "./ripple.ts";
 
 export interface TimelineHost {
@@ -1964,6 +1965,13 @@ function readFollowView() {
   playheadInView = !followView || TimelineCore.followScroll(followView, playheadPercent) === null;
 }
 
+// the time at a pointer position across the video lane, as a click there reads it
+function timeAtClientX(clientX: number) {
+  const track = byId("tl-track")?.getBoundingClientRect();
+  if (!track || !(track.width > 0)) return 0;
+  return Math.max(0, Math.min(1, (clientX - track.left) / track.width)) * videoDuration();
+}
+
 // a zoomed view turns a page when the playhead walks out of it, playing, stepping or jumping, but
 // not while something on the timeline is dragged, nor once the view was scrolled away from it
 function followPlayhead(percent: number) {
@@ -2300,13 +2308,22 @@ function initTimelineResizer() {
     const gap = blackGapAtPlayhead();
     if (gap) closeGapStep(gap.start, gap.end);
   });
+  // a video that can be pointed at: read and ready, the same one the right-click menu acts on
+  const readyDuration = () => {
+    const clip = selectedClip(session);
+    return clip && probeStatus(clip) === "ready" ? videoDuration() : 0;
+  };
+  installHoverTime({
+    document: documentRef,
+    duration: readyDuration,
+    timeAt: timeAtClientX,
+    formatTime: formatTimelineTime,
+    dragging: () => _tlDrag !== null,
+  });
   installEditMenu({
     document: documentRef,
     window: windowRef,
-    duration: () => {
-      const clip = selectedClip(session);
-      return clip && probeStatus(clip) === "ready" ? videoDuration() : 0;
-    },
+    duration: readyDuration,
     segments: () => clipSegments(selectedClip(session), videoDuration()),
     markers: markerTimes,
     audio: () => selectedClip(session)?.audioTimeline ?? null,
@@ -2314,11 +2331,7 @@ function initTimelineResizer() {
       const video = currentVideo();
       return host.getPreviewSec?.() ?? (video && Number.isFinite(video.currentTime) ? video.currentTime : 0);
     },
-    timeAt: (clientX) => {
-      const track = byId("tl-track")?.getBoundingClientRect();
-      if (!track || !(track.width > 0)) return 0;
-      return Math.max(0, Math.min(1, (clientX - track.left) / track.width)) * videoDuration();
-    },
+    timeAt: timeAtClientX,
     // a split from the menu snaps to markers and the playhead, as a dragged edge does
     snap: (time) => {
       if (!snapOn) return time;
