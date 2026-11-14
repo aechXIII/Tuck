@@ -121,7 +121,7 @@ def is_hardware_decode_failure(stderr: str, backend: str = "cuda") -> bool:
     if device_init_failed:
         return True
     for line in text.splitlines():
-        if "unknown decoder 'av1'" in line:
+        if "unknown decoder 'av1'" in line or "unknown decoder 'hevc'" in line:
             return True
         if f"unrecognized hwaccel: {backend}" in line or "no such filter: 'hwdownload'" in line:
             return True
@@ -129,7 +129,7 @@ def is_hardware_decode_failure(stderr: str, backend: str = "cuda") -> bool:
             return True
         if "no device available for decoder" in line and backend in line:
             return True
-        if "[av1 @" in line and any(
+        if ("[av1 @" in line or "[hevc @" in line) and any(
             marker in line
             for marker in (
                 "hwaccel",
@@ -139,6 +139,7 @@ def is_hardware_decode_failure(stderr: str, backend: str = "cuda") -> bool:
                 backend,
                 "hardware is lacking required capabilities",
                 "doesn't support hardware accelerated av1 decoding",
+                "doesn't support hardware accelerated hevc decoding",
                 "no decoder surfaces left",
                 "no support for codec",
                 "no decoder device for codec",

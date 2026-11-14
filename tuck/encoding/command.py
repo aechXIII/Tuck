@@ -43,6 +43,7 @@ from ..models.encoding_policy import (
 )
 from . import filters as _filters
 from .filters import build_plan_video_filters, join_video_filters
+from .hardware_decoding import BLEND_DECODE_CODECS
 
 if TYPE_CHECKING:
     from .frame_blending import TmixBlend
@@ -357,7 +358,7 @@ def can_hardware_decode_blend(plan: EncodePlan, blend: TmixBlend | None) -> bool
         and (blend.weighted or len(blend.pieces) == 1)
         and len(plan.effective_segments) == 1
         and info is not None
-        and info.video_codec == "av1"
+        and info.video_codec in BLEND_DECODE_CODECS
         and info.pixel_format == "yuv420p"
         and not info.is_hdr
         and info.display_rotation == 0
@@ -687,7 +688,13 @@ def build_base_cmd(
         if blending or plan.apply_fps_filter or plan.source_info is None
         else plan.source_info.fps
     )
-    if prepared_video is not None or not can_hardware_decode_blend(plan, blend):
+    if (
+        prepared_video is not None
+        or not can_hardware_decode_blend(plan, blend)
+        or plan.source_info is None
+        or hardware_decode is None
+        or hardware_decode.codec != plan.source_info.video_codec
+    ):
         hardware_decode = None
     trim_start = float(segments[0].start) if single_segment else 0.0
     trim_end = float(segments[0].end) if single_segment else 0.0

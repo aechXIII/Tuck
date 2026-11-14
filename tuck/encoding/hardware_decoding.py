@@ -13,11 +13,20 @@ from ..models.encoding_policy import NVENC_ENCODERS
 
 logger = logging.getLogger(__name__)
 
+# H.265 decoded faster on the GPU than on the CPU at every CPU size we timed, through CUDA and
+# through D3D11VA, but H.264 decoded slower there, so it stays on the CPU
+BLEND_DECODE_CODECS = frozenset({"av1", "hevc"})
+
 
 @dataclass(frozen=True)
 class HardwareDecode:
     backend: Literal["cuda", "d3d11va", "vaapi"]
     device: str = ""
+    codec: str = "av1"
+
+    def __post_init__(self) -> None:
+        if self.codec not in BLEND_DECODE_CODECS:
+            raise ValueError(f"{self.codec} isn't decoded on the GPU for exports")
 
     @property
     def init_args(self) -> list[str]:
@@ -36,7 +45,7 @@ class HardwareDecode:
             *self.device_args,
             "-xerror",
             "-c:v",
-            "av1",
+            self.codec,
             "-hwaccel",
             self.backend,
             "-hwaccel_output_format",
@@ -100,20 +109,24 @@ def render_devices() -> list[str]:
         return []
 
 
-def choose_hardware_decode(ffmpeg_path: str, available: frozenset[str]) -> HardwareDecode | None:
+def choose_hardware_decode(
+    ffmpeg_path: str, available: frozenset[str], codec: str
+) -> HardwareDecode | None:
+    if codec not in BLEND_DECODE_CODECS:
+        return None
     if is_linux_desktop():
-        cuda = HardwareDecode("cuda")
+        cuda = HardwareDecode("cuda", codec=codec)
         if device_available(ffmpeg_path, cuda):
             return cuda
         for device in render_devices():
-            vaapi = HardwareDecode("vaapi", device)
+            vaapi = HardwareDecode("vaapi", device, codec)
             if device_available(ffmpeg_path, vaapi):
                 return vaapi
     else:
         if available & NVENC_ENCODERS:
-            return HardwareDecode("cuda")
+            return HardwareDecode("cuda", codec=codec)
         # use AMD on hybrid laptops even when their display is attached to an Intel adapter
-        d3d11 = HardwareDecode("d3d11va", ",vendor_id=0x1002")
+        d3d11 = HardwareDecode("d3d11va", ",vendor_id=0x1002", codec)
         if device_available(ffmpeg_path, d3d11):
             return d3d11
     return None

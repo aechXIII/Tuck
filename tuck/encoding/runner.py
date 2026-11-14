@@ -387,8 +387,10 @@ class FFmpegEngine:
                     else None
                 )
                 self._hardware_decode = (
-                    choose_hardware_decode(ffmpeg_path, get_available_encoders())
-                    if can_hardware_decode_blend(plan, self._tmix)
+                    choose_hardware_decode(
+                        ffmpeg_path, get_available_encoders(), plan.source_info.video_codec
+                    )
+                    if plan.source_info is not None and can_hardware_decode_blend(plan, self._tmix)
                     else None
                 )
                 if self._tmix is None and can_stream_blend(plan):

@@ -268,6 +268,44 @@ def test_export_enables_cuda_only_with_usable_nvidia_and_resets_state(
     assert not engine._hardware_decode
 
 
+@pytest.mark.parametrize(
+    "codec,available,expected",
+    [
+        ("hevc", frozenset({"libx264", "h264_nvenc"}), "cuda"),
+        ("hevc", frozenset({"libx264", "h264_amf"}), "d3d11va"),
+        ("av1", frozenset({"libx264", "h264_amf"}), "d3d11va"),
+        ("h264", frozenset({"libx264", "h264_nvenc"}), None),
+        ("h264", frozenset({"libx264", "h264_amf"}), None),
+    ],
+)
+def test_export_decodes_hevc_and_av1_but_not_h264(
+    tmp_path, monkeypatch, codec, available, expected
+):
+    plan = blending_plan(tmp_path)
+    assert plan.source_info is not None
+    plan.source_info = replace(plan.source_info, video_codec=codec)
+    plan.rate_control = RC_EXPLICIT_BITRATE
+    plan.target_size = 1000
+    Path(plan.source).write_bytes(b"source")
+    engine = FFmpegEngine()
+    used = []
+    monkeypatch.setattr("tuck.encoding.runner.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.is_linux_desktop", lambda: False)
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.device_available", lambda *_: True)
+    monkeypatch.setattr("tuck.encoding.runner.get_available_encoders", lambda: available)
+    monkeypatch.setattr("tuck.encoding.runner.tmix_blend", lambda _plan: blend_for(_plan))
+
+    def encode(_ffmpeg, _plan, _source, output, *_args, **_kwargs):
+        decoder = engine._hardware_decode
+        used.append(decoder and (decoder.backend, decoder.codec))
+        output.write_bytes(b"result")
+        return output
+
+    monkeypatch.setattr(engine, "_run_one_attempt", encode)
+    engine.encode(plan)
+    assert used == [(expected, codec) if expected else None]
+
+
 @pytest.mark.parametrize("device", [False, True])
 def test_linux_cuda_decoding_does_not_require_hardware_encoding(tmp_path, monkeypatch, device):
     plan = blending_plan(tmp_path)
