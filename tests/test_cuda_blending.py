@@ -306,6 +306,63 @@ def test_export_decodes_hevc_and_av1_but_not_h264(
     assert used == [(expected, codec) if expected else None]
 
 
+def auto_blend_export(tmp_path, monkeypatch, candidates):
+    """An Auto blend export on Windows that tries `candidates`, with every GPU decoder usable."""
+    plan = blending_plan(tmp_path)
+    plan.video_encoder = "auto"
+    plan.rate_control = RC_EXPLICIT_BITRATE
+    plan.target_size = 1000
+    Path(plan.source).write_bytes(b"source")
+    monkeypatch.setattr("tuck.encoding.runner.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.is_linux_desktop", lambda: False)
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.device_available", lambda *_: True)
+    monkeypatch.setattr(
+        "tuck.encoding.runner.get_available_encoders", lambda: frozenset(candidates)
+    )
+    monkeypatch.setattr("tuck.encoding.runner.auto_encoder_candidates", lambda **_: candidates)
+    monkeypatch.setattr("tuck.encoding.runner.tmix_blend", lambda _plan: blend_for(_plan))
+    return plan, FFmpegEngine()
+
+
+def test_auto_decodes_on_amd_only_once_it_reaches_a_cpu_encoder(tmp_path, monkeypatch):
+    plan, engine = auto_blend_export(tmp_path, monkeypatch, ("h264_amf", "libx264"))
+    used = []
+
+    def encode(_ffmpeg, attempt_plan, _source, output, *_args, **_kwargs):
+        decoder = engine._hardware_decode
+        used.append((attempt_plan.video_encoder, decoder and decoder.backend))
+        if attempt_plan.video_encoder == "h264_amf":
+            raise EncodeError("Encoder failed", stderr="Failed to initialise AMF")
+        output.write_bytes(b"result")
+        return output
+
+    monkeypatch.setattr(engine, "_run_one_attempt", encode)
+    engine.encode(plan)
+    assert used == [("h264_amf", None), ("libx264", "d3d11va")]
+
+
+def test_decoder_failure_keeps_later_auto_encoders_on_the_cpu(tmp_path, monkeypatch):
+    plan, engine = auto_blend_export(tmp_path, monkeypatch, ("h264_nvenc", "libx264"))
+    commands = []
+
+    def run(command, *_args, **_kwargs):
+        commands.append(command)
+        if len(commands) == 1:
+            raise EncodeError(
+                "Cannot decode", stderr="[av1 @ 01] Failed setup for format cuda: hwaccel failed"
+            )
+        if len(commands) == 2:
+            raise EncodeError("Encoder failed", stderr="No NVENC capable devices found")
+        Path(command[-1]).write_bytes(b"result")
+
+    monkeypatch.setattr(engine, "_run_pass", run)
+    engine.encode(plan)
+    assert [
+        (command[command.index("-c:v", command.index("-i")) + 1], "-hwaccel" in command)
+        for command in commands
+    ] == [("h264_nvenc", True), ("h264_nvenc", False), ("libx264", False)]
+
+
 @pytest.mark.parametrize("device", [False, True])
 def test_linux_cuda_decoding_does_not_require_hardware_encoding(tmp_path, monkeypatch, device):
     plan = blending_plan(tmp_path)

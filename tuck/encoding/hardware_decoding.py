@@ -9,7 +9,7 @@ from typing import Literal
 
 from ..desktop_platform import is_linux_desktop
 from ..media_tools import media_tool_environment
-from ..models.encoding_policy import NVENC_ENCODERS
+from ..models.encoding_policy import CPU_ENCODERS, NVENC_ENCODERS
 
 logger = logging.getLogger(__name__)
 
@@ -110,14 +110,20 @@ def render_devices() -> list[str]:
 
 
 def choose_hardware_decode(
-    ffmpeg_path: str, available: frozenset[str], codec: str
+    ffmpeg_path: str, available: frozenset[str], codec: str, encoder: str
 ) -> HardwareDecode | None:
     if codec not in BLEND_DECODE_CODECS:
         return None
+    # NVIDIA decodes and encodes in separate engines, but AMD's video engine does both, like
+    # Intel's, where decoding while the same GPU encoded made blends 7 to 135% slower. With a CPU
+    # encoder decoding on the GPU was faster on Intel and NVIDIA, so AMD decodes only for those
+    amd = encoder in CPU_ENCODERS
     if is_linux_desktop():
         cuda = HardwareDecode("cuda", codec=codec)
         if device_available(ffmpeg_path, cuda):
             return cuda
+        if not amd:
+            return None
         for device in render_devices():
             vaapi = HardwareDecode("vaapi", device, codec)
             if device_available(ffmpeg_path, vaapi):
@@ -125,6 +131,8 @@ def choose_hardware_decode(
     else:
         if available & NVENC_ENCODERS:
             return HardwareDecode("cuda", codec=codec)
+        if not amd:
+            return None
         # use AMD on hybrid laptops even when their display is attached to an Intel adapter
         d3d11 = HardwareDecode("d3d11va", ",vendor_id=0x1002", codec)
         if device_available(ffmpeg_path, d3d11):

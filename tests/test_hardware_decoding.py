@@ -45,11 +45,15 @@ def test_windows_prefers_cuda_and_uses_amd_adapter_without_requiring_amf(monkeyp
 
     monkeypatch.setattr(hardware_decoding, "device_available", available)
     assert (
-        hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"h264_nvenc"}), "av1").backend
+        hardware_decoding.choose_hardware_decode(
+            "ffmpeg", frozenset({"h264_nvenc"}), "av1", "h264_nvenc"
+        ).backend
         == "cuda"
     )
     assert not attempts
-    decoder = hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1")
+    decoder = hardware_decoding.choose_hardware_decode(
+        "ffmpeg", frozenset({"libx264"}), "av1", "libx264"
+    )
     assert decoder.backend == "d3d11va" and decoder.device == ",vendor_id=0x1002"
 
 
@@ -65,7 +69,9 @@ def test_linux_tries_available_render_devices_without_a_hardware_encoder(monkeyp
         return decoder.device.endswith("129")
 
     monkeypatch.setattr(hardware_decoding, "device_available", available)
-    decoder = hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1")
+    decoder = hardware_decoding.choose_hardware_decode(
+        "ffmpeg", frozenset({"libx264"}), "av1", "libx264"
+    )
     assert decoder == hardware_decoding.HardwareDecode("vaapi", "/dev/dri/renderD129")
     assert [d.backend for d in attempts] == ["cuda", "vaapi", "vaapi"]
 
@@ -75,7 +81,10 @@ def test_missing_devices_use_cpu_decoding(monkeypatch, linux):
     monkeypatch.setattr(hardware_decoding, "is_linux_desktop", lambda: linux)
     monkeypatch.setattr(hardware_decoding, "render_devices", lambda: ["/dev/dri/renderD128"])
     monkeypatch.setattr(hardware_decoding, "device_available", lambda *_: False)
-    assert hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1") is None
+    assert (
+        hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1", "libx264")
+        is None
+    )
 
 
 def test_windows_without_amd_does_not_choose_an_unrelated_adapter(monkeypatch):
@@ -87,7 +96,10 @@ def test_windows_without_amd_does_not_choose_an_unrelated_adapter(monkeypatch):
         return not decoder.device
 
     monkeypatch.setattr(hardware_decoding, "device_available", available)
-    assert hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1") is None
+    assert (
+        hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "av1", "libx264")
+        is None
+    )
     assert [decoder.device for decoder in attempts] == [",vendor_id=0x1002"]
 
 
@@ -139,17 +151,19 @@ def test_h264_source_never_probes_a_gpu(monkeypatch, linux):
     attempts = []
     monkeypatch.setattr(hardware_decoding, "device_available", lambda *args: attempts.append(args))
     available = frozenset({"h264_nvenc", "h264_amf"})
-    assert hardware_decoding.choose_hardware_decode("ffmpeg", available, "h264") is None
+    assert hardware_decoding.choose_hardware_decode("ffmpeg", available, "h264", "libx264") is None
     assert not attempts
 
 
 def test_windows_decodes_hevc_on_nvidia_and_amd(monkeypatch):
     monkeypatch.setattr(hardware_decoding, "is_linux_desktop", lambda: False)
     monkeypatch.setattr(hardware_decoding, "device_available", lambda *_: True)
-    nvidia = hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"h264_nvenc"}), "hevc")
+    nvidia = hardware_decoding.choose_hardware_decode(
+        "ffmpeg", frozenset({"h264_nvenc"}), "hevc", "h264_nvenc"
+    )
     assert nvidia == hardware_decoding.HardwareDecode("cuda", codec="hevc")
     amd = hardware_decoding.choose_hardware_decode(
-        "ffmpeg", frozenset({"libx264", "h264_amf"}), "hevc"
+        "ffmpeg", frozenset({"libx264", "h264_amf"}), "hevc", "libx264"
     )
     assert amd == hardware_decoding.HardwareDecode("d3d11va", ",vendor_id=0x1002", "hevc")
 
@@ -165,7 +179,9 @@ def test_linux_decodes_hevc_on_nvidia_then_amd(monkeypatch, cuda):
         return decoder.backend == "vaapi" or cuda
 
     monkeypatch.setattr(hardware_decoding, "device_available", available)
-    decoder = hardware_decoding.choose_hardware_decode("ffmpeg", frozenset({"libx264"}), "hevc")
+    decoder = hardware_decoding.choose_hardware_decode(
+        "ffmpeg", frozenset({"libx264"}), "hevc", "libx264"
+    )
     expected = (
         hardware_decoding.HardwareDecode("cuda", codec="hevc")
         if cuda
@@ -173,6 +189,38 @@ def test_linux_decodes_hevc_on_nvidia_then_amd(monkeypatch, cuda):
     )
     assert decoder == expected
     assert attempts == (["cuda"] if cuda else ["cuda", "vaapi"])
+
+
+@pytest.mark.parametrize(
+    "linux,encoder",
+    [(False, "h264_amf"), (False, "hevc_amf"), (True, "h264_vaapi"), (True, "hevc_vaapi")],
+)
+@pytest.mark.parametrize("codec", ["av1", "hevc"])
+def test_amd_decodes_on_the_cpu_when_the_gpu_encodes(monkeypatch, linux, encoder, codec):
+    monkeypatch.setattr(hardware_decoding, "is_linux_desktop", lambda: linux)
+    monkeypatch.setattr(hardware_decoding, "render_devices", lambda: ["/dev/dri/renderD128"])
+    attempts = []
+
+    def available(_ffmpeg, decoder):
+        attempts.append(decoder.backend)
+        return decoder.backend != "cuda"
+
+    monkeypatch.setattr(hardware_decoding, "device_available", available)
+    encoders = frozenset({"libx264", encoder})
+    assert hardware_decoding.choose_hardware_decode("ffmpeg", encoders, codec, encoder) is None
+    # no AMD device is opened for an export that can't use it
+    assert attempts == (["cuda"] if linux else [])
+    assert hardware_decoding.choose_hardware_decode("ffmpeg", encoders, codec, "libx265")
+
+
+@pytest.mark.parametrize("linux", [False, True])
+@pytest.mark.parametrize("encoder", ["h264_nvenc", "hevc_nvenc", "libx264"])
+def test_nvidia_decodes_whatever_the_encoder(monkeypatch, linux, encoder):
+    monkeypatch.setattr(hardware_decoding, "is_linux_desktop", lambda: linux)
+    monkeypatch.setattr(hardware_decoding, "device_available", lambda *_: True)
+    encoders = frozenset({"libx264", "h264_nvenc", "hevc_nvenc"})
+    decoder = hardware_decoding.choose_hardware_decode("ffmpeg", encoders, "hevc", encoder)
+    assert decoder == hardware_decoding.HardwareDecode("cuda", codec="hevc")
 
 
 @pytest.mark.parametrize("vendor", ["0x1002", "0x8086", "0x10de", None])

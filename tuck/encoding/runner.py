@@ -199,6 +199,8 @@ class FFmpegEngine:
         self._prepared_video: Path | None = None
         self._tmix: TmixBlend | None = None
         self._hardware_decode: HardwareDecode | None = None
+        # the source's codec while this export may still decode on the GPU, chosen per encoder
+        self._gpu_decode_codec = ""
         self._vaapi_device: VaapiEncodeDevice | None = None
         self._stream_plan: EncodePlan | None = None
         self._cut_runner = CutRunner()
@@ -284,6 +286,13 @@ class FFmpegEngine:
             self._encoder_fallback = describe_encoder_fallback(encoder, failures)
             if was_auto:
                 logger.info("Auto encoder attempt: %s", encoder)
+            self._hardware_decode = (
+                choose_hardware_decode(
+                    ffmpeg_path, get_available_encoders(), self._gpu_decode_codec, encoder
+                )
+                if self._gpu_decode_codec
+                else None
+            )
             try:
                 self._vaapi_device = (
                     choose_encode_device(ffmpeg_path, encoder)
@@ -335,6 +344,7 @@ class FFmpegEngine:
         self._resolved_encoder = ""
         self._encoder_fallback = ""
         self._hardware_decode = None
+        self._gpu_decode_codec = ""
         self._vaapi_device = None
         self._stream_plan = None
         if isinstance(plan, CutPlan):
@@ -386,12 +396,10 @@ class FFmpegEngine:
                     if plan.frame_blending.enabled
                     else None
                 )
-                self._hardware_decode = (
-                    choose_hardware_decode(
-                        ffmpeg_path, get_available_encoders(), plan.source_info.video_codec
-                    )
+                self._gpu_decode_codec = (
+                    plan.source_info.video_codec
                     if plan.source_info is not None and can_hardware_decode_blend(plan, self._tmix)
-                    else None
+                    else ""
                 )
                 if self._tmix is None and can_stream_blend(plan):
                     self._stream_plan = plan
@@ -466,6 +474,7 @@ class FFmpegEngine:
             self._prepared_video = None
             self._tmix = None
             self._hardware_decode = None
+            self._gpu_decode_codec = ""
             self._vaapi_device = None
             self._stream_plan = None
 
@@ -581,6 +590,8 @@ class FFmpegEngine:
                 raise EncodeCancelled("Encoding cancelled by user") from exc
             backend = self._hardware_decode.backend
             self._hardware_decode = None
+            # an Auto export that moves on to another encoder keeps decoding on the CPU
+            self._gpu_decode_codec = ""
             logger.warning(
                 "%s decoding failed; retrying with software decoding: %s", backend, exc.stderr
             )
