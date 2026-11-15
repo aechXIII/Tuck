@@ -444,6 +444,8 @@ def _tmix_graph(
 
 
 def _weighted_mix_graph(blend: TmixBlend, video_filters: list[str], *, download: bool) -> list[str]:
+    """A weighted blend in the source's YUV planes, or in RGB, where `video_filters` already end
+    in the conversion back to YUV."""
     clock = [f"settb={blend.rate.denominator}/{blend.rate.numerator}", "setpts=N"]
     branches = sum(sum(weight > 0 for weight in piece.weights) for piece in blend.pieces)
     first = blend.pieces[0]
@@ -451,7 +453,26 @@ def _weighted_mix_graph(blend: TmixBlend, video_filters: list[str], *, download:
     chain = [f"trim=start={_tmix_time(first.start)}:end={_tmix_time(first.end)}"]
     if download:
         chain += ["hwdownload", "format=nv12"]
-    chain += ["format=yuv420p", f"split={branches}"]
+    if not blend.rgb_matrix:
+        chain.append("format=yuv420p")
+    elif blend.rgb_matrix == "rgb":
+        chain.append("format=gbrp")
+    else:
+        # software decoding gives planar YUV, so a downloaded picture is made planar first
+        range_name = "pc" if blend.color_range == "pc" else "tv"
+        chain += [
+            *(["format=yuv420p"] if download else []),
+            # the same pixels as the frame-by-frame path's PyAV conversion, checked to the bit
+            f"scale=in_color_matrix={blend.rgb_matrix}:in_range={range_name}:out_range=pc"
+            ":flags=bilinear",
+            "format=gbrp",
+        ]
+    decode, encode = (
+        _linear_light_luts(blend.linear_transfer) if blend.linear_transfer else ("", "")
+    )
+    if decode:
+        chain += ["format=gbrp16le", decode]
+    chain.append(f"split={branches}")
     parts = ["[0:v]" + ",".join(chain) + "".join(f"[weighted{n}]" for n in range(branches))]
     branch = 0
     outputs = []
@@ -482,17 +503,78 @@ def _weighted_mix_graph(blend: TmixBlend, video_filters: list[str], *, download:
     if len(outputs) > 1:
         chain.append(f"concat=n={len(outputs)}:v=1:a=0")
     # setpts clears frame duration; restore it after joining so MP4 keeps the last picture
-    chain += [
-        *clock,
-        f"fps={blend.rate.numerator}/{blend.rate.denominator}:eof_action=pass",
-        "setsar=1/1",
-        *video_filters,
-        "format=yuv420p",
-        "setparams=colorspace=bt709:color_trc=bt709:color_primaries=bt709:"
-        + ("range=full" if blend.color_range == "pc" else "range=limited"),
-    ]
+    chain += [*clock, f"fps={blend.rate.numerator}/{blend.rate.denominator}:eof_action=pass"]
+    if encode:
+        chain += [encode, "format=gbrp"]
+    if blend.rgb_matrix:
+        chain += video_filters
+    else:
+        chain += [
+            "setsar=1/1",
+            *video_filters,
+            "format=yuv420p",
+            "setparams=colorspace=bt709:color_trc=bt709:color_primaries=bt709:"
+            + ("range=full" if blend.color_range == "pc" else "range=limited"),
+        ]
     parts.append("".join(outputs) + ",".join(chain) + "[vout]")
     return parts
+
+
+def _linear_light_luts(transfer: str) -> tuple[str, str]:
+    """16-bit tables that undo and restore the transfer, as the frame-by-frame path does in floats.
+
+    swscale widens 8 bits to 16 with a dither of up to about 33 steps either way, and narrows by
+    cutting after a dither below 192, so the tables read the 8-bit value back by rounding and
+    write whole 8-bit values times 256: both come out exact (checked on FFmpeg 7.1.1).
+    """
+    x, y = "(round(val/256)/255)", "(val/maxval)"
+    if transfer == "iec61966-2-1":
+        decode = f"if(lte({x},0.04045),{x}/12.92,pow(({x}+0.055)/1.055,2.4))"
+        encode = f"if(lte({y},0.0031308),{y}*12.92,1.055*pow({y},1/2.4)-0.055)"
+    elif transfer == "linear":
+        decode, encode = x, y
+    else:
+        decode = f"if(lt({x},0.081),{x}/4.5,pow(({x}+0.099)/1.099,1/0.45))"
+        encode = f"if(lt({y},0.018),{y}*4.5,1.099*pow({y},0.45)-0.099)"
+
+    def lut(formula: str) -> str:
+        return "lutrgb=" + ":".join(f"{plane}='{formula}'" for plane in "rgb")
+
+    return lut(f"round(maxval*{decode})"), lut(f"256*round(255*clip({encode},0,1))")
+
+
+def _rgb_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]:
+    """RGB pictures to the export: the source's shape, the export's filters, then BT.709 or 601."""
+    info = plan.source_info
+    ratio = info.sample_aspect_ratio if info else "1:1"
+    sar = (
+        Fraction(ratio.replace(":", "/"))
+        if ratio not in {"N/A", "0:1", "", "unknown"}
+        else Fraction(1)
+    )
+    if not Fraction(1, 1_000_000) <= sar <= 1_000_000:
+        raise ValueError("Frame blending requires a supported positive sample aspect ratio")
+    if info and info.display_rotation in {90, 270}:
+        sar = 1 / sar
+    filters = [f"setsar={sar.numerator}/{sar.denominator}:max=1000000", *video_filters]
+    # the tone-map chain already ends in BT.709 SDR; converting that to another matrix
+    # or tagging it with the source's HDR colours would misdescribe the picture
+    tone_mapped = plan.tone_map_hdr and info is not None
+    matrix = (
+        "bt709" if tone_mapped or (info is not None and info.color_space == "bt709") else "bt601"
+    )
+    filters.append(f"scale=out_color_matrix={matrix}:out_range=tv")
+    if info is not None:
+        tags = [f"colorspace={'bt709' if matrix == 'bt709' else 'smpte170m'}", "range=limited"]
+        if tone_mapped:
+            tags += ["color_trc=bt709", "color_primaries=bt709"]
+        else:
+            if info.color_transfer not in {"unknown", "unspecified", ""}:
+                tags.append(f"color_trc={info.color_transfer}")
+            if info.color_primaries not in {"unknown", "unspecified", ""}:
+                tags.append(f"color_primaries={info.color_primaries}")
+        filters.append("setparams=" + ":".join(tags))
+    return filters
 
 
 # VBR aims at the average bitrate the size budget allows and lets busy scenes borrow from quiet
@@ -839,44 +921,13 @@ def build_base_cmd(
         if positioned and not blending:
             graph_parts.extend(placed_source_video_graph(plan, video_filters, placement_fps))
         elif prepared_video is not None or streamed_video:
-            info = plan.source_info
-            ratio = info.sample_aspect_ratio if info else "1:1"
-            sar = (
-                Fraction(ratio.replace(":", "/"))
-                if ratio not in {"N/A", "0:1", "", "unknown"}
-                else Fraction(1)
-            )
-            if not Fraction(1, 1_000_000) <= sar <= 1_000_000:
-                raise ValueError("Frame blending requires a supported positive sample aspect ratio")
-            if info and info.display_rotation in {90, 270}:
-                sar = 1 / sar
-            video_filters.insert(0, f"setsar={sar.numerator}/{sar.denominator}:max=1000000")
-            # the tone-map chain already ends in BT.709 SDR; converting that to another matrix
-            # or tagging it with the source's HDR colours would misdescribe the picture
-            tone_mapped = plan.tone_map_hdr and info is not None
-            matrix = (
-                "bt709"
-                if tone_mapped or (info is not None and info.color_space == "bt709")
-                else "bt601"
-            )
-            video_filters.append(f"scale=out_color_matrix={matrix}:out_range=tv")
-            if info is not None:
-                tags = [
-                    f"colorspace={'bt709' if matrix == 'bt709' else 'smpte170m'}",
-                    "range=limited",
-                ]
-                if tone_mapped:
-                    tags += ["color_trc=bt709", "color_primaries=bt709"]
-                else:
-                    if info.color_transfer not in {"unknown", "unspecified", ""}:
-                        tags.append(f"color_trc={info.color_transfer}")
-                    if info.color_primaries not in {"unknown", "unspecified", ""}:
-                        tags.append(f"color_primaries={info.color_primaries}")
-                video_filters.append("setparams=" + ":".join(tags))
-            video_chain = join_video_filters(video_filters)
+            video_chain = join_video_filters(_rgb_export_filters(plan, video_filters))
             graph_parts.append(f"[{len(imported_inputs) + 1}:v]{video_chain}[vout]")
             cmd += ["-t", fmt_ffmpeg_time(plan.effective_duration)]
         elif blend is not None:
+            if blend.rgb_matrix:
+                # the RGB blend ends the way the frame-by-frame path's encode does
+                video_filters = _rgb_export_filters(plan, video_filters)
             graph_parts.extend(
                 _tmix_graph(
                     blend,

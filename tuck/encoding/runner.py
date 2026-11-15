@@ -50,6 +50,7 @@ from .capabilities import (
     auto_encoder_candidates,
     capped_candidates,
     get_available_encoders,
+    get_available_filters,
     hardware_failure_kind,
     is_hardware_encoder,
     x265_writes_pass_stats,
@@ -58,7 +59,7 @@ from .command import build_base_cmd, can_hardware_decode_blend
 from .failures import describe_ffmpeg_failure, is_hardware_decode_failure, is_progress_line
 
 # load native array libraries before sidecar workers block on Windows stdio
-from .frame_blending import TmixBlend, prepare_blended_video, tmix_blend, weighted_yuv_blend
+from .frame_blending import TmixBlend, prepare_blended_video, tmix_blend, weighted_blend
 from .frame_stream import FrameStream, can_stream_blend
 from .gif import GifResult, make_gif
 from .hardware_decoding import HardwareDecode, choose_hardware_decode
@@ -394,10 +395,16 @@ class FFmpegEngine:
                     raise EncodeCancelled("Encoding cancelled by user")
                 # FFmpeg blends simple cases itself; the rest are blended frame by frame first
                 self._tmix = (
-                    weighted_yuv_blend(plan) or tmix_blend(plan)
+                    weighted_blend(plan) or tmix_blend(plan)
                     if plan.frame_blending.enabled
                     else None
                 )
+                if (
+                    self._tmix is not None
+                    and self._tmix.linear_transfer
+                    and "lutrgb" not in get_available_filters()
+                ):
+                    self._tmix = None
                 self._gpu_decode_codec = (
                     plan.source_info.video_codec
                     if plan.source_info is not None and can_hardware_decode_blend(plan, self._tmix)

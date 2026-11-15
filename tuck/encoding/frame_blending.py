@@ -62,6 +62,14 @@ SUPPORTED_TRANSFERS = frozenset(
 TMIX_FORMATS = frozenset(
     {"yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p", "gray"}
 )
+# sources FFmpeg converts to exactly the RGB the frame-by-frame path makes, for weighted blends
+# that don't stay in their own YUV planes
+RGB_GRAPH_FORMATS = frozenset(
+    {"yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p"}
+    | {"rgb24", "bgr24", "gbrp", "rgb0", "bgr0"}
+)
+# linear light in 16 bits stays within one code of the frame-by-frame path's floats for these
+LINEAR_GRAPH_TRANSFERS = frozenset({"bt709", "smpte170m", "iec61966-2-1", "linear"})
 
 
 def validate_blending_source(settings: FrameBlending, info: VideoInfo, fps: float) -> None:
@@ -519,6 +527,11 @@ class TmixBlend:
     color_range: str = ""
     # a clean keyframe before the first picture blended, where FFmpeg starts decoding
     seek: Fraction | None = None
+    # a weighted blend in RGB: the source's YUV matrix ("bt709" or "bt601"), or "rgb" for an RGB
+    # source; empty when it blends in the source's own YUV planes
+    rgb_matrix: str = ""
+    # the transfer a linear-light blend undoes before mixing and restores after
+    linear_transfer: str = ""
 
 
 # decoding starts at least this long before the first picture a blend needs
@@ -654,11 +667,13 @@ def _frame_grid_samples(
     return ordered, step
 
 
-def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
-    """Direct weighted YUV windows for one evenly spaced piece of a BT.709 SDR clip.
+def weighted_blend(plan: EncodePlan) -> TmixBlend | None:
+    """Weighted windows for one evenly spaced piece of an SDR clip, blended by FFmpeg.
 
-    The windows are the frame-by-frame path's: clipped at the cuts, and a first picture that
-    starts late covers the time before it when that path reads from the start of the file.
+    BT.709 4:2:0 video with no other filters blends in its own YUV planes. Anything else, and
+    linear light, blends in the frame-by-frame path's RGB. The windows are that path's: clipped
+    at the cuts, and a first picture that starts late covers the time before it when that path
+    reads from the start of the file.
     """
     load_media_libraries()
     from av.error import FFmpegError
@@ -672,22 +687,40 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
     validate_blending_source(settings, info, plan.target_fps)
     segments = plan.effective_segments
     if (
-        settings.linear_light
-        or (settings.curve == "equal" and not settings.custom_weights)
+        (settings.curve == "equal" and not settings.custom_weights and not settings.linear_light)
         or settings.amount <= 0
-        # FFmpeg keeps yuvj420p's full range when it converts the planes to yuv420p
-        or info.pixel_format not in {"yuv420p", "yuvj420p"}
         or info.variable_frame_rate is True
+        # the other path turns the RGB pictures, which FFmpeg would do to the YUV planes
         or info.display_rotation != 0
-        or info.color_space != "bt709"
-        or info.color_transfer != "bt709"
-        or info.color_primaries != "bt709"
-        or info.color_range not in {"pc", "tv"}
-        or info.sample_aspect_ratio != "1:1"
         or len(segments) != 1
-        or build_plan_video_filters(replace(plan, apply_fps_filter=False))
     ):
         return None
+    planes = (
+        not settings.linear_light
+        # FFmpeg keeps yuvj420p's full range when it converts the planes to yuv420p
+        and info.pixel_format in {"yuv420p", "yuvj420p"}
+        and info.color_space == info.color_transfer == info.color_primaries == "bt709"
+        and info.color_range in {"pc", "tv"}
+        and info.sample_aspect_ratio == "1:1"
+        and not build_plan_video_filters(replace(plan, apply_fps_filter=False))
+    )
+    rgb_matrix = ""
+    color_range = info.color_range
+    if not planes:
+        if (
+            info.pixel_format not in RGB_GRAPH_FORMATS
+            or plan.tone_map_hdr
+            or (settings.linear_light and info.color_transfer not in LINEAR_GRAPH_TRANSFERS)
+        ):
+            return None
+        # the frame-by-frame path's conversion: BT.709 when tagged, or unknown at 720p and up
+        unknown = info.color_space in {"unknown", "unspecified", ""}
+        bt709 = info.color_space == "bt709" or (unknown and info.height >= 720)
+        rgb_matrix = (
+            "rgb" if info.pixel_format not in TMIX_FORMATS else "bt709" if bt709 else "bt601"
+        )
+        full = info.color_range == "pc" or info.pixel_format.startswith("yuvj")
+        color_range = "pc" if full else "tv"
     segment = segments[0]
     fps = Fraction(plan.target_fps).limit_denominator(100_000)
     try:
@@ -709,7 +742,8 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
     reach = math.ceil(exposure / float(step)) + 2
     if (
         reach > MAX_WINDOW_FRAMES
-        or reach * info.width * info.height * 3 > MAX_BUFFER_BYTES
+        # linear light holds 16-bit RGB
+        or reach * info.width * info.height * (6 if settings.linear_light else 3) > MAX_BUFFER_BYTES
         or min(info.duration, segment.end) - float(times[-1]) > float(1 / fps + step)
     ):
         return None
@@ -812,7 +846,15 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
     end = times[0] + (max(piece.last for piece in pieces) + Fraction(1, 2)) * step
     pieces = [replace(piece, end=end) for piece in pieces]
     seek = _blend_seek(plan, min(pieces[0].start, Fraction(segment.start)))
-    return TmixBlend(fps, tuple(pieces), weighted=True, color_range=info.color_range, seek=seek)
+    return TmixBlend(
+        fps,
+        tuple(pieces),
+        weighted=True,
+        color_range=color_range,
+        seek=seek,
+        rgb_matrix=rgb_matrix,
+        linear_transfer=info.color_transfer if settings.linear_light else "",
+    )
 
 
 def _output_indices(

@@ -13,7 +13,7 @@ from tuck.encoding.frame_blending import (
     blended_frames,
     prepare_blended_video,
     tmix_blend,
-    weighted_yuv_blend,
+    weighted_blend,
 )
 from tuck.models import (
     AudioClip,
@@ -369,7 +369,7 @@ def test_weighted_blending_keeps_placement_after_joining(tmp_path):
         two_pass=False,
         frame_blending=FrameBlending(enabled=True, curve="gaussian"),
     )
-    blend = weighted_yuv_blend(result)
+    blend = weighted_blend(result)
     assert blend is not None
     command = build_base_cmd(tools.ffmpeg, result, source, blend=blend)
     process = subprocess.run([*command, "-y", str(output)], capture_output=True, timeout=120)
@@ -532,7 +532,7 @@ def test_weighted_blending_samples_the_project_frame_phase(tmp_path):
         frame_blending=FrameBlending(enabled=True, curve="gaussian"),
     )
     expected = [float(pixels.mean()) for pixels in blended_frames(result, lambda: None)]
-    blend = weighted_yuv_blend(result)
+    blend = weighted_blend(result)
     assert blend is not None
     command = build_base_cmd(tools.ffmpeg, result, source, blend=blend)
     process = subprocess.run([*command, "-y", str(output)], capture_output=True, timeout=120)

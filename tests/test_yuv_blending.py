@@ -57,7 +57,7 @@ def test_weighted_yuv_keeps_the_checked_gaussian_windows(
         lambda *_: ([Fraction(i, 300) for i in range(count)], Fraction(1, 300)),
         raising=False,
     )
-    blend = frame_blending.weighted_yuv_blend(plan_for(duration))
+    blend = frame_blending.weighted_blend(plan_for(duration))
     assert blend is not None and blend.weighted
     windows = expanded(blend)
     assert len(windows) == outputs
@@ -69,26 +69,55 @@ def test_weighted_yuv_keeps_the_checked_gaussian_windows(
     assert can_hardware_decode_blend(plan_for(duration), blend)
 
 
+def even_grid(monkeypatch):
+    monkeypatch.setattr(
+        frame_blending,
+        "_frame_grid_samples",
+        lambda *_: ([Fraction(i, 300) for i in range(5750)], Fraction(1, 300)),
+    )
+
+
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "route"),
     [
-        {"pixel_format": "rgb24"},
-        {"color_space": "unknown"},
-        {"variable_frame_rate": True},
-        {"display_rotation": 90},
+        ({}, ("", "")),
+        ({"pixel_format": "rgb24"}, ("rgb", "")),
+        # the frame-by-frame path's matrix: BT.709 for unknown colours at 720p and up
+        ({"color_space": "unknown"}, ("bt709", "")),
+        ({"color_space": "smpte170m"}, ("bt601", "")),
+        ({"color_transfer": "unknown"}, ("bt709", "")),
+        ({"variable_frame_rate": True}, None),
+        ({"display_rotation": 90}, None),
+        ({"pixel_format": "nv12"}, None),
     ],
 )
-def test_weighted_yuv_keeps_unsupported_sources_on_the_existing_path(changes):
+def test_weighted_blend_picks_the_planes_rgb_or_the_frame_by_frame_path(
+    monkeypatch, changes, route
+):
+    even_grid(monkeypatch)
     plan = plan_for()
     plan.source_info = replace(plan.source_info, **changes)
-    assert frame_blending.weighted_yuv_blend(plan) is None
+    blend = frame_blending.weighted_blend(plan)
+    if route is None:
+        assert blend is None
+    else:
+        assert blend is not None and (blend.rgb_matrix, blend.linear_transfer) == route
 
 
-def test_weighted_yuv_keeps_linear_light_and_edited_timelines_on_the_existing_path():
-    assert frame_blending.weighted_yuv_blend(plan_for(linear_light=True)) is None
+def test_weighted_blend_takes_linear_light_and_leaves_edited_timelines(monkeypatch):
+    even_grid(monkeypatch)
+    blend = frame_blending.weighted_blend(plan_for(linear_light=True))
+    assert blend is not None and (blend.rgb_matrix, blend.linear_transfer) == ("bt709", "bt709")
+    # Equal in linear light can't stay in the planes either
+    equal = plan_for(linear_light=True)
+    equal.frame_blending = replace(equal.frame_blending, curve="equal")
+    assert frame_blending.weighted_blend(equal) is not None
+    gamma = plan_for(linear_light=True)
+    gamma.source_info = replace(gamma.source_info, color_transfer="gamma28")
+    assert frame_blending.weighted_blend(gamma) is None
     plan = plan_for()
     plan.segments = [Segment(0, 1), Segment(3, 4)]
-    assert frame_blending.weighted_yuv_blend(plan) is None
+    assert frame_blending.weighted_blend(plan) is None
 
 
 def test_weighted_yuv_downloads_once_and_preserves_all_end_windows(monkeypatch):
@@ -98,7 +127,7 @@ def test_weighted_yuv_downloads_once_and_preserves_all_end_windows(monkeypatch):
         lambda *_: ([Fraction(i, 300) for i in range(5750)], Fraction(1, 300)),
         raising=False,
     )
-    blend = frame_blending.weighted_yuv_blend(plan_for())
+    blend = frame_blending.weighted_blend(plan_for())
     software = ";".join(_tmix_graph(blend, []))
     cuda = ";".join(_tmix_graph(blend, [], download=True))
     assert cuda.count("hwdownload") == 1
@@ -187,7 +216,7 @@ def test_weighted_yuv_preserves_rejection_of_interlaced_sources(tmp_path, skip_i
         audio_enabled=False,
         frame_blending=FrameBlending(enabled=True, curve="gaussian"),
     )
-    assert frame_blending.weighted_yuv_blend(plan) is None
+    assert frame_blending.weighted_blend(plan) is None
     with pytest.raises(ValueError, match="progressive video"):
         FFmpegEngine().encode(plan)
 
@@ -253,7 +282,7 @@ def test_weighted_yuv_keeps_final_hold_when_audio_outlasts_video(
         audio_enabled=audio_enabled,
         frame_blending=FrameBlending(enabled=True, curve="gaussian"),
     )
-    blend = frame_blending.weighted_yuv_blend(plan)
+    blend = frame_blending.weighted_blend(plan)
     assert blend is not None
     expected = len(expanded(blend))
     assert len(blend.pieces) == 3
@@ -335,7 +364,7 @@ def test_weighted_yuv_export_keeps_pixels_and_its_last_frame(
             custom_weights=(0, 3, 1, 0, 7) if curve == "custom" else (),
         ),
     )
-    blend = frame_blending.weighted_yuv_blend(plan)
+    blend = frame_blending.weighted_blend(plan)
     assert blend is not None
     output = runner.FFmpegEngine().encode(plan)
     with av.open(str(output)) as container:
@@ -388,7 +417,7 @@ def test_weighted_yuv_matches_the_reference_windows_of_a_cut(
         return [t for t in times if low <= t <= high], Fraction(1, 300)
 
     monkeypatch.setattr(frame_blending, "_frame_grid_samples", sampled)
-    blend = frame_blending.weighted_yuv_blend(plan)
+    blend = frame_blending.weighted_blend(plan)
     assert blend is not None
     offset = times.index(sampled(None, plan.segments, 1 / Fraction(60))[0][0])
     expected = []
@@ -437,7 +466,7 @@ def test_weighted_yuv_keeps_reference_window_placement_and_density(monkeypatch, 
     )
     times = [Fraction(i, 300) for i in range(301)]
     monkeypatch.setattr(frame_blending, "_frame_grid_samples", lambda *_: (times, Fraction(1, 300)))
-    blend = frame_blending.weighted_yuv_blend(plan)
+    blend = frame_blending.weighted_blend(plan)
     assert blend is not None
     expected = []
 
@@ -515,7 +544,7 @@ def test_weighted_yuv_export_of_a_cut_seeks_and_keeps_pixels_and_range(
         audio_bitrate=128_000,
         frame_blending=FrameBlending(enabled=True, curve="gaussian"),
     )
-    blend = frame_blending.weighted_yuv_blend(plan)
+    blend = frame_blending.weighted_blend(plan)
     # keyframes every half second; the last one an eighth of a second before the first frame used
     assert blend is not None and blend.seek == 1
     commands = []
@@ -548,3 +577,89 @@ def test_weighted_yuv_export_of_a_cut_seeks_and_keeps_pixels_and_range(
         # each in its own format: converting full-range planes to yuv420p squeezes their range
         assert frame.format.name == pixel_format
         assert np.max(np.abs(frame.to_ndarray(format=pixel_format).astype(int) - expected)) <= 1
+
+
+def _tagged_source(path, *, colorspace="bt709", transfer="bt709"):
+    import subprocess
+
+    from tuck.media_tools import find_ffmpeg
+
+    tags = f"colorspace={colorspace}:color_trc={transfer}:color_primaries=bt709"
+    subprocess.run(
+        [
+            find_ffmpeg(),
+            *("-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=60:duration=2"),
+            *("-vf", f"setparams={tags}", "-c:v", "libx264", "-crf", "0", "-g", "30"),
+            *("-color_range", "tv", str(path)),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize(
+    ("colorspace", "transfer", "linear_light", "size"),
+    [
+        ("smpte170m", "smpte170m", False, (64, 48)),
+        ("bt709", "bt709", False, (48, 36)),
+        ("bt709", "bt709", True, (64, 48)),
+        ("smpte170m", "smpte170m", True, (64, 48)),
+        ("bt709", "iec61966-2-1", True, (64, 48)),
+        ("bt709", "linear", True, (48, 36)),
+    ],
+)
+def test_rgb_blend_graph_matches_the_frame_by_frame_export(
+    tmp_path, skip_if_no_ffmpeg, monkeypatch, colorspace, transfer, linear_light, size
+):
+    import av
+    import numpy as np
+
+    from tuck.encoding import runner
+    from tuck.models.encoding_policy import RCM_CRF, WORKFLOW_UPSCALE
+    from tuck.probe import probe
+
+    source = tmp_path / "source.mp4"
+    _tagged_source(source, colorspace=colorspace, transfer=transfer)
+    info = probe(str(source))
+    assert (info.color_space, info.color_transfer) == (colorspace, transfer)
+
+    def plan(name):
+        return EncodePlan(
+            source=str(source),
+            output=str(tmp_path / f"{name}.mp4"),
+            source_info=info,
+            target_width=size[0],
+            target_height=size[1],
+            apply_scale=size != (64, 48),
+            target_fps=15,
+            segments=[Segment(0.41, 1.63)],
+            workflow=WORKFLOW_UPSCALE,
+            rate_control_method=RCM_CRF,
+            two_pass=False,
+            preset="ultrafast",
+            crf=0,
+            audio_enabled=False,
+            frame_blending=FrameBlending(
+                enabled=True, curve="gaussian", amount=2, linear_light=linear_light
+            ),
+        )
+
+    blend = frame_blending.weighted_blend(plan("graph"))
+    assert blend is not None
+    assert blend.rgb_matrix == ("bt601" if colorspace == "smpte170m" else "bt709")
+    assert blend.linear_transfer == (transfer if linear_light else "")
+    graph = runner.FFmpegEngine().encode(plan("graph"))
+    monkeypatch.setattr(runner, "weighted_blend", lambda _plan: None)
+    reference = runner.FFmpegEngine().encode(plan("python"))
+
+    def pictures(path):
+        with av.open(str(path)) as container:
+            return [frame.to_ndarray().astype(int) for frame in container.decode(video=0)]
+
+    ours, theirs = pictures(graph), pictures(reference)
+    assert len(ours) == len(theirs) == 19
+    difference = np.abs(np.stack(ours) - np.stack(theirs))
+    # the same RGB in, and the same rounding up to a tie or a 16-bit linear step
+    assert difference.max() <= 1
+    assert np.count_nonzero(difference) / difference.size < 0.01
