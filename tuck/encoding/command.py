@@ -446,7 +446,9 @@ def _tmix_graph(
 def _weighted_mix_graph(blend: TmixBlend, video_filters: list[str], *, download: bool) -> list[str]:
     clock = [f"settb={blend.rate.denominator}/{blend.rate.numerator}", "setpts=N"]
     branches = sum(sum(weight > 0 for weight in piece.weights) for piece in blend.pieces)
-    chain = [f"trim=end_frame={max(piece.last for piece in blend.pieces) + 1}"]
+    first = blend.pieces[0]
+    # every piece shares one trim, from the first source frame its numbering counts
+    chain = [f"trim=start={_tmix_time(first.start)}:end={_tmix_time(first.end)}"]
     if download:
         chain += ["hwdownload", "format=nv12"]
     chain += ["format=yuv420p", f"split={branches}"]

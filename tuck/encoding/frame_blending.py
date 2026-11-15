@@ -655,7 +655,11 @@ def _frame_grid_samples(
 
 
 def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
-    """Direct weighted YUV windows for complete, evenly spaced BT.709 SDR clips."""
+    """Direct weighted YUV windows for one evenly spaced piece of a BT.709 SDR clip.
+
+    The windows are the frame-by-frame path's: clipped at the cuts, and a first picture that
+    starts late covers the time before it when that path reads from the start of the file.
+    """
     load_media_libraries()
     from av.error import FFmpegError
 
@@ -671,7 +675,8 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
         settings.linear_light
         or (settings.curve == "equal" and not settings.custom_weights)
         or settings.amount <= 0
-        or info.pixel_format != "yuv420p"
+        # FFmpeg keeps yuvj420p's full range when it converts the planes to yuv420p
+        or info.pixel_format not in {"yuv420p", "yuvj420p"}
         or info.variable_frame_rate is True
         or info.display_rotation != 0
         or info.color_space != "bt709"
@@ -680,11 +685,10 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
         or info.color_range not in {"pc", "tv"}
         or info.sample_aspect_ratio != "1:1"
         or len(segments) != 1
-        or segments[0].start != 0
-        or abs(segments[0].end - info.duration) > 0.000501
         or build_plan_video_filters(replace(plan, apply_fps_filter=False))
     ):
         return None
+    segment = segments[0]
     fps = Fraction(plan.target_fps).limit_denominator(100_000)
     try:
         grid = _frame_grid_samples(Path(plan.source), segments, 1 / fps, True)
@@ -694,14 +698,19 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
         return None
     times, step = grid
     ratio = 1 / (step * fps)
-    if times[0] != 0 or ratio.denominator != 1 or ratio <= 1:
+    if times[0] < 0 or ratio.denominator != 1 or ratio <= 1:
+        return None
+    # a picture that starts after the cut is the file's first, held from zero by the other
+    # path; one found later than the sampled margin could follow a picture not sampled
+    held_from_zero = times[0] > segment.start
+    if held_from_zero and Fraction(segment.start) - 1 / fps > 0:
         return None
     exposure = settings.amount / float(fps)
     reach = math.ceil(exposure / float(step)) + 2
     if (
         reach > MAX_WINDOW_FRAMES
         or reach * info.width * info.height * 3 > MAX_BUFFER_BYTES
-        or info.duration - float(times[-1]) > float(1 / fps + step)
+        or min(info.duration, segment.end) - float(times[-1]) > float(1 / fps + step)
     ):
         return None
     vegas = (
@@ -712,25 +721,30 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
     duration = plan.selected_duration
     count = max(1, math.ceil(duration * fps - 1e-8))
     sample_shift = 0.0
-    if segments[0].timeline_start is not None:
+    if segment.timeline_start is not None:
         first, count = positioned_frame_ranges(segments, float(fps))[0]
         if not count:
             return None
-        sample_shift = float(first / fps) - segments[0].timeline_start
+        sample_shift = float(first / fps) - segment.timeline_start
+    # source frames are numbered from the first one sampled, where the graph's trim starts
+    base = float(times[0])
     pieces: list[TmixPiece] = []
 
     def window(index: int) -> tuple[int, tuple[Fraction, ...]] | None:
-        center = min(
+        midpoint = min(
             float((Fraction(index) + Fraction(1, 2)) / fps) + sample_shift,
             math.nextafter(duration, 0),
         )
+        center = min(segment.start + midpoint, math.nextafter(segment.end, segment.start))
         opening = center - exposure / 2
-        left, right = max(0.0, opening), min(segments[0].end, center + exposure / 2)
-        first = max(0, math.floor(left / float(step)) - 1)
-        last = min(len(times) - 1, math.ceil(right / float(step)) + 1)
+        left, right = max(segment.start, opening), min(segment.end, center + exposure / 2)
+        first = max(0, math.floor((left - base) / float(step)) - 1)
+        last = min(len(times) - 1, math.ceil((right - base) / float(step)) + 1)
         weighted = []
         for source_index in range(first, last + 1):
             start = float(times[source_index])
+            if source_index == 0 and held_from_zero:
+                start = 0.0
             end = float(times[source_index + 1]) if source_index + 1 < len(times) else info.duration
             if start >= right or end <= left:
                 continue
@@ -742,7 +756,7 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
             )
             weighted.append((source_index, weight))
         if not weighted or sum(weight for _, weight in weighted) <= 0:
-            held = min(len(times) - 1, math.floor(center / float(step)))
+            held = min(len(times) - 1, max(0, math.floor((center - base) / float(step))))
             return (held, (Fraction(_WEIGHT_ONE),)) if center < info.duration else None
         quantized = _integer_weights([weight for _, weight in weighted])
         while quantized and not quantized[0]:
@@ -759,8 +773,8 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
             return False
         end, weights = selected
         piece = TmixPiece(
-            Fraction(0),
-            times[-1] + step,
+            times[0] - step / 2,
+            times[-1] + step / 2,
             weights,
             end,
             end + (length - 1) * ratio.numerator,
@@ -774,11 +788,16 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
             pieces.append(piece)
         return True
 
-    # only the cut edges and the final held source picture need individual windows
-    first_full = min(count, max(0, math.ceil((exposure / 2 - sample_shift) * float(fps) - 0.5)))
+    # only the cut edges, a first picture held from zero and the final held source picture
+    # need individual windows
+    opens = (max(segment.start, base) if held_from_zero else segment.start) - segment.start
+    closes = min(float(times[-1]), segment.end) - segment.start
+    first_full = min(
+        count, max(0, math.ceil((opens + exposure / 2 - sample_shift) * float(fps) - 0.5))
+    )
     last_full = min(
         count - 1,
-        math.floor((float(times[-1]) - exposure / 2 - sample_shift) * float(fps) - 0.5),
+        math.floor((closes - exposure / 2 - sample_shift) * float(fps) - 0.5),
     )
     for index in range(first_full):
         if not append(index, 1):
@@ -788,7 +807,12 @@ def weighted_yuv_blend(plan: EncodePlan) -> TmixBlend | None:
     for index in range(max(first_full, last_full + 1), count):
         if not append(index, 1):
             return None
-    return TmixBlend(fps, tuple(pieces), weighted=True, color_range=info.color_range)
+    # the graph trims on the source clock, so it can start decoding near a late cut, and
+    # stops reading after the last picture it uses
+    end = times[0] + (max(piece.last for piece in pieces) + Fraction(1, 2)) * step
+    pieces = [replace(piece, end=end) for piece in pieces]
+    seek = _blend_seek(plan, min(pieces[0].start, Fraction(segment.start)))
+    return TmixBlend(fps, tuple(pieces), weighted=True, color_range=info.color_range, seek=seek)
 
 
 def _output_indices(

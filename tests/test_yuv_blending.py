@@ -353,6 +353,75 @@ def test_weighted_yuv_export_keeps_pixels_and_its_last_frame(
 
 
 @pytest.mark.parametrize(
+    ("first", "frames", "start", "end"),
+    [
+        (Fraction(0), 301, 0.2371, 0.8913),
+        # past two seconds the frame-by-frame path seeks instead of reading from the start
+        (Fraction(0), 1000, 2.4371, 3.1),
+        (Fraction(0), 1000, 2.4371, None),
+        # a recording whose video starts after its sound: the first picture is held from zero
+        (Fraction(1, 125), 301, 0.0, None),
+        (Fraction(1, 125), 301, 0.0, 0.7),
+    ],
+)
+@pytest.mark.parametrize("curve", ["gaussian", "vegas", "custom"])
+@pytest.mark.parametrize("amount", [0.5, 2])
+def test_weighted_yuv_matches_the_reference_windows_of_a_cut(
+    monkeypatch, first, frames, start, end, curve, amount
+):
+    import numpy as np
+
+    times = [first + Fraction(i, 300) for i in range(frames)]
+    duration = float(times[-1] + Fraction(1, 300))
+    plan = plan_for(duration)
+    plan.segments = [Segment(start, duration if end is None else end)]
+    plan.frame_blending = FrameBlending(
+        enabled=True,
+        curve="equal" if curve == "custom" else curve,
+        amount=amount,
+        custom_weights=(0, 3, 1, 0, 7) if curve == "custom" else (),
+    )
+
+    def sampled(_source, segments, margin, *_):
+        segment = segments[0]
+        low, high = Fraction(segment.start) - margin, Fraction(segment.end) + margin
+        return [t for t in times if low <= t <= high], Fraction(1, 300)
+
+    monkeypatch.setattr(frame_blending, "_frame_grid_samples", sampled)
+    blend = frame_blending.weighted_yuv_blend(plan)
+    assert blend is not None
+    offset = times.index(sampled(None, plan.segments, 1 / Fraction(60))[0][0])
+    expected = []
+
+    def sources(*_):
+        for n, t in enumerate(times):
+            yield float(t), np.array([[[n & 255, n >> 8, 0]]], dtype=np.uint8)
+
+    def capture(weighted, *_):
+        weights = frame_blending._integer_weights([weight for _, weight in weighted])
+        expected.append(
+            [
+                (int(pixels[0, 0, 0]) + 256 * int(pixels[0, 0, 1]), weight)
+                for (pixels, _), weight in zip(weighted, weights, strict=True)
+                if weight
+            ]
+        )
+        return weighted[0][0]
+
+    monkeypatch.setattr(frame_blending, "_source_frames", sources)
+    monkeypatch.setattr(frame_blending, "_blend", capture)
+    monkeypatch.setattr(frame_blending, "_workers", lambda: 1)
+    list(frame_blending.blended_frames(plan, lambda: None))
+    actual = [[(offset + i, w) for i, w in window] for window in expanded(blend)]
+    assert len(actual) == len(expected)
+    for a, b in zip(actual, expected, strict=True):
+        a, b = dict(a), dict(b)
+        assert max(abs(a.get(i, 0) - b.get(i, 0)) for i in a.keys() | b.keys()) <= 1
+    # the shared trim starts half a frame before the first frame the windows count from
+    assert blend.pieces[0].start == times[offset] - Fraction(1, 600)
+
+
+@pytest.mark.parametrize(
     "curve", ["gaussian", "triangular", "ascending", "descending", "vegas", "custom"]
 )
 @pytest.mark.parametrize("amount", [0.5, 1, 2, 4])
@@ -397,3 +466,85 @@ def test_weighted_yuv_keeps_reference_window_placement_and_density(monkeypatch, 
         a, b = dict(a), dict(b)
         # a stable window avoids float timestamp noise in remainder ties
         assert max(abs(a.get(i, 0) - b.get(i, 0)) for i in a.keys() | b.keys()) <= 1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize(("pixel_format", "color_range"), [("yuvj420p", "pc"), ("yuv420p", "tv")])
+def test_weighted_yuv_export_of_a_cut_seeks_and_keeps_pixels_and_range(
+    tmp_path, skip_if_no_ffmpeg, monkeypatch, pixel_format, color_range
+):
+    import subprocess
+
+    import av
+    import numpy as np
+
+    from tuck.encoding import runner
+    from tuck.media_tools import find_ffmpeg
+    from tuck.models.encoding_policy import RCM_CRF, WORKFLOW_UPSCALE
+    from tuck.probe import probe
+
+    source = tmp_path / "source.mp4"
+    tags = ["-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709"]
+    subprocess.run(
+        [
+            find_ffmpeg(),
+            *("-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=12:duration=4"),
+            *("-f", "lavfi", "-i", "sine=duration=4", "-c:a", "aac"),
+            *("-vf", "setparams=colorspace=bt709:color_trc=bt709:color_primaries=bt709"),
+            *("-c:v", "libx264", "-crf", "0", "-g", "6", "-pix_fmt", pixel_format),
+            *("-color_range", color_range, *tags, str(source)),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    info = probe(str(source))
+    assert (info.pixel_format, info.color_range) == (pixel_format, color_range)
+    plan = EncodePlan(
+        source=str(source),
+        output=str(tmp_path / "output.mp4"),
+        source_info=info,
+        target_width=64,
+        target_height=48,
+        target_fps=4,
+        segments=[Segment(1.79, 3.43)],
+        workflow=WORKFLOW_UPSCALE,
+        rate_control_method=RCM_CRF,
+        two_pass=False,
+        preset="ultrafast",
+        crf=0,
+        audio_bitrate=128_000,
+        frame_blending=FrameBlending(enabled=True, curve="gaussian"),
+    )
+    blend = frame_blending.weighted_yuv_blend(plan)
+    # keyframes every half second; the last one an eighth of a second before the first frame used
+    assert blend is not None and blend.seek == 1
+    commands = []
+    build_base_cmd = runner.build_base_cmd
+
+    def record(*args, **kwargs):
+        commands.append(build_base_cmd(*args, **kwargs))
+        return commands[-1]
+
+    monkeypatch.setattr(runner, "build_base_cmd", record)
+    output = runner.FFmpegEngine().encode(plan)
+    assert "-copyts" in commands[-1]
+    with av.open(str(output)) as container:
+        video = container.streams.video[0]
+        assert video.codec_context.color_range == (2 if color_range == "pc" else 1)
+        assert container.streams.audio
+        frames = list(container.decode(video))
+    windows = expanded(blend)
+    assert len(frames) == len(windows) == 7
+    assert [frame.pts * frame.time_base for frame in frames] == [Fraction(n, 4) for n in range(7)]
+    with av.open(str(source)) as container:
+        planes = [
+            frame.to_ndarray(format=pixel_format).astype(np.float64)
+            for frame in container.decode(video=0)
+        ]
+    # the windows count from the first frame sampled, a quarter second before the cut
+    offset = round((float(blend.pieces[0].start) + 1 / 24) * 12)
+    for frame, window in zip(frames, windows, strict=True):
+        expected = np.rint(sum(planes[offset + i] * weight for i, weight in window) / 65536)
+        # each in its own format: converting full-range planes to yuv420p squeezes their range
+        assert frame.format.name == pixel_format
+        assert np.max(np.abs(frame.to_ndarray(format=pixel_format).astype(int) - expected)) <= 1
