@@ -579,7 +579,15 @@ def test_weighted_yuv_export_of_a_cut_seeks_and_keeps_pixels_and_range(
         assert np.max(np.abs(frame.to_ndarray(format=pixel_format).astype(int) - expected)) <= 1
 
 
-def _tagged_source(path, *, colorspace="bt709", transfer="bt709"):
+def _tagged_source(
+    path,
+    *,
+    colorspace="bt709",
+    transfer="bt709",
+    pixel_format="yuv420p",
+    color_range="tv",
+    pattern="testsrc2=size=64x48:rate=60:duration=2",
+):
     import subprocess
 
     from tuck.media_tools import find_ffmpeg
@@ -588,9 +596,9 @@ def _tagged_source(path, *, colorspace="bt709", transfer="bt709"):
     subprocess.run(
         [
             find_ffmpeg(),
-            *("-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=60:duration=2"),
+            *("-v", "error", "-f", "lavfi", "-i", pattern),
             *("-vf", f"setparams={tags}", "-c:v", "libx264", "-crf", "0", "-g", "30"),
-            *("-color_range", "tv", str(path)),
+            *("-pix_fmt", pixel_format, "-color_range", color_range, str(path)),
         ],
         check=True,
         capture_output=True,
@@ -663,3 +671,77 @@ def test_rgb_blend_graph_matches_the_frame_by_frame_export(
     # the same RGB in, and the same rounding up to a tie or a 16-bit linear step
     assert difference.max() <= 1
     assert np.count_nonzero(difference) / difference.size < 0.01
+
+
+@pytest.mark.parametrize(
+    ("changes", "tone_map", "full"),
+    [
+        ({"color_range": "pc"}, False, True),
+        ({"pixel_format": "yuvj420p", "color_range": "unknown"}, False, True),
+        ({"color_range": "tv"}, False, False),
+        ({"color_range": "unknown"}, False, False),
+        # an RGB source becomes limited YUV, and tone mapping ends in limited BT.709
+        ({"pixel_format": "rgb24", "color_range": "pc"}, False, False),
+        ({"color_range": "pc"}, True, False),
+    ],
+)
+def test_rgb_blends_keep_a_full_range_recording_full(changes, tone_map, full):
+    from tuck.encoding.command import _rgb_export_filters
+
+    plan = plan_for()
+    plan.source_info = replace(plan.source_info, **changes)
+    plan.tone_map_hdr = tone_map
+    chain = ",".join(_rgb_export_filters(plan, []))
+    assert f"out_range={'pc' if full else 'tv'}" in chain
+    assert f"range={'full' if full else 'limited'}" in chain
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("graph", [True, False])
+def test_rgb_blend_of_a_full_range_recording_stays_full_range(
+    tmp_path, skip_if_no_ffmpeg, monkeypatch, graph
+):
+    import av
+    import numpy as np
+
+    from tuck.encoding import runner
+    from tuck.models.encoding_policy import RCM_CRF, WORKFLOW_UPSCALE
+    from tuck.probe import probe
+
+    source = tmp_path / "source.mp4"
+    # a moving ramp over every luma value, black and white included
+    ramp = "nullsrc=size=64x48:rate=60:duration=2,format=yuvj420p"
+    ramp += ",geq=lum='mod(4*X+N,256)':cb=128:cr=128"
+    _tagged_source(source, pixel_format="yuvj420p", color_range="pc", pattern=ramp)
+    info = probe(str(source))
+    plan = EncodePlan(
+        source=str(source),
+        output=str(tmp_path / "output.mp4"),
+        source_info=info,
+        target_width=64,
+        target_height=48,
+        target_fps=15,
+        workflow=WORKFLOW_UPSCALE,
+        rate_control_method=RCM_CRF,
+        two_pass=False,
+        preset="ultrafast",
+        crf=0,
+        audio_enabled=False,
+        frame_blending=FrameBlending(enabled=True, curve="gaussian", linear_light=True),
+    )
+    assert frame_blending.weighted_blend(plan) is not None
+    if not graph:
+        monkeypatch.setattr(runner, "weighted_blend", lambda _plan: None)
+    output = runner.FFmpegEngine().encode(plan)
+    with av.open(str(output)) as container:
+        assert container.streams.video[0].codec_context.color_range == 2
+        luma = np.stack(
+            [f.to_ndarray(format=f.format.name)[:48] for f in container.decode(video=0)]
+        )
+    with av.open(str(source)) as container:
+        source_luma = np.stack(
+            [f.to_ndarray(format=f.format.name)[:48] for f in container.decode(video=0)]
+        )
+    # limited range keeps luma within 16 to 235; the recording and its export both go past it
+    assert source_luma.min() < 16 and source_luma.max() > 235
+    assert luma.min() < 16 and luma.max() > 235

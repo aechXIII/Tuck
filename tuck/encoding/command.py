@@ -563,9 +563,20 @@ def _rgb_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]
     matrix = (
         "bt709" if tone_mapped or (info is not None and info.color_space == "bt709") else "bt601"
     )
-    filters.append(f"scale=out_color_matrix={matrix}:out_range=tv")
+    # a full-range recording stays full range, as in every other export; tone mapping ends in
+    # limited BT.709, and an RGB source becomes limited YUV, as an export without blending makes it
+    full = bool(
+        info is not None
+        and not tone_mapped
+        and (info.color_range == "pc" or info.pixel_format.startswith("yuvj"))
+        and not info.pixel_format.startswith(("rgb", "bgr", "gbr", "argb", "abgr", "0rgb", "0bgr"))
+    )
+    filters.append(f"scale=out_color_matrix={matrix}:out_range={'pc' if full else 'tv'}")
     if info is not None:
-        tags = [f"colorspace={'bt709' if matrix == 'bt709' else 'smpte170m'}", "range=limited"]
+        tags = [
+            f"colorspace={'bt709' if matrix == 'bt709' else 'smpte170m'}",
+            f"range={'full' if full else 'limited'}",
+        ]
         if tone_mapped:
             tags += ["color_trc=bt709", "color_primaries=bt709"]
         else:
