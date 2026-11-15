@@ -1225,6 +1225,141 @@ def test_simple_blends_export_without_the_prepared_video(grid_source, monkeypatc
         assert container.streams.audio
 
 
+def test_blend_seeks_only_to_keyframes_that_start_clean():
+    from tuck.encoding.frame_blending import starts_clean
+
+    def boxed(*units):
+        return b"".join(len(unit).to_bytes(4, "big") + unit for unit in units)
+
+    avcc = bytes([1, 0x64, 0, 0x1F, 0xFF, 0xE1, 0])
+    sei, idr, intra = b"\x06\x05\x10", b"\x65\x88\x84", b"\x41\x9a\x24"
+    assert starts_clean("h264", avcc, boxed(sei, idr))
+    assert not starts_clean("h264", avcc, boxed(sei, intra))
+    assert starts_clean("h264", None, b"\x00\x00\x00\x01" + idr)
+    hvcc = bytes([1] + [0] * 20 + [3, 0])
+    assert starts_clean("hevc", hvcc, boxed(b"\x26\x01\xaf"))  # IDR_W_RADL
+    assert starts_clean("hevc", hvcc, boxed(b"\x28\x01\xaf"))  # IDR_N_LP
+    # a CRA's leading pictures decode differently without the pictures before it
+    assert not starts_clean("hevc", hvcc, boxed(b"\x2a\x01\xaf"))
+    assert starts_clean("av1", None, b"\x12\x00")
+    assert not starts_clean("vp9", None, b"\x82\x49")
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize(
+    ("two_pass", "timeline_start"), [(False, None), (True, None), (False, 0.4)]
+)
+def test_trimmed_equal_blend_seeks_with_the_same_pictures_and_sound(
+    grid_source, monkeypatch, two_pass, timeline_start
+):
+    from dataclasses import replace
+
+    import av
+    import numpy as np
+
+    from tuck.encoding import runner
+    from tuck.encoding.frame_blending import tmix_blend
+    from tuck.models import Segment
+
+    source, info = grid_source
+    plan = grid_plan(source, info, [Segment(3.713, 5.41, timeline_start)])
+    plan.two_pass = two_pass
+    plan.audio_bitrate = 128000
+    plan.video_bitrate = 500000
+    plan.target_size = 2 * 1024 * 1024
+    plan.preset = "ultrafast"
+    reference = replace(plan, output=str(source.with_name("all.mp4")))
+    blend = tmix_blend(plan)
+    # keyframes every half second; the last one an eighth of a second before 3.713
+    assert blend is not None and blend.seek == 3.5
+    commands = []
+    build_base_cmd = runner.build_base_cmd
+
+    def record(*args, **kwargs):
+        command = build_base_cmd(*args, **kwargs)
+        commands.append(command)
+        return command
+
+    monkeypatch.setattr(runner, "build_base_cmd", record)
+    result = runner.FFmpegEngine().encode(plan)
+    final = commands[-1]
+    assert final[final.index("-ss") - 2 : final.index("-ss") + 2] == [
+        "-copyts",
+        "-start_at_zero",
+        "-ss",
+        "3.500000",
+    ]
+    # the sound comes from a second reading from the start, in a graph of its own
+    graphs = [final[i + 1] for i, arg in enumerate(final) if arg == "-filter_complex"]
+    assert len(graphs) == 2 and ":a:" not in graphs[0]
+    assert "[1:a:0]" in graphs[1] and "[0:a:" not in graphs[1]
+    commands.clear()
+    monkeypatch.setattr(runner, "tmix_blend", lambda _plan: replace(blend, seek=None))
+    original = runner.FFmpegEngine().encode(reference)
+    assert "-copyts" not in commands[-1]
+    with av.open(str(result)) as left, av.open(str(original)) as right:
+        pictures = zip(left.decode(video=0), right.decode(video=0), strict=True)
+        for current, expected in pictures:
+            assert (current.pts, current.time_base) == (expected.pts, expected.time_base)
+            assert np.array_equal(current.to_ndarray(), expected.to_ndarray())
+    with av.open(str(result)) as left, av.open(str(original)) as right:
+        sound = zip(left.decode(audio=0), right.decode(audio=0), strict=True)
+        for current, expected in sound:
+            assert (current.pts, current.time_base) == (expected.pts, expected.time_base)
+            assert np.array_equal(current.to_ndarray(), expected.to_ndarray())
+
+
+def test_a_failed_seek_reruns_both_passes_from_the_start(tmp_path):
+    from fractions import Fraction
+
+    from tuck.encoding import runner
+    from tuck.encoding.frame_blending import TmixBlend
+    from tuck.models import EncodePlan
+
+    output = tmp_path / "result.mp4"
+    plan = EncodePlan(source=str(tmp_path / "source.mp4"), output=str(output), two_pass=True)
+    engine = runner.FFmpegEngine()
+    engine._tmix = TmixBlend(Fraction(60), (), seek=Fraction(2))
+    attempts = []
+
+    def encode(*_args, reuse_pass_log=False, **_kwargs):
+        assert not output.exists()
+        attempts.append((engine._tmix.seek, reuse_pass_log))
+        if len(attempts) == 1:
+            output.write_bytes(b"unfinished")
+            raise runner.EncodeError("failed", stderr="Error while decoding stream #0:0")
+        return output
+
+    engine._encode_two_pass = encode
+    result = engine._run_one_attempt(
+        "ffmpeg",
+        plan,
+        tmp_path,
+        output,
+        1.0,
+        None,
+        1,
+        3,
+        pass_log=tmp_path / "pass",
+        reuse_pass_log=True,
+    )
+    assert result == output
+    assert attempts == [(Fraction(2), True), (None, False)]
+
+    # an encoder that can't start isn't the seek's fault, and Auto tries the next one with it
+    engine._tmix = TmixBlend(Fraction(60), (), seek=Fraction(2))
+    attempts.clear()
+
+    def no_gpu(*_args, **_kwargs):
+        attempts.append(engine._tmix.seek)
+        raise runner.EncodeError("failed", stderr="No NVENC capable devices found")
+
+    engine._encode_two_pass = no_gpu
+    with pytest.raises(runner.EncodeError):
+        engine._run_one_attempt("ffmpeg", plan, tmp_path, output, 1.0, None, 0, 3)
+    assert attempts == [Fraction(2)] and engine._tmix.seek == Fraction(2)
+
+
 def test_ffmpeg_reports_its_fps_with_and_without_blending():
     import sys
     from fractions import Fraction

@@ -765,20 +765,36 @@ def build_base_cmd(
         else None
     )
 
-    if not filtered_timeline and single_segment and trim_start > 0.001:
+    seek = blend.seek if blend is not None else None
+    # the sound is read from the start, so its decoding (AAC priming included) is unchanged
+    separate_source_audio = seek is not None and source_audio_active
+    if seek is not None:
+        # -copyts keeps the clock of a read from the start, which the graph's trims use
+        cmd += ["-copyts", "-start_at_zero", "-ss", _tmix_time(seek)]
+    elif not filtered_timeline and single_segment and trim_start > 0.001:
         cmd += ["-ss", fmt_ffmpeg_time(trim_start)]
     if hardware_decode is not None:
         # retry a decoder failure instead of publishing an export with dropped pictures
         cmd += hardware_decode.input_args
+    if seek is not None:
+        # a problem decoding from the keyframe is retried from the start of the video
+        if hardware_decode is None:
+            cmd += ["-xerror"]
+        cmd += ["-abort_on", "empty_output_stream"]
     if blend is not None and blend.weighted:
         cmd += ["-filter_complex_threads", str(min(16, os.cpu_count() or 1))]
+    if separate_source_audio:
+        cmd += ["-an"]
     cmd += ["-i", str(source)]
+    if separate_source_audio:
+        cmd += ["-vn", "-i", str(source)]
+    source_inputs = 2 if separate_source_audio else 1
     imported_inputs: list[tuple[int, AudioTrack, AudioClip]] = []
     for track, clip in imported_clips:
         cmd += ["-i", clip.source]
-        imported_inputs.append((len(imported_inputs) + 1, track, clip))
+        imported_inputs.append((len(imported_inputs) + source_inputs, track, clip))
 
-    input_count = 1 + len(imported_inputs)
+    input_count = source_inputs + len(imported_inputs)
     if prepared_video is not None:
         cmd += ["-i", str(prepared_video)]
         input_count += 1
@@ -937,6 +953,9 @@ def build_base_cmd(
                 else:
                     graph_parts.append(f"[{source_label}]null[vout]")
 
+        # a separate reading of the sound gets a graph of its own: FFmpeg feeds a shared graph
+        # from one reading at a time, and pausing the picture's cost more than the seek saved
+        audio_parts = [] if separate_source_audio else graph_parts
         mix_inputs: list[str] = []
         # the other source tracks, each its own output track after the first
         extra_audio_labels: list[str] = []
@@ -947,16 +966,16 @@ def build_base_cmd(
                 cut_inputs: list[str] = []
                 for index, segment in enumerate(segments):
                     label = f"t{position}a{index}"
-                    _segment_atrim(graph_parts, segment, label, stream=_source_audio(track.index))
+                    _segment_atrim(audio_parts, segment, label, stream=_source_audio(track.index))
                     cut_inputs.append(f"[{label}]")
-                graph_parts.append(
+                audio_parts.append(
                     "".join(cut_inputs) + f"concat=n={len(cut_inputs)}:v=0:a=1[aout{position}]"
                 )
                 extra_audio_labels.append(f"[aout{position}]")
         elif source_audio_active and audio_filters_required:
             for position, track in enumerate(kept_tracks):
                 track_inputs = _source_audio_chain(
-                    graph_parts,
+                    audio_parts,
                     plan,
                     segments,
                     source_pieces,
@@ -969,7 +988,7 @@ def build_base_cmd(
                 if position == 0 or mix_tracks:
                     mix_inputs.extend(track_inputs)
                 else:
-                    _mix_to(graph_parts, track_inputs, f"aout{position}", finish)
+                    _mix_to(audio_parts, track_inputs, f"aout{position}", finish)
                     extra_audio_labels.append(f"[aout{position}]")
 
         # added audio is mixed into the first track only
@@ -979,11 +998,11 @@ def build_base_cmd(
             ):
                 mix_label = f"mix{len(mix_inputs)}"
                 clip_filters = _imported_clip_filters(plan, clip, piece, output_duration)
-                graph_parts.append(f"[{input_index}:a:0]{','.join(clip_filters)}[{mix_label}]")
+                audio_parts.append(f"[{input_index}:a:0]{','.join(clip_filters)}[{mix_label}]")
                 mix_inputs.append(f"[{mix_label}]")
 
         if mix_inputs:
-            _mix_to(graph_parts, mix_inputs, "aout", finish)
+            _mix_to(audio_parts, mix_inputs, "aout", finish)
             filtered_audio = True
 
         if positioned:
@@ -996,7 +1015,11 @@ def build_base_cmd(
             # upload only after all software filters, including the blend's final colour tags
             graph_parts = [part.replace("[vout]", "[vsoftware]") for part in graph_parts]
             graph_parts.append(f"[vsoftware]format={vaapi_upload_format(plan)},hwupload[vout]")
-        cmd += ["-filter_complex", ";".join(graph_parts), "-map", "[vout]"]
+        cmd += ["-filter_complex", ";".join(graph_parts)]
+        if separate_source_audio and audio_parts:
+            # the source's sound comes from its second, unseeked reading
+            cmd += ["-filter_complex", ";".join(audio_parts).replace("[0:a:", "[1:a:")]
+        cmd += ["-map", "[vout]"]
         if filtered_audio:
             cmd += ["-map", "[aout]"]
             for label in extra_audio_labels:

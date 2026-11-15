@@ -12,6 +12,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..audio_mix import audible_clips
+from ..cutting.bitstream import hevc_type, nal_length_size, nal_units
 from ..media_libraries import load_media_libraries
 from ..models import EncodePlan, Segment, VideoInfo, positioned_frame_ranges
 from ..models.frame_blending import FrameBlending, interval_weight, vegas_weights
@@ -515,6 +517,87 @@ class TmixBlend:
     pieces: tuple[TmixPiece, ...]
     weighted: bool = False
     color_range: str = ""
+    # a clean keyframe before the first picture blended, where FFmpeg starts decoding
+    seek: Fraction | None = None
+
+
+# decoding starts at least this long before the first picture a blend needs
+SEEK_MARGIN = Fraction(1, 8)
+
+
+def starts_clean(codec: str, extradata: bytes | None, data: bytes) -> bool:
+    """Whether decoding from this keyframe packet gives the same later pictures as from the start.
+
+    Containers also flag pictures that lean on earlier ones, so H.264 and H.265 need an IDR
+    picture. An AV1 keyframe flag already means a shown key frame.
+    """
+    if codec == "av1":
+        return True
+    length_size = nal_length_size(codec, extradata)
+    if codec == "h264":
+        return any(unit[0] & 0x1F == 5 for unit in nal_units(data, length_size))
+    if codec == "hevc":
+        return any(hevc_type(unit) in (19, 20) for unit in nal_units(data, length_size))
+    return False
+
+
+def _blend_seek(plan: EncodePlan, earliest: Fraction) -> Fraction | None:
+    """Where FFmpeg can start decoding when nothing before `earliest` is blended, or None.
+
+    The export reads the video with -copyts, so its trims stay on the clock of a read from the
+    start. The keyframe is checked where FFmpeg's own seek looks for it.
+    """
+    info = plan.source_info
+    if (
+        info is None
+        or info.variable_frame_rate
+        or info.video_codec not in {"av1", "h264", "hevc"}
+        # the subtitles come from a seeked second reading, which -copyts would move
+        or info.subtitle_codecs
+        or plan.source_audio_segments is not None
+        or audible_clips(plan)
+    ):
+        return None
+    before = earliest - SEEK_MARGIN
+    if before <= Fraction(1, 2):
+        return None
+    load_media_libraries()
+    import av
+    from av.error import FFmpegError
+
+    try:
+        with av.open(plan.source) as container:
+            if "mp4" not in container.format.name.split(",") or len(container.streams.video) != 1:
+                return None
+            stream = container.streams.video[0]
+            base = stream.time_base
+            origin = Fraction(container.start_time or 0, 1_000_000)
+            if base is None or origin < 0:
+                return None
+            # FFmpeg seeks on the default stream in microseconds, as this does
+            container.seek(math.floor((before + origin) * 1_000_000), backward=True)
+            key = next(container.demux(stream), None)
+            if key is None or key.pts is None:
+                return None
+            # the command line takes whole microseconds; rounding up keeps the seek on this packet
+            seek = Fraction(math.ceil((key.pts * base - origin) * 1_000_000), 1_000_000)
+            if not Fraction(1, 2) <= seek <= before:
+                return None
+            container.seek(int((seek + origin) * 1_000_000), backward=True)
+            entry = next(container.demux(stream), None)
+            if (
+                entry is None
+                or entry.pts != key.pts
+                or not entry.is_keyframe
+                or entry.is_discard
+                or entry.is_corrupt
+                or entry.dts is None
+                or not starts_clean(info.video_codec, stream.codec_context.extradata, bytes(entry))
+            ):
+                return None
+            return seek
+    except (FFmpegError, OSError, ValueError):
+        return None
 
 
 def _frame_grid(
@@ -819,7 +902,14 @@ def tmix_blend(plan: EncodePlan) -> TmixBlend | None:
                 count - 1 - wanted.index(kept[-1]),
             )
         )
-    return TmixBlend(fps, tuple(pieces)) if pieces else None
+    if not pieces:
+        return None
+    seek = (
+        _blend_seek(plan, min(pieces[0].start, Fraction(segments[0].start)))
+        if len(segments) == 1
+        else None
+    )
+    return TmixBlend(fps, tuple(pieces), seek=seek)
 
 
 def prepare_blended_video(

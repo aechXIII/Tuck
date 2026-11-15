@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from io import TextIOWrapper
 from pathlib import Path
 from typing import Any
@@ -585,7 +586,35 @@ class FFmpegEngine:
             if self._hardware_decode is None or not is_hardware_decode_failure(
                 exc.stderr, self._hardware_decode.backend
             ):
-                raise
+                blend = self._tmix
+                # an encoder that can't start fails the same way from the start of the video
+                if (
+                    blend is None
+                    or blend.seek is None
+                    or hardware_failure_kind(exc.stderr) is not None
+                ):
+                    raise
+                if self._cancel_event.is_set():
+                    raise EncodeCancelled("Encoding cancelled by user") from exc
+                logger.warning(
+                    "Decoding from the keyframe at %.3f s failed; retrying from the start: %s",
+                    float(blend.seek),
+                    exc.stderr,
+                )
+                self._tmix = replace(blend, seek=None)
+                self._cleanup_output(output)
+                # both passes again, so their statistics come from the same reading
+                return self._run_one_attempt(
+                    ffmpeg,
+                    plan,
+                    source,
+                    output,
+                    total_duration,
+                    on_progress,
+                    attempt,
+                    max_attempts,
+                    pass_log=pass_log,
+                )
             if self._cancel_event.is_set():
                 raise EncodeCancelled("Encoding cancelled by user") from exc
             backend = self._hardware_decode.backend
