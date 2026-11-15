@@ -1123,6 +1123,36 @@ def test_selected_mix_matches_legacy_tmix_pixels_and_timestamps(grid_source, amo
     assert frame_checksums(_tmix_graph(blend, [])) == frame_checksums(legacy)
 
 
+def test_even_equal_window_mixes_only_kept_pictures_with_tmix_rounding():
+    import re
+    from fractions import Fraction
+
+    import numpy as np
+
+    from tuck.encoding.command import _tmix_graph
+    from tuck.encoding.frame_blending import MAX_WINDOW_FRAMES, TmixBlend, TmixPiece
+
+    for taps in range(2, MAX_WINDOW_FRAMES + 1, 2):
+        piece = TmixPiece(
+            start=Fraction(0),
+            end=Fraction(5),
+            weights=(Fraction(1),) * taps,
+            first=taps - 1,
+            last=300,
+            step=2,
+            lead=0,
+            trail=0,
+        )
+        graph = _tmix_graph(TmixBlend(Fraction(60), (piece,)), [])[0]
+        match = re.search(r":scale=([^:]+):enable='between\(n,", graph)
+        assert match is not None, taps
+        # every sum of 8-bit samples, exact halves included, rounds as tmix's own uniform mode
+        scale = np.float32(match[1])
+        sums = np.arange(255 * taps + 1, dtype=np.int32)
+        rounded = np.rint(sums.astype(np.float32) * scale).astype(np.int32)
+        assert np.array_equal(rounded, (sums + taps // 2) // taps), taps
+
+
 @pytest.mark.ffmpeg
 def test_ffmpeg_blending_is_only_used_where_it_can_match(grid_source, tmp_path):
     import shutil

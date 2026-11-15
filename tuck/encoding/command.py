@@ -405,10 +405,17 @@ def _tmix_graph(
             source = "".join(f"[{label}]" for label in selected)
             chain = [f"mix=inputs={count}:weights='{weights}':duration=shortest"]
         else:
+            kept = f"between(n,{piece.first},{piece.last})*not(mod(n-{piece.first},{piece.step}))"
+            options = ""
+            if count > 1 and piece.step > 1 and len(parsed_weights) == 1:
+                # an even equal window keeps tmix for its half-up rounding, but mixes only the
+                # pictures kept: unit weights sum exactly in float, and the tiny upward bias of
+                # the scale lands every half on the same side tmix rounds it to, up to 256 taps
+                weights = " ".join(["1"] * count)
+                options = f":scale={(1.0 + 1e-6) / count:.12g}:enable='{kept}'"
             chain += [
-                f"tmix=frames={count}:weights='{weights}'",
-                f"select='between(n\\,{piece.first}\\,{piece.last})"
-                f"*not(mod(n-{piece.first}\\,{piece.step}))'",
+                f"tmix=frames={count}:weights='{weights}'{options}",
+                "select='" + kept.replace(",", "\\,") + "'",
             ]
         if piece.lead or piece.trail:
             chain.append(
