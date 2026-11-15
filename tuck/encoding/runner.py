@@ -733,7 +733,7 @@ class FFmpegEngine:
 
     @staticmethod
     def _finalize_within_target(
-        result: Path, plan: EncodePlan, actual_size: int, max_attempts: int
+        result: Path, plan: EncodePlan, actual_size: int, attempts: int
     ) -> Path:
         if actual_size <= plan.target_size:
             logger.info(
@@ -744,7 +744,8 @@ class FFmpegEngine:
             return result
         raise EncodeError(
             f"Output size {format_size(actual_size)} exceeds "
-            f"target {format_size(plan.target_size)} after {max_attempts} attempts"
+            f"target {format_size(plan.target_size)} after {attempts} "
+            f"{'attempt' if attempts == 1 else 'attempts'}"
         )
 
     def _encode_with_retry(
@@ -909,7 +910,8 @@ class FFmpegEngine:
                     attempt += 1
                     continue
 
-                return accept(self._finalize_within_target(result, plan, actual_size, max_attempts))
+                # a retry can stop early, at the lowest bitrate, so count the attempts made
+                return accept(self._finalize_within_target(result, plan, actual_size, attempt + 1))
 
             raise EncodeError("Encoding failed after all retries")
         except EncodeError as exc:

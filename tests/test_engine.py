@@ -1780,6 +1780,32 @@ class TestTargetSizeRetries:
         assert output.stat().st_size == 9_600_000
         assert sorted(path.name for path in work.iterdir()) == ["output.mp4"]
 
+    def test_a_size_error_counts_the_attempts_it_made(self, engine, tmp_path):
+        from tuck.encoding.target_size import MIN_VIDEO_BITRATE
+
+        work = tmp_path / "work"
+        work.mkdir()
+        output = work / "output.mp4"
+        # already at the lowest bitrate, so the first oversized output is the last try
+        plan = _small_plan(
+            tmp_path / "in.mp4",
+            output,
+            target_size=1_000_000,
+            video_bitrate=MIN_VIDEO_BITRATE,
+            original_video_bitrate=MIN_VIDEO_BITRATE,
+        )
+        runs = []
+
+        def run_pass(cmd, *_args, **_kwargs):
+            runs.append(cmd)
+            Path(cmd[-1]).write_bytes(b"x" * 2_000_000)
+
+        engine._run_pass = run_pass
+        engine._measure_video_size = lambda *_args: None
+        with pytest.raises(EncodeError, match=r"after 1 attempt$"):
+            engine._encode_with_retry("ffmpeg", plan, Path(plan.source), output, 10.0, None)
+        assert len(runs) == 1
+
     def test_x265_that_ignores_passes_encodes_once_per_attempt(self, engine, tmp_path, monkeypatch):
         from tuck.encoding import runner
 
