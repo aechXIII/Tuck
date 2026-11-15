@@ -352,6 +352,35 @@ def test_ten_bit_check_reads_what_the_encoder_really_made(monkeypatch):
     assert capabilities.encoder_makes_ten_bit("libx264") is False
 
 
+def test_x265_pass_check_reads_what_the_first_pass_wrote(monkeypatch):
+    monkeypatch.setattr(capabilities, "_x265_passes_cache", {})
+    written = {"log": b""}
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        log = command[command.index("-passlogfile") + 1]
+        Path(f"{log}-0.log").write_bytes(written["log"])
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(capabilities.subprocess, "run", run)
+    # FFmpeg 7.1's libx265 leaves the log empty
+    assert capabilities.x265_writes_pass_stats("ffmpeg-7.1") is False
+    written["log"] = b"#options: 64x64 fps=30/1"
+    assert capabilities.x265_writes_pass_stats("ffmpeg-9.0") is True
+    # asked once per FFmpeg, then remembered
+    count = len(calls)
+    assert capabilities.x265_writes_pass_stats("ffmpeg-7.1") is False
+    assert len(calls) == count
+
+    def fails(_command, **_kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="Unknown encoder 'libx265'")
+
+    monkeypatch.setattr(capabilities.subprocess, "run", fails)
+    # a test that can't run leaves two passes as they were
+    assert capabilities.x265_writes_pass_stats("ffmpeg-without-x265") is True
+
+
 def test_bridge_refuses_to_ask_an_h264_encoder():
     from tuck.bridge import BridgeAPI
 
@@ -438,6 +467,29 @@ def test_real_encode_keeps_keyframe_spacing_and_the_cap(busy_source, tmp_path):
     # second may spend it too; after that each second stays near the cap
     assert per_second[0] < 2_000_000
     assert max(per_second[second] for second in (1, 2, 3)) < 1_150_000
+
+
+def test_real_x265_check_matches_what_a_second_pass_changes(busy_source, tmp_path):
+    from tuck.media_tools import find_ffmpeg
+
+    ffmpeg = find_ffmpeg() or "ffmpeg"
+    encode = [ffmpeg, "-y", "-loglevel", "error", "-i", str(busy_source), "-an"]
+    encode += ["-c:v", "libx265", "-preset", "ultrafast", "-b:v", "500k"]
+    # x265's rate control with several threads changes the file from one run to the next
+    encode += ["-x265-params", "pools=1:frame-threads=1:lookahead-threads=0"]
+    log = str(tmp_path / "stats")
+    first = subprocess.run(
+        [*encode, "-pass", "1", "-passlogfile", log, "-f", "null", "-"], capture_output=True
+    )
+    if first.returncode != 0:
+        pytest.skip("this FFmpeg has no libx265")
+    two, one = tmp_path / "two.mp4", tmp_path / "one.mp4"
+    subprocess.run(
+        [*encode, "-pass", "2", "-passlogfile", log, str(two)], check=True, capture_output=True
+    )
+    subprocess.run([*encode, str(one)], check=True, capture_output=True)
+    # without first-pass statistics the second pass makes exactly the one-pass file
+    assert capabilities.x265_writes_pass_stats(ffmpeg) is (two.read_bytes() != one.read_bytes())
 
 
 def test_real_encode_makes_ten_bit_where_the_encoder_can(busy_source, tmp_path):

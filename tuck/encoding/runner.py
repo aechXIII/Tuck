@@ -52,6 +52,7 @@ from .capabilities import (
     get_available_encoders,
     hardware_failure_kind,
     is_hardware_encoder,
+    x265_writes_pass_stats,
 )
 from .command import build_base_cmd, can_hardware_decode_blend
 from .failures import describe_ffmpeg_failure, is_hardware_decode_failure, is_progress_line
@@ -558,8 +559,13 @@ class FFmpegEngine:
     ) -> Path:
         retry_number = attempt + 1 if attempt > 0 else None
         max_retries = max_attempts if attempt > 0 else None
+        # where libx265 ignores -pass (FFmpeg 7.1), its first pass is an encode for nothing and
+        # its second makes the same file as one pass
+        two_pass = plan.two_pass and (
+            plan.video_encoder != "libx265" or x265_writes_pass_stats(ffmpeg)
+        )
         try:
-            if plan.two_pass:
+            if two_pass:
                 return self._encode_two_pass(
                     ffmpeg,
                     plan,

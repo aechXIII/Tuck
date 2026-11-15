@@ -1780,6 +1780,37 @@ class TestTargetSizeRetries:
         assert output.stat().st_size == 9_600_000
         assert sorted(path.name for path in work.iterdir()) == ["output.mp4"]
 
+    def test_x265_that_ignores_passes_encodes_once_per_attempt(self, engine, tmp_path, monkeypatch):
+        from tuck.encoding import runner
+
+        work = tmp_path / "work"
+        work.mkdir()
+        output = work / "output.mp4"
+        plan = _small_plan(
+            tmp_path / "in.mp4",
+            output,
+            two_pass=True,
+            target_size=10_000_000,
+            video_encoder="libx265",
+        )
+        monkeypatch.setattr(runner, "x265_writes_pass_stats", lambda _ffmpeg: False)
+        sizes = iter([8_000_000, 9_600_000])
+        runs = []
+
+        def run_pass(cmd, _duration, _progress, pass_num, total_passes, **_kwargs):
+            assert "-pass" not in cmd and "-passlogfile" not in cmd
+            runs.append((pass_num, total_passes, int(cmd[cmd.index("-b:v") + 1])))
+            Path(cmd[-1]).write_bytes(b"x" * next(sizes))
+
+        engine._run_pass = run_pass
+        engine._measure_video_size = lambda *_args: None
+        engine._encode_with_retry("ffmpeg", plan, Path(plan.source), output, 10.0, None)
+
+        assert [(number, total) for number, total, _bitrate in runs] == [(1, 1), (1, 1)]
+        assert runs[1][2] > runs[0][2], "the retry spends more of the target"
+        assert output.stat().st_size == 9_600_000
+        assert sorted(path.name for path in work.iterdir()) == ["output.mp4"]
+
 
 def test_two_pass_uses_identical_crop_filter_in_both_passes(
     engine, real_video_path, tmp_path, monkeypatch

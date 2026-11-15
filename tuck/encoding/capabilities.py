@@ -656,3 +656,47 @@ def _test_ten_bit(ffmpeg: str, ffprobe: str, encoder: str) -> bool:
         logger.info("%s made %s instead of 10-bit", encoder, pixel_format or "nothing")
         return False
     return True
+
+
+_x265_passes_cache: dict[str, bool] = {}
+_x265_passes_lock = threading.Lock()
+
+
+def x265_writes_pass_stats(ffmpeg: str) -> bool:
+    """Whether this FFmpeg's libx265 writes first-pass statistics, from a few test frames.
+
+    FFmpeg 7.1's wrapper ignores -pass: the first pass leaves an empty log and the second makes
+    the same file as one pass. When the test can't run, two passes stay as they were.
+    """
+    with _x265_passes_lock:
+        if ffmpeg not in _x265_passes_cache:
+            _x265_passes_cache[ffmpeg] = _test_x265_pass_stats(ffmpeg)
+        return _x265_passes_cache[ffmpeg]
+
+
+def _test_x265_pass_stats(ffmpeg: str) -> bool:
+    command = [ffmpeg, "-hide_banner", "-loglevel", "error"]
+    command += ["-f", "lavfi", "-i", "testsrc2=s=64x64:r=30:d=0.5", "-an"]
+    command += ["-c:v", "libx265", "-b:v", "200k", "-pass", "1"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="tuck-x265-") as folder:
+            result = subprocess.run(
+                [*command, "-passlogfile", str(Path(folder) / "stats"), "-f", "null", "-"],
+                env=media_tool_environment(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            written = sum(path.stat().st_size for path in Path(folder).iterdir())
+    except (OSError, subprocess.SubprocessError):
+        logger.info("Could not test libx265's first pass", exc_info=True)
+        return True
+    if result.returncode != 0:
+        logger.info("libx265's test first pass failed: %s", result.stderr.strip())
+        return True
+    if not written:
+        logger.info("libx265 ignores pass statistics in this FFmpeg; it encodes once")
+    return written > 0
