@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tuck.encoding.command import build_base_cmd, can_hardware_decode_blend
+from tuck.encoding.command import build_base_cmd, can_blend_on_cuda, can_hardware_decode_blend
 from tuck.encoding.failures import is_hardware_decode_failure
 from tuck.encoding.frame_blending import TmixBlend, TmixPiece
 from tuck.encoding.hardware_decoding import HardwareDecode
@@ -435,3 +435,248 @@ def test_unrelated_failure_does_not_restart_export(tmp_path, monkeypatch, stderr
     with pytest.raises(EncodeError):
         engine._run_one_attempt("ffmpeg", plan, Path(plan.source), Path(plan.output), 2, None, 0, 1)
     assert len(commands) == 1
+
+
+def nvenc_plan(tmp_path: Path) -> EncodePlan:
+    plan = blending_plan(tmp_path)
+    plan.video_encoder = "h264_nvenc"
+    return plan
+
+
+def test_cuda_blend_keeps_the_pictures_on_the_gpu_for_nvenc(tmp_path):
+    plan = nvenc_plan(tmp_path)
+    blend = blend_for(plan)
+    decode = HardwareDecode("cuda")
+    gpu = build_base_cmd(
+        "ffmpeg", plan, Path(plan.source), blend=blend, hardware_decode=decode, cuda_blend=True
+    )
+    graph = gpu[gpu.index("-filter_complex") + 1]
+    assert "equal_cuda=frames=5:weights='1 1 1 1 1':uniform=1:enable='between(n,4,599)" in graph
+    assert "hwdownload" not in graph and "tmix" not in graph and "mix=" not in graph
+    assert gpu[gpu.index("-pix_fmt") + 1] == "cuda"
+    cpu = build_base_cmd("ffmpeg", plan, Path(plan.source), blend=blend, hardware_decode=decode)
+    graph = cpu[cpu.index("-filter_complex") + 1]
+    assert "equal_cuda" not in graph and "hwdownload" in graph
+    assert cpu[cpu.index("-pix_fmt") + 1] == "yuv420p"
+    # uneven weights keep FFmpeg's float sum, as mix does on the CPU
+    uneven = replace(
+        blend,
+        pieces=(
+            replace(blend.pieces[0], weights=(Fraction(1, 2), *(Fraction(1),) * 3, Fraction(1, 2))),
+        ),
+    )
+    gpu = build_base_cmd(
+        "ffmpeg", plan, Path(plan.source), blend=uneven, hardware_decode=decode, cuda_blend=True
+    )
+    assert (
+        "equal_cuda=frames=5:weights='0.5 1 1 1 0.5':enable="
+        in gpu[gpu.index("-filter_complex") + 1]
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda plan, blend: (replace(plan, video_encoder="libx264"), blend),
+        lambda plan, blend: (replace(plan, ten_bit=True, video_encoder="hevc_nvenc"), blend),
+        lambda plan, blend: (plan, replace(blend, weighted=True)),
+        lambda plan, blend: (
+            plan,
+            replace(blend, pieces=(replace(blend.pieces[0], weights=(Fraction(1),) * 33),)),
+        ),
+        lambda plan, blend: (
+            replace(plan, source_info=replace(plan.source_info, width=1918)),
+            blend,
+        ),
+        lambda plan, blend: (replace(plan, segments=[Segment(0, 2, timeline_start=1)]), blend),
+    ],
+)
+def test_cuda_blend_leaves_what_the_gpu_route_cant_do_on_the_cpu(tmp_path, change):
+    plan, blend = change(nvenc_plan(tmp_path), blend_for(nvenc_plan(tmp_path)))
+    cmd = build_base_cmd(
+        "ffmpeg",
+        plan,
+        Path(plan.source),
+        blend=blend,
+        hardware_decode=HardwareDecode("cuda"),
+        cuda_blend=True,
+    )
+    assert "equal_cuda" not in " ".join(cmd)
+    assert cmd[cmd.index("-pix_fmt") + 1] != "cuda"
+
+
+def test_cuda_blend_failure_blends_on_the_cpu_and_keeps_gpu_decoding(tmp_path, monkeypatch, caplog):
+    plan = nvenc_plan(tmp_path)
+    engine = FFmpegEngine()
+    engine._tmix = blend_for(plan)
+    engine._hardware_decode = HardwareDecode("cuda")
+    engine._cuda_blend = True
+    commands = []
+
+    def run(command, *_args, **_kwargs):
+        commands.append(command)
+        if len(commands) == 1:
+            Path(plan.output).write_bytes(b"partial")
+            raise EncodeError(
+                "Blend failed", stderr="[Parsed_equal_cuda_2 @ 01] cuLaunchKernel failed"
+            )
+        assert not Path(plan.output).exists()
+
+    monkeypatch.setattr(engine, "_run_pass", run)
+    engine._run_one_attempt("ffmpeg", plan, Path(plan.source), Path(plan.output), 2, None, 0, 1)
+    assert "equal_cuda" in commands[0][commands[0].index("-filter_complex") + 1]
+    graph = commands[1][commands[1].index("-filter_complex") + 1]
+    assert "equal_cuda" not in graph and "hwdownload" in graph and "-hwaccel" in commands[1]
+    assert not engine._cuda_blend and engine._hardware_decode is not None
+    assert "blending on the CPU" in caplog.text
+
+    # an encoder that can't start isn't the blend's fault; Auto moves on with it
+    engine._cuda_blend = True
+    commands.clear()
+
+    def no_gpu(command, *_args, **_kwargs):
+        commands.append(command)
+        raise EncodeError("Encoder failed", stderr="No NVENC capable devices found")
+
+    monkeypatch.setattr(engine, "_run_pass", no_gpu)
+    with pytest.raises(EncodeError):
+        engine._run_one_attempt("ffmpeg", plan, Path(plan.source), Path(plan.output), 2, None, 0, 1)
+    assert len(commands) == 1 and engine._cuda_blend
+
+
+@pytest.mark.parametrize(
+    "filters,expected", [(frozenset({"equal_cuda"}), True), (frozenset(), False)]
+)
+def test_export_blends_on_cuda_only_where_ffmpeg_has_the_filter(
+    tmp_path, monkeypatch, filters, expected
+):
+    plan = nvenc_plan(tmp_path)
+    plan.rate_control = RC_EXPLICIT_BITRATE
+    plan.target_size = 1000
+    Path(plan.source).write_bytes(b"source")
+    engine = FFmpegEngine()
+    active = []
+    monkeypatch.setattr("tuck.encoding.runner.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.is_linux_desktop", lambda: False)
+    monkeypatch.setattr("tuck.encoding.hardware_decoding.device_available", lambda *_: True)
+    monkeypatch.setattr(
+        "tuck.encoding.runner.get_available_encoders", lambda: frozenset({"libx264", "h264_nvenc"})
+    )
+    monkeypatch.setattr("tuck.encoding.runner.get_available_filters", lambda: filters)
+    monkeypatch.setattr("tuck.encoding.runner.weighted_blend", lambda _plan: None)
+    monkeypatch.setattr("tuck.encoding.runner.tmix_blend", lambda _plan: blend_for(_plan))
+
+    def encode(_ffmpeg, _plan, _source, output, *_args, **_kwargs):
+        active.append((bool(engine._hardware_decode), engine._cuda_blend))
+        output.write_bytes(b"result")
+        return output
+
+    monkeypatch.setattr(engine, "_run_one_attempt", encode)
+    engine.encode(plan)
+    assert active == [(True, expected)]
+    assert not engine._cuda_blend
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize(("fps", "amount"), [(60, 1), (40, 1), (30, 0.8)])
+def test_cuda_blend_makes_the_cpu_blends_pictures(tmp_path, skip_if_no_ffmpeg, fps, amount):
+    import subprocess
+
+    from tuck.encoding.capabilities import get_available_filters
+    from tuck.encoding.frame_blending import tmix_blend
+    from tuck.media_tools import find_ffmpeg
+    from tuck.probe import probe
+
+    ffmpeg = find_ffmpeg() or "ffmpeg"
+    if "equal_cuda" not in get_available_filters():
+        pytest.skip("this FFmpeg has no CUDA blend filter")
+    source = tmp_path / "source.mp4"
+    subprocess.run(
+        [
+            *(
+                ffmpeg,
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=256x144:rate=120:duration=2",
+            ),
+            *(
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "log-level=error",
+                str(source),
+            ),
+        ],
+        check=True,
+    )
+    info = probe(source)
+    plan = EncodePlan(
+        source=str(source),
+        output=str(tmp_path / "output.mp4"),
+        source_info=info,
+        target_fps=fps,
+        video_encoder="h264_nvenc",
+        two_pass=False,
+        audio_enabled=False,
+        segments=[Segment(0.31, 1.77)],
+        frame_blending=FrameBlending(enabled=True, amount=amount),
+    )
+    blend = tmix_blend(plan)
+    decode = HardwareDecode("cuda", codec="hevc")
+    assert blend is not None and can_blend_on_cuda(plan, blend, decode)
+
+    def pictures(cuda: bool) -> list[str]:
+        cmd = build_base_cmd(
+            ffmpeg, plan, source, blend=blend, hardware_decode=decode, cuda_blend=cuda
+        )
+        cmd = cmd[: len(cmd) - 1 - cmd[::-1].index("-c:v")]
+        if cuda:
+            at = cmd.index("-filter_complex") + 1
+            cmd[at] = cmd[at].removesuffix("[vout]") + ",hwdownload,format=nv12[vout]"
+        result = subprocess.run(
+            [*cmd, "-f", "framemd5", "-pix_fmt", "nv12", "-"], capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            pytest.skip(f"CUDA isn't usable here: {result.stderr.strip().splitlines()[-1:]}")
+        return [
+            line.rsplit(",", 1)[-1].strip()
+            for line in result.stdout.splitlines()
+            if line and not line.startswith("#")
+        ]
+
+    cpu, gpu = pictures(False), pictures(True)
+    assert cpu and gpu == cpu
+
+
+@pytest.mark.ffmpeg
+def test_loop_repeats_the_pictures_the_cuda_blend_holds(skip_if_no_ffmpeg):
+    import subprocess
+
+    from tuck.media_tools import find_ffmpeg
+
+    def pictures(filters: str) -> list[str]:
+        result = subprocess.run(
+            [
+                *(find_ffmpeg() or "ffmpeg", "-v", "error", "-f", "lavfi"),
+                *("-i", "testsrc=size=32x32:rate=10:duration=1", "-vf", filters),
+                *("-f", "framemd5", "-"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        lines = [line for line in result.stdout.splitlines() if line and not line.startswith("#")]
+        return [line.rsplit(",", 1)[-1].strip() for line in lines]
+
+    plain = pictures("null")
+    # the CUDA blend holds its first and last pictures with loop where the CPU uses tpad
+    assert pictures("loop=loop=2:size=1:start=0") == plain[:1] * 2 + plain
+    assert pictures(f"loop=loop=1:size=1:start={len(plain)}") == plain + plain[-1:]
+    assert pictures("tpad=start_mode=clone:start=2:stop_mode=clone:stop=1") == (
+        plain[:1] * 2 + plain + plain[-1:]
+    )

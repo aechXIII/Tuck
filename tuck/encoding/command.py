@@ -366,10 +366,50 @@ def can_hardware_decode_blend(plan: EncodePlan, blend: TmixBlend | None) -> bool
     )
 
 
+# the CUDA blend reads four pixels of a row at a time and keeps at most this many pictures
+CUDA_BLEND_TAPS = 32
+
+
+def can_blend_on_cuda(
+    plan: EncodePlan, blend: TmixBlend | None, hardware_decode: HardwareDecode | None
+) -> bool:
+    """Whether an Equal blend can stay on the GPU from NVIDIA's decoder to its encoder.
+
+    The FFmpeg must also have the `equal_cuda` filter, which the runner asks it for.
+    """
+    info = plan.source_info
+    piece = blend.pieces[0] if blend is not None and len(blend.pieces) == 1 else None
+    return bool(
+        blend is not None
+        and piece is not None
+        and not blend.weighted
+        and hardware_decode is not None
+        and hardware_decode.backend == "cuda"
+        and plan.video_encoder in NVENC_ENCODERS
+        and not plan.ten_bit
+        and can_hardware_decode_blend(plan, blend)
+        # a placed timeline pads with black, which needs drawing the GPU route doesn't do
+        and plan.effective_segments[0].timeline_start is None
+        and 1 <= len(piece.weights) <= CUDA_BLEND_TAPS
+        and info is not None
+        and info.width % 4 == 0
+        and info.height % 2 == 0
+    )
+
+
 def _tmix_graph(
-    blend: TmixBlend, video_filters: list[str], *, download: bool = False, positioned: bool = False
+    blend: TmixBlend,
+    video_filters: list[str],
+    *,
+    download: bool = False,
+    positioned: bool = False,
+    cuda: bool = False,
 ) -> list[str]:
-    """Blend the selected source pictures, then join segments on the output clock."""
+    """Blend the selected source pictures, then join segments on the output clock.
+
+    With `cuda` the pictures stay on the GPU: `equal_cuda` gives tmix's window and each
+    rounding the CPU graph uses, half up for equal weights and FFmpeg's float sum otherwise.
+    """
     if blend.weighted:
         return _weighted_mix_graph(blend, video_filters, download=download)
     rate = blend.rate
@@ -390,7 +430,17 @@ def _tmix_graph(
             "setpts=PTS-STARTPTS",
         ]
         source = "[0:v]"
-        if count > 1 and piece.step > 1 and same_rounding:
+        kept = f"between(n,{piece.first},{piece.last})*not(mod(n-{piece.first},{piece.step}))"
+        if cuda:
+            uniform = len(parsed_weights) == 1
+            options = ":uniform=1" if uniform else ""
+            if count > 1 and piece.step > 1:
+                options += f":enable='{kept}'"
+            if count > 1:
+                taps = " ".join(["1"] * count) if uniform else weights
+                chain.append(f"equal_cuda=frames={count}:weights='{taps}'{options}")
+            chain.append("select='" + kept.replace(",", "\\,") + "'")
+        elif count > 1 and piece.step > 1 and same_rounding:
             samples = [f"blend{index}_sample{offset}" for offset in range(count)]
             selected = [f"blend{index}_selected{offset}" for offset in range(count)]
             # tmix fills its initial window with the first picture, including partial windows
@@ -405,7 +455,6 @@ def _tmix_graph(
             source = "".join(f"[{label}]" for label in selected)
             chain = [f"mix=inputs={count}:weights='{weights}':duration=shortest"]
         else:
-            kept = f"between(n,{piece.first},{piece.last})*not(mod(n-{piece.first},{piece.step}))"
             options = ""
             if count > 1 and piece.step > 1 and len(parsed_weights) == 1:
                 # an even equal window keeps tmix for its half-up rounding, but mixes only the
@@ -417,7 +466,15 @@ def _tmix_graph(
                 f"tmix=frames={count}:weights='{weights}'{options}",
                 "select='" + kept.replace(",", "\\,") + "'",
             ]
-        if piece.lead or piece.trail:
+        if cuda and (piece.lead or piece.trail):
+            # tpad takes no GPU pictures; loop repeats the first and last kept ones the same way.
+            # FFmpeg 7.1's loop counts `start` from one, so the last of n pictures is n
+            kept_count = (piece.last - piece.first) // piece.step + 1
+            if piece.lead:
+                chain.append(f"loop=loop={piece.lead}:size=1:start=0")
+            if piece.trail:
+                chain.append(f"loop=loop={piece.trail}:size=1:start={kept_count + piece.lead}")
+        elif piece.lead or piece.trail:
             chain.append(
                 f"tpad=start_mode=clone:start={piece.lead}:stop_mode=clone:stop={piece.trail}"
             )
@@ -767,6 +824,7 @@ def build_base_cmd(
     hardware_decode: HardwareDecode | None = None,
     streamed_video: bool = False,
     vaapi_device: VaapiEncodeDevice | None = None,
+    cuda_blend: bool = False,
 ) -> list[str]:
     vaapi = plan.video_encoder in VAAPI_ENCODERS
     if vaapi and vaapi_device is None:
@@ -798,6 +856,9 @@ def build_base_cmd(
         or hardware_decode.codec != plan.source_info.video_codec
     ):
         hardware_decode = None
+    # an Equal blend on CUDA keeps the pictures on the GPU for NVENC; `cuda_blend` says the
+    # FFmpeg has the filter
+    cuda_blend = cuda_blend and can_blend_on_cuda(plan, blend, hardware_decode)
     trim_start = float(segments[0].start) if single_segment else 0.0
     trim_end = float(segments[0].end) if single_segment else 0.0
     trim_duration = float(segments[0].duration) if single_segment else 0.0
@@ -956,8 +1017,9 @@ def build_base_cmd(
                 _tmix_graph(
                     blend,
                     video_filters,
-                    download=hardware_decode is not None,
+                    download=hardware_decode is not None and not cuda_blend,
                     positioned=positioned,
+                    cuda=cuda_blend,
                 )
             )
             if blend.weighted and not positioned:
@@ -1120,7 +1182,11 @@ def build_base_cmd(
         # only subtitle format MP4 holds as text
         cmd += ["-map", subtitle_map, "-c:s", "mov_text"]
 
-    cmd += ["-c:v", plan.video_encoder, *_rate_control_args(plan), *_picture_args(plan)]
+    picture = _picture_args(plan)
+    if cuda_blend:
+        # NVENC reads the CUDA pictures as they are
+        picture[picture.index("-pix_fmt") + 1] = "cuda"
+    cmd += ["-c:v", plan.video_encoder, *_rate_control_args(plan), *picture]
     if plan.tone_map_hdr:
         # the tone-mapped picture is BT.709 SDR, so say so instead of keeping the HDR tags
         cmd += ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]

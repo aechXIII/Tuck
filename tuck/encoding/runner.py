@@ -55,7 +55,7 @@ from .capabilities import (
     is_hardware_encoder,
     x265_writes_pass_stats,
 )
-from .command import build_base_cmd, can_hardware_decode_blend
+from .command import build_base_cmd, can_blend_on_cuda, can_hardware_decode_blend
 from .failures import describe_ffmpeg_failure, is_hardware_decode_failure, is_progress_line
 
 # load native array libraries before sidecar workers block on Windows stdio
@@ -202,6 +202,8 @@ class FFmpegEngine:
         self._prepared_video: Path | None = None
         self._tmix: TmixBlend | None = None
         self._hardware_decode: HardwareDecode | None = None
+        # the Equal blend runs on CUDA between NVIDIA's decoder and encoder
+        self._cuda_blend = False
         # the source's codec while this export may still decode on the GPU, chosen per encoder
         self._gpu_decode_codec = ""
         self._vaapi_device: VaapiEncodeDevice | None = None
@@ -296,6 +298,12 @@ class FFmpegEngine:
                 if self._gpu_decode_codec
                 else None
             )
+            self._cuda_blend = bool(
+                can_blend_on_cuda(attempt_plan, self._tmix, self._hardware_decode)
+                and "equal_cuda" in get_available_filters()
+            )
+            if self._cuda_blend:
+                logger.info("Blending on CUDA between the NVIDIA decoder and %s", encoder)
             try:
                 self._vaapi_device = (
                     choose_encode_device(ffmpeg_path, encoder)
@@ -483,6 +491,7 @@ class FFmpegEngine:
             self._prepared_video = None
             self._tmix = None
             self._hardware_decode = None
+            self._cuda_blend = False
             self._gpu_decode_codec = ""
             self._vaapi_device = None
             self._stream_plan = None
@@ -596,6 +605,25 @@ class FFmpegEngine:
                 max_retries=max_retries,
             )
         except EncodeError as exc:
+            # an encoder that can't start fails the same way with the blend on the CPU
+            if self._cuda_blend and hardware_failure_kind(exc.stderr) is None:
+                if self._cancel_event.is_set():
+                    raise EncodeCancelled("Encoding cancelled by user") from exc
+                logger.warning("CUDA blending failed; blending on the CPU: %s", exc.stderr)
+                self._cuda_blend = False
+                self._cleanup_output(output)
+                # both passes again, so their statistics come from the same pictures
+                return self._run_one_attempt(
+                    ffmpeg,
+                    plan,
+                    source,
+                    output,
+                    total_duration,
+                    on_progress,
+                    attempt,
+                    max_attempts,
+                    pass_log=pass_log,
+                )
             if self._hardware_decode is None or not is_hardware_decode_failure(
                 exc.stderr, self._hardware_decode.backend
             ):
@@ -1059,6 +1087,7 @@ class FFmpegEngine:
                         prepared_video=self._prepared_video,
                         blend=self._tmix,
                         hardware_decode=self._hardware_decode,
+                        cuda_blend=self._cuda_blend,
                         vaapi_device=self._vaapi_device,
                     ),
                     "-pass",
@@ -1092,6 +1121,7 @@ class FFmpegEngine:
                     prepared_video=self._prepared_video,
                     blend=self._tmix,
                     hardware_decode=self._hardware_decode,
+                    cuda_blend=self._cuda_blend,
                     vaapi_device=self._vaapi_device,
                 ),
                 "-pass",
@@ -1144,6 +1174,7 @@ class FFmpegEngine:
                 prepared_video=self._prepared_video,
                 blend=self._tmix,
                 hardware_decode=self._hardware_decode,
+                cuda_blend=self._cuda_blend,
                 vaapi_device=self._vaapi_device,
                 streamed_video=self._stream_plan is not None,
             ),
