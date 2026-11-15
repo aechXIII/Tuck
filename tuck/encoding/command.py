@@ -558,7 +558,7 @@ def _rgb_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]
         sar = 1 / sar
     filters = [f"setsar={sar.numerator}/{sar.denominator}:max=1000000", *video_filters]
     # the tone-map chain already ends in BT.709 SDR; converting that to another matrix
-    # or tagging it with the source's HDR colours would misdescribe the picture
+    # or tagging it with the source's HDR colors would misdescribe the picture
     tone_mapped = plan.tone_map_hdr and info is not None
     matrix = (
         "bt709" if tone_mapped or (info is not None and info.color_space == "bt709") else "bt601"
@@ -939,6 +939,19 @@ def build_base_cmd(
             if blend.rgb_matrix:
                 # the RGB blend ends the way the frame-by-frame path's encode does
                 video_filters = _rgb_export_filters(plan, video_filters)
+            elif not blend.weighted and plan.source_info is not None and not plan.tone_map_hdr:
+                # tmix and mix make new pictures without the source's transfer and primaries
+                info = plan.source_info
+                tags = [
+                    f"{key}={value}"
+                    for key, value in (
+                        ("color_trc", info.color_transfer),
+                        ("color_primaries", info.color_primaries),
+                    )
+                    if value not in {"unknown", "unspecified", "reserved", ""}
+                ]
+                if tags:
+                    video_filters = [*video_filters, "setparams=" + ":".join(tags)]
             graph_parts.extend(
                 _tmix_graph(
                     blend,
@@ -1076,7 +1089,7 @@ def build_base_cmd(
             # keep every owned picture when FFmpeg rounds the output time limit to a frame
             cmd += ["-t", f"{frames / placement_fps:.9f}", "-r", f"{placement_fps:.9f}"]
         if vaapi:
-            # upload only after all software filters, including the blend's final colour tags
+            # upload only after all software filters, including the blend's final color tags
             graph_parts = [part.replace("[vout]", "[vsoftware]") for part in graph_parts]
             graph_parts.append(f"[vsoftware]format={vaapi_upload_format(plan)},hwupload[vout]")
         cmd += ["-filter_complex", ";".join(graph_parts)]

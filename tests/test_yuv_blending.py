@@ -82,7 +82,7 @@ def even_grid(monkeypatch):
     [
         ({}, ("", "")),
         ({"pixel_format": "rgb24"}, ("rgb", "")),
-        # the frame-by-frame path's matrix: BT.709 for unknown colours at 720p and up
+        # the frame-by-frame path's matrix: BT.709 for unknown colors at 720p and up
         ({"color_space": "unknown"}, ("bt709", "")),
         ({"color_space": "smpte170m"}, ("bt601", "")),
         ({"color_transfer": "unknown"}, ("bt709", "")),

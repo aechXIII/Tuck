@@ -1225,6 +1225,40 @@ def test_simple_blends_export_without_the_prepared_video(grid_source, monkeypatc
         assert container.streams.audio
 
 
+@pytest.mark.ffmpeg
+def test_equal_blend_export_keeps_the_source_color_tags(skip_if_no_ffmpeg, tmp_path):
+    import shutil
+    import subprocess
+
+    from tuck.encoding.frame_blending import tmix_blend
+    from tuck.encoding.runner import FFmpegEngine
+    from tuck.models import Segment
+    from tuck.probe import probe
+
+    source = tmp_path / "tagged.mp4"
+    tags = "colorspace=bt709:color_trc=smpte170m:color_primaries=bt470bg"
+    subprocess.run(
+        [
+            shutil.which("ffmpeg") or "ffmpeg",
+            *("-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=90:duration=2"),
+            *("-vf", f"setparams={tags}", "-c:v", "libx264", "-g", "45", str(source)),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    info = probe(source)
+    plan = grid_plan(source, info, [Segment(0.3, 1.7)])
+    plan.audio_enabled = False
+    plan.video_bitrate = 500000
+    plan.target_size = 2 * 1024 * 1024
+    plan.preset = "ultrafast"
+    blend = tmix_blend(plan)
+    assert blend is not None and not blend.weighted
+    output = probe(FFmpegEngine().encode(plan))
+    # tmix and mix leave these off the pictures they make
+    assert (output.color_transfer, output.color_primaries) == ("smpte170m", "bt470bg")
+
+
 def test_blend_seeks_only_to_keyframes_that_start_clean():
     from tuck.encoding.frame_blending import starts_clean
 
