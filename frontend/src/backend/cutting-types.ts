@@ -18,6 +18,8 @@ export interface CutPlanRequest extends JsonObject {
   readonly include_audio?: boolean;
   readonly output_dir?: string;
   readonly output_name?: string;
+  // one kept segment alone, counted from one, as a file of its own
+  readonly segment_part?: number;
   readonly _request_id?: number;
 }
 export interface CutIssue extends JsonObject {

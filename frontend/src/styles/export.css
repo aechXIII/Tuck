@@ -763,6 +763,12 @@
   width: 100%;
   text-align: left;
 }
+/* the line between the menu's groups, drawn like the right-click menu's */
+.export-actions-sep {
+  height: 1px;
+  margin: calc(4px * var(--density-scale));
+  background: var(--hair-2);
+}
 .export-actions-note {
   margin: 0 10px 6px;
   color: var(--muted);

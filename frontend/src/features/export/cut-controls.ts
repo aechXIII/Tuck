@@ -472,5 +472,38 @@ export function installCutControls(deps: CutControlsDeps) {
     return clips.length > 0 && !busy && !waiting && clips.every(exportable);
   }
 
-  return {setActive,refresh,render,exportCuts,canExport,focusRow};
+  // whether the selected video's segments can go out one at a time; an export of the whole
+  // video waiting in Exports doesn't stop that
+  function canExportParts(): boolean {
+    const clip = selected();
+    return !!clip && !busy && !waiting && ready(clip);
+  }
+
+  // each part (a segment counted from one) as a cut of its own. Every part is planned alone
+  // first, and goes into Exports only with that plan's fingerprint, as a whole cut does
+  async function exportParts(parts: readonly number[]): Promise<void> {
+    const clip = selected();
+    if (!clip || !parts.length || !canExportParts()) return;
+    stopReadAhead();
+    busy = true; render();
+    try {
+      const base = syncRequest(clip);
+      for (const part of parts) {
+        const request = {...base,segment_part:part};
+        const planned = await client().createPlan(request);
+        if (!planned.ok) { toast(`${clip.name}, S${part}: ${planned.error.message}`,"err"); break; }
+        const plan = planned.value.data;
+        const issue = plan.issues[0];
+        if (issue) { toast(`${clip.name}, S${part}: ${issue.message}`,"err"); break; }
+        const response = await client().enqueueWithOptions({...request,plan_fingerprint:plan.fingerprint});
+        if (!response.ok) { toast(`${clip.name}, S${part}: ${response.error.message}`,"err"); break; }
+      }
+      await deps.pollQueue();
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  return {setActive,refresh,render,exportCuts,canExport,canExportParts,exportParts,focusRow};
 }

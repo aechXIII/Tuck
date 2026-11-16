@@ -735,8 +735,9 @@ export function installQueue(deps: QueueDeps): QueueApi {
     queueItemsById = {};
     for (const item of items) {
       // an export from before Tuck last closed was planned from edits that are gone, so it
-      // never speaks for a video added to the Library since
-      if (item.source_path && !item.restored) map[item.source_path] = item;
+      // never speaks for a video added to the Library since. An export of one segment isn't
+      // the video's export either, so the video can still be exported whole meanwhile
+      if (item.source_path && !item.restored && item.segment_part == null) map[item.source_path] = item;
       if (item.id) queueItemsById[item.id] = item;
     }
     for (const path of Object.keys(session.clips)) {

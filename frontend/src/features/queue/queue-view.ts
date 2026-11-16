@@ -57,6 +57,8 @@ export interface QueueItem {
   readonly two_pass?: boolean;
   readonly finished_at?: string;
   readonly segment_count?: number;
+  /** Set for an export of one timeline segment alone, counted from one. */
+  readonly segment_part?: number | null;
   readonly duration?: number;
   readonly error?: string;
   readonly error_detail?: string;

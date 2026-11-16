@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tuck.bridge_validation import parse_plan_request
 from tuck.models import (
     DEFAULT_PROFILES,
     FPS_MODE_CUSTOM,
@@ -24,6 +25,7 @@ from tuck.models import (
     WORKFLOW_COMPRESSION,
     WORKFLOW_UPSCALE,
     CropRect,
+    EncodePlan,
     MuteRange,
     PlanRequest,
     Profile,
@@ -1100,6 +1102,46 @@ class TestPlanSegments:
                 request=PlanRequest(segments=segments),
                 source_info=self._info(source),
             )
+
+    def test_one_segment_alone_is_its_own_file_with_the_whole_size_goal(self, tmp_path):
+        source = tmp_path / "Replay.mp4"
+        source.write_bytes(b"source")
+        segments = [Segment(0, 1), Segment(4, 6), Segment(8, 9)]
+        profile = Profile(name="Parts", two_pass=False, target_size_bytes=10 * 1024 * 1024)
+        whole = plan(
+            source, profile, request=PlanRequest(segments=segments), source_info=self._info(source)
+        )
+        part = plan(
+            source,
+            profile,
+            request=PlanRequest(segments=segments, segment_part=2),
+            source_info=self._info(source),
+        )
+
+        assert part.segments == [Segment(4, 6)]
+        assert part.segment_part == 2
+        assert part.target_size == whole.target_size
+        assert part.effective_duration == pytest.approx(2)
+        assert Path(part.output).name == "Replay_S2_tucked_10MB.mp4"
+        assert EncodePlan.from_dict(part.to_dict()).segment_part == 2
+
+    @pytest.mark.parametrize(
+        ("segments", "part"),
+        [([Segment(0, 1), Segment(4, 5)], 3), ([Segment(0, 1), Segment(4, 5)], 0), (None, 1)],
+    )
+    def test_a_segment_part_must_name_a_segment(self, segments, part):
+        with pytest.raises(ValueError, match="segment_part"):
+            PlanRequest(segments=segments, segment_part=part).validate()
+
+    def test_the_bridge_reads_which_segment_to_export(self, tmp_path):
+        source = tmp_path / "source.mp4"
+        source.write_bytes(b"source")
+        raw = {"source": str(source), "segments": [{"start": 0, "end": 1}, {"start": 4, "end": 5}]}
+
+        assert parse_plan_request({**raw, "segment_part": 2}, str).segment_part == 2
+        assert parse_plan_request(raw, str).segment_part is None
+        with pytest.raises(ValueError, match="segment_part"):
+            parse_plan_request({**raw, "segment_part": True}, str)
 
 
 class TestPlanStages:

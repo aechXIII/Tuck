@@ -950,6 +950,8 @@ class PlanRequest:
     trim_start: float | None = None
     trim_end: float | None = None
     segments: list[Segment] | None = None
+    # export only this segment (counted from one), as a file of its own
+    segment_part: int | None = None
     transform: VideoTransform | None = None
 
     def validate(self) -> None:
@@ -1035,6 +1037,11 @@ class PlanRequest:
             raise ValueError("segments cannot be combined with trim_start or trim_end")
         if self.segments is not None:
             validate_segments(self.segments)
+        if self.segment_part is not None:
+            if isinstance(self.segment_part, bool) or not isinstance(self.segment_part, int):
+                raise ValueError("segment_part must be a whole number")
+            if not self.segments or not 1 <= self.segment_part <= len(self.segments):
+                raise ValueError("segment_part must name one of the segments")
         if self.source_audio_segments is not None:
             if not isinstance(self.source_audio_segments, list):
                 raise ValueError("source_audio_segments must be an array")
@@ -1173,6 +1180,8 @@ class EncodePlan:
     trim_start: float = 0.0
     trim_end: float = 0.0
     segments: list[Segment] = field(default_factory=list)
+    # the timeline segment this export holds alone, counted from one; None is the whole timeline
+    segment_part: int | None = None
     transform: VideoTransform = field(default_factory=VideoTransform)
     keep_file_dates: bool = False
     replace_existing: bool = False

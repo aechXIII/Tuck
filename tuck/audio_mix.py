@@ -7,9 +7,10 @@ fade, loop and muted-stretch rules from here, so the preview sounds the way the 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .models import (
+    MIN_SEGMENT_DURATION,
     AudioClip,
     AudioTrack,
     EncodePlan,
@@ -155,6 +156,116 @@ def clip_pieces(
                 gain_db=float(track.gain_db + clip.gain_db),
                 fade_in=clip.fade_in if local_offset <= _EDGE else 0.0,
                 fade_out=clip.fade_out if remaining_after <= _EDGE else 0.0,
+            )
+        )
+    return pieces
+
+
+def segment_alone(
+    segments: list[Segment],
+    audio_tracks: list[AudioTrack],
+    source_audio_segments: list[Segment] | None,
+    number: int,
+) -> tuple[list[Segment], list[AudioTrack], list[Segment] | None]:
+    """Segment `number` (from one) as an export of its own, with the sound it has in the whole one.
+
+    A timeline whose segments were never moved counts added audio, its mutes and the kept source
+    audio in the source's own time, so they follow the segment as they are. A placed timeline
+    counts them in its own time: they move back by the segment's place, and what starts before
+    it starts with it. A piece shorter than an audio clip can be is left out.
+    """
+    if not 1 <= number <= len(segments):
+        raise ValueError(f"segment {number} isn't on the timeline")
+    segment = segments[number - 1]
+    if segment.timeline_start is None:
+        return [Segment(segment.start, segment.end)], audio_tracks, source_audio_segments
+    offset = float(segment.timeline_start)
+    # the export ends with the segment, so a clip that starts after it isn't heard
+    tracks = [
+        replace(
+            track,
+            clips=[
+                piece
+                for clip in track.clips
+                if clip.timeline_start - offset < segment.duration
+                for piece in _clip_from(clip, offset)
+            ],
+            mute_ranges=tuple(
+                MuteRange(max(0.0, mute.start - offset), mute.end - offset)
+                for mute in track.mute_ranges
+                if mute.end - offset > 0
+            ),
+        )
+        for track in audio_tracks
+    ]
+    kept = None
+    if source_audio_segments is not None:
+        kept = [
+            placed
+            for audio in source_audio_segments
+            if (placed := _placed_from(audio, offset)) is not None
+        ]
+    return [Segment(segment.start, segment.end, 0.0)], tracks, kept
+
+
+def _placed_from(audio: Segment, offset: float) -> Segment | None:
+    if audio.timeline_start is None:
+        # counted in the source's time, so it follows the video wherever it is placed
+        return audio
+    start = audio.timeline_start - offset
+    if start >= 0:
+        return Segment(audio.start, audio.end, start)
+    cut = -start
+    if audio.duration - cut < MIN_SEGMENT_DURATION - 1e-9:
+        return None
+    return Segment(audio.start + cut, audio.end, 0.0)
+
+
+def _clip_from(clip: AudioClip, offset: float) -> list[AudioClip]:
+    start = clip.timeline_start - offset
+    if start >= 0:
+        return [replace(clip, timeline_start=start)]
+    cut = -start
+    remaining = clip.timeline_duration - cut
+    if remaining < MIN_SEGMENT_DURATION - 1e-9:
+        return []
+    # the clip is already playing where the segment starts, so its fade in is behind it
+    if not clip.loop:
+        return [
+            replace(
+                clip,
+                timeline_start=0.0,
+                source_in=clip.source_in + cut,
+                timeline_duration=remaining,
+                fade_in=0.0,
+                fade_out=min(clip.fade_out, remaining),
+            )
+        ]
+    # a loop picked up partway plays the rest of its round, then loops from its start again
+    phase = cut % clip.source_duration
+    head = min(clip.source_duration - phase, remaining)
+    pieces = []
+    if head >= MIN_SEGMENT_DURATION - 1e-9:
+        last = head >= remaining - _EDGE
+        pieces.append(
+            replace(
+                clip,
+                timeline_start=0.0,
+                source_in=clip.source_in + phase,
+                timeline_duration=head,
+                fade_in=0.0,
+                fade_out=min(clip.fade_out, head) if last else 0.0,
+                loop=False,
+            )
+        )
+    if remaining - head >= MIN_SEGMENT_DURATION - 1e-9:
+        pieces.append(
+            replace(
+                clip,
+                timeline_start=head,
+                timeline_duration=remaining - head,
+                fade_in=0.0,
+                fade_out=min(clip.fade_out, remaining - head),
             )
         )
     return pieces

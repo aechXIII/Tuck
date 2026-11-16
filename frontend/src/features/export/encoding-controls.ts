@@ -154,6 +154,12 @@ export interface EncodingControlsApi {
   chosenExport: (paths: readonly string[]) => { label: string; disabled: boolean };
   // queues the selected video again even though an export of it is already waiting or running
   compressCopy: () => Promise<void>;
+  // the verb this task's export lines use: Compress, Upscale, or Export for Lossless cut
+  exportVerb: () => string;
+  // the selected video's segments, counted from one, each as a file of its own
+  exportSegments: (parts: readonly number[]) => Promise<void>;
+  exportSelectedSegment: () => Promise<void>;
+  exportEachSegment: () => Promise<void>;
   saveProfileChanges: () => Promise<void>;
   saveProfileAs: () => Promise<void>;
   onSize: (value: string) => void;
@@ -385,6 +391,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     if (warningsPath && warningsPath !== session.selPath) paintPlanWarnings(null);
     if (wf === 2) {
       el("btn-copy").hidden = true;
+      paintSegmentLines(!cutting.canExportParts());
       el("btn-one").removeAttribute("aria-describedby");
       cutting.render();
       return;
@@ -424,6 +431,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const copy = el<HTMLButtonElement>("btn-copy");
     copy.hidden = !queued || enqueueBusyShown;
     copy.disabled = one.disabled && !queued;
+    paintSegmentLines(!selReady || enqueueBusyShown || !blending.valid() || !lut.valid() || !videoSettingsValid() || !!sizeMessage);
     const note = el("btn-all-note");
     note.textContent = count > 1 ? allNote(readiness) : "";
     note.hidden = !note.textContent;
@@ -1755,6 +1763,97 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     return more > 0 ? `${shown} And ${more} more.` : shown;
   }
 
+  function exportVerb(): string {
+    return wf === 1 ? "Upscale" : wf === 2 ? "Export" : "Compress";
+  }
+
+  // how many segments an export of this video holds, as the request sends them
+  function segmentCount(path: string): number {
+    const segments = buildRequest(path)["segments"];
+    return Array.isArray(segments) ? segments.length : 0;
+  }
+
+  // the selected segment, counted from one
+  function selectedPart(count: number): number {
+    const clip = session.selPath ? session.clips[session.selPath] : null;
+    const index = clip && Number.isInteger(clip.activeSegment) ? Number(clip.activeSegment) : 0;
+    return Math.min(count, Math.max(0, index) + 1);
+  }
+
+  // each file of a Size export gets the whole size, which the count in the label doesn't say
+  function sizeEach(): string {
+    if (wf !== 0 || !session.selPath) return "";
+    const request = buildRequest(session.selPath);
+    const method = request["rate_control_method"];
+    const bytes = Number(request["target_size_bytes"]);
+    if (method === "crf" || method === "cq" || !(bytes > 0)) return "";
+    return `, ${Number((bytes / 1048576).toFixed(1))} MB each`;
+  }
+
+  // the lines for this video's segments head the menu, and show only when there's more than one
+  function paintSegmentLines(disabled: boolean): void {
+    const one = el<HTMLButtonElement>("btn-segment");
+    const each = el<HTMLButtonElement>("btn-each");
+    const count = session.selPath ? segmentCount(session.selPath) : 0;
+    const verb = exportVerb();
+    one.hidden = each.hidden = count < 2;
+    if (count >= 2) {
+      one.textContent = `${verb} segment S${selectedPart(count)}`;
+      each.textContent = `${verb} as ${count} files`;
+      each.dataset.tip = `One file per segment${sizeEach()}`;
+    }
+    one.disabled = each.disabled = disabled;
+    el("export-video-sep").hidden = one.hidden && each.hidden && el("btn-copy").hidden;
+  }
+
+  async function exportSelectedSegment(): Promise<void> {
+    const count = session.selPath ? segmentCount(session.selPath) : 0;
+    if (count >= 2) await exportSegments([selectedPart(count)]);
+  }
+
+  async function exportEachSegment(): Promise<void> {
+    const count = session.selPath ? segmentCount(session.selPath) : 0;
+    if (count >= 2) await exportSegments(Array.from({ length: count }, (_, index) => index + 1));
+  }
+
+  // one export per part, in timeline order. Each gets the whole Size goal, and none carries the
+  // timeline's Quality estimate, which is for all of it
+  async function exportSegments(parts: readonly number[], allowLowSpace = false): Promise<void> {
+    closeExportMenu();
+    if (wf === 2) { await cutting.exportParts(parts); return; }
+    if (enqueueing || !parts.length) return;
+    if (!lut.valid() || !blending.reportValidity() || !videoSettingsValid()) return;
+    const clip = session.selPath ? session.clips[session.selPath] : undefined;
+    if (!clip || !isProbeReady(clip)) return;
+    const count = segmentCount(clip.path);
+    if (parts.some((part) => part < 1 || part > count)) return;
+    const base = buildRequest(clip.path);
+    const requests = parts.map((part) => ({
+      ...base,
+      segment_part: part,
+      ...(allowLowSpace ? { allow_low_space: true } : {}),
+    }));
+    const what = parts.length === 1 ? `S${parts[0]} of “${clip.name}”` : `the segments of “${clip.name}”`;
+    await whileEnqueueing(async () => {
+      const r = await legacyBackendResult(client().enqueueBatch(requests as never));
+      if (!r.ok && r.code === "LOW_SPACE" && askAboutSpace(r.details, (allow) => exportSegments(parts, allow))) return;
+      const errors = toStringArray(r.errors);
+      if (!r.ok && r.code === "BACKEND_TIMEOUT") {
+        await deps.pollQueue();
+        toast(`Tuck didn’t hear back about ${what}. Look in Exports before exporting again.`, "err");
+        return;
+      }
+      if (!r.ok) {
+        toast(errors.length
+          ? `Couldn’t add ${what} to Exports. ${enqueueReasons(errors)}`
+          : withReason(`Couldn’t add ${what} to Exports.`, r.error), "err");
+      } else if (errors.length) {
+        toast(`${errors.length} of ${parts.length} segments weren’t added to Exports. ${enqueueReasons(errors)}`, "err");
+      }
+    });
+    void deps.pollQueue();
+  }
+
   async function compressAll(): Promise<void> {
     closeExportMenu();
     await exportVideos(deps.orderedClipKeys());
@@ -2534,6 +2633,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     exportChosen,
     chosenExport,
     compressCopy,
+    exportVerb,
+    exportSegments,
+    exportSelectedSegment,
+    exportEachSegment,
     saveProfileChanges,
     saveProfileAs,
     onSize,

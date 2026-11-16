@@ -33,6 +33,9 @@ export interface EditMenuHost {
   hasSound: () => boolean;
   // Lossless cut copies the sound as it is and never exports a gap as black
   cutTask: () => boolean;
+  // "Compress segment" and the like, or empty where a segment can't be exported alone
+  exportSegmentLabel: () => string;
+  exportSegment: (index: number) => void;
   toggleSegmentMute: (index: number) => void;
   remove: (index: number) => void;
   ripple: (index: number) => void;
@@ -312,7 +315,12 @@ export function installEditMenu(host: EditMenuHost): EditMenu {
           },
         ]
       : [];
-    return grouped([cuts, marks, deletes]);
+    // one segment alone is the whole timeline, which the export button already exports
+    const label = several ? host.exportSegmentLabel() : "";
+    const exports: Item[] = label
+      ? [{ entry: { action: "export-segment", label }, atLine: false, run: () => host.exportSegment(index) }]
+      : [];
+    return grouped([cuts, marks, exports, deletes]);
   }
 
   function gapItems(gap: { start: number; end: number }): Item[] {

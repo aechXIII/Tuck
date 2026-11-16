@@ -7,14 +7,24 @@ from pathlib import Path
 import pytest
 
 from tuck.audio_mix import (
+    audible_placements,
     clip_pieces,
     clip_placements,
     compile_cut_preview_mix,
     compile_preview_mix,
+    segment_alone,
 )
 from tuck.bridge_serialization import preview_mix_dict
 from tuck.encoding.command import build_base_cmd
-from tuck.models import AudioClip, AudioTrack, EncodePlan, Segment, SourceAudioTrack, VideoInfo
+from tuck.models import (
+    AudioClip,
+    AudioTrack,
+    EncodePlan,
+    MuteRange,
+    Segment,
+    SourceAudioTrack,
+    VideoInfo,
+)
 
 
 def _info(*, streams: int = 1) -> VideoInfo:
@@ -382,3 +392,88 @@ def test_the_bridge_compiles_a_lossless_cut_with_moved_clips_from_its_request(
         assert isinstance(voices, list)
         assert [voice["stream"] for voice in voices] == [0, 1]
         assert [piece["start"] for piece in voices[0]["pieces"]] == starts
+
+
+def _music(plan: EncodePlan) -> list[tuple[float, float, float, float, float]]:
+    return [
+        (piece.start, piece.end, piece.source_in, piece.fade_in, piece.fade_out)
+        for piece in compile_preview_mix(plan).voices[-1].pieces
+    ]
+
+
+def test_a_segment_alone_keeps_the_sound_it_has_in_the_whole_export() -> None:
+    # the clip's place counts in source time here, so it follows the segment as it is
+    segments = [Segment(0, 10), Segment(12, 20)]
+    tracks = [_track([_clip(timeline_start=11, timeline_duration=6, fade_in=2.0, fade_out=1.0)])]
+    whole = _music(_plan(segments=segments, audio_tracks=tracks))
+
+    alone, alone_tracks, kept = segment_alone(segments, tracks, None, 2)
+    part = _music(_plan(segments=alone, audio_tracks=alone_tracks))
+
+    assert alone == [Segment(12, 20)]
+    assert alone_tracks is tracks and kept is None
+    # the preview runs in source time, the export from the segment's start
+    assert part == whole == [(12, 17, 2, 0, 1)]
+    (track,) = tracks
+    (clip,) = track.clips
+    (exported,) = clip_pieces(track, clip, audible_placements(track, clip, alone, False))
+    assert (exported.output_start, exported.duration, exported.local_offset) == (0, 5, 1)
+    assert (exported.fade_in, exported.fade_out) == (0, 1)
+
+
+def test_a_placed_segment_alone_moves_its_sound_back_to_the_start() -> None:
+    segments = [Segment(5, 10, timeline_start=0), Segment(12, 20, timeline_start=7)]
+    tracks = [
+        _track(
+            [
+                _clip(timeline_start=3, timeline_duration=6, fade_in=0.25, fade_out=0.75),
+                _clip(timeline_start=16, timeline_duration=4, source_in=0.0, source_out=4.0),
+            ],
+            mute_ranges=(MuteRange(1, 3), MuteRange(8, 9.5)),
+        )
+    ]
+    source_audio = [Segment(5, 10, timeline_start=0), Segment(12, 20, timeline_start=6)]
+
+    alone, (track,), kept = segment_alone(segments, tracks, source_audio, 2)
+
+    assert alone == [Segment(12, 20, timeline_start=0)]
+    assert kept == [Segment(13, 20, timeline_start=0)]
+    assert track.mute_ranges == (MuteRange(1, 2.5),)
+    (cut,) = track.clips
+    assert (cut.timeline_start, cut.source_in, cut.timeline_duration) == (0, 5, 2)
+    assert (cut.fade_in, cut.fade_out) == (0, 0.75)
+    part = _plan(
+        segments=alone, audio_tracks=[track], source_audio_segments=kept, source_info=_info()
+    )
+    source, music = compile_preview_mix(part).voices
+    assert [(piece.start, piece.end, piece.source_in) for piece in source.pieces] == [(0, 7, 13)]
+    # the second clip starts after the segment ends, and the muted second of the first stays muted
+    assert [(piece.start, piece.end, piece.source_in) for piece in music.pieces] == [(0, 1, 5)]
+
+
+def test_a_loop_picked_up_partway_plays_the_rest_of_its_round_first() -> None:
+    clip = _clip(timeline_start=4.5, timeline_duration=10, source_in=1.0, source_out=3.0, loop=True)
+    segments = [Segment(0, 7, timeline_start=0), Segment(10, 20, timeline_start=7)]
+
+    _, (track,), _ = segment_alone(segments, [_track([clip])], None, 2)
+
+    head, rest = track.clips
+    assert (head.timeline_start, head.source_in, head.timeline_duration, head.loop) == (
+        0,
+        1.5,
+        1.5,
+        False,
+    )
+    assert (rest.timeline_start, rest.source_in, rest.timeline_duration, rest.loop) == (
+        1.5,
+        1.0,
+        6.0,
+        True,
+    )
+    for part_time in (0.2, 1.4, 1.6, 3.9, 6.0):
+        whole_offset = part_time + 7 - clip.timeline_start
+        expected = clip.source_in + whole_offset % clip.source_duration
+        piece = head if part_time < head.timeline_end else rest
+        offset = part_time - piece.timeline_start
+        got = piece.source_in + (offset % piece.source_duration if piece.loop else offset)
+        assert got == pytest.approx(expected)

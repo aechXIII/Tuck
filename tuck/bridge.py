@@ -783,10 +783,12 @@ class BridgeAPI:
             request, fingerprint = parse_cut_export(raw, **self._cut_options())
             cut = self._cut_analysis.plan_for_export(request, fingerprint, work)
             options = self._planning_options()
+            part = raw.get("segment_part") if isinstance(raw, dict) else None
             cut = replace(
                 cut,
                 keep_file_dates=options["keep_file_dates"],
                 replace_existing=options["replace_existing"],
+                segment_part=part if isinstance(part, int) else None,
             )
             item = self._queue.enqueue(cut, work=work)
             return {"ok": True, "item_id": item.id}

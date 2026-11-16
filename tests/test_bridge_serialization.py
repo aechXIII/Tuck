@@ -154,6 +154,21 @@ def test_multi_segment_preview_and_queue_serialization_is_not_a_continuous_trim(
         assert data["trim_end"] is None
 
 
+def test_an_export_of_one_segment_is_named_for_it_in_exports() -> None:
+    plan = EncodePlan(
+        source="C:/clips/Replay 1.mp4",
+        output="Replay 1_S2_tucked_10MB.mp4",
+        segments=[Segment(4, 6)],
+        segment_part=2,
+    )
+
+    row = queue_item_dict(QueueItem(plan=plan))
+    assert (row["source"], row["segment_part"]) == ("S2 · Replay 1.mp4", 2)
+    plan.segment_part = None
+    row = queue_item_dict(QueueItem(plan=plan))
+    assert (row["source"], row["segment_part"]) == ("Replay 1.mp4", None)
+
+
 def test_plan_and_queue_carry_warnings_and_the_encoder_that_ran() -> None:
     info = VideoInfo(
         path="hdr.mp4",

@@ -80,6 +80,7 @@ def parse_cut_request(
         "include_audio",
         "output_dir",
         "output_name",
+        "segment_part",
         "_request_id",
     }
     if set(raw) - allowed:
@@ -134,12 +135,19 @@ def parse_cut_request(
             project_end = at + end.seconds - start.seconds
         segments.append(CutRange(start, end))
         previous_end = end.seconds
+    # one kept segment alone, as a file of its own named after it
+    part = raw.get("segment_part")
+    if part is not None:
+        if type(part) is not int or not 1 <= part <= len(segments):
+            raise ValueError("Choose one of the kept segments")
+        segments = [segments[part - 1]]
     directory = raw.get(
         "output_dir", str(export_directory(source_path, output_folder, output_subfolder))
     )
     # the cut keeps the source's container, so it keeps its extension too
     extension = source_path.suffix.lower() or ".mp4"
-    name = raw.get("output_name", source_path.stem + name_suffix + extension)
+    part_name = f"_S{part}" if part is not None else ""
+    name = raw.get("output_name", source_path.stem + part_name + name_suffix + extension)
     if not isinstance(directory, str) or not directory or "\x00" in directory:
         raise ValueError("Choose an output directory")
     if (

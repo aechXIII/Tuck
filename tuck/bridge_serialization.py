@@ -194,8 +194,9 @@ def queue_item_dict(item: QueueItem) -> dict[str, Any]:
             "precision": plan.precision,
             "container": plan.container,
             "exported_duration": plan.exported_duration.to_dict(),
-            "source": Path(plan.source).name,
+            "source": _row_name(plan.source, plan.segment_part),
             "source_path": plan.source,
+            "segment_part": plan.segment_part,
             "output": Path(item.result_path or plan.output_path).name,
             "state": item.state.value,
             "progress": round(item.progress, 1),
@@ -232,7 +233,7 @@ def queue_item_dict(item: QueueItem) -> dict[str, Any]:
     return {
         "id": item.id,
         "operation": "encode",
-        "source": Path(plan.source).name if plan else "",
+        "source": _row_name(plan.source, plan.segment_part) if plan else "",
         "source_path": plan.source if plan else "",
         "output": Path(plan.output).name if plan else "",
         "state": item.state.value,
@@ -243,6 +244,7 @@ def queue_item_dict(item: QueueItem) -> dict[str, Any]:
         "selected_duration": duration,
         "segments": [segment.to_dict() for segment in segments],
         "segment_count": len(segments),
+        "segment_part": plan.segment_part if plan else None,
         "audio_track_count": len(plan.audio_tracks) if plan else 0,
         "audio_clip_count": (sum(len(track.clips) for track in plan.audio_tracks) if plan else 0),
         "two_pass": bool(plan.two_pass) if plan else False,
@@ -296,3 +298,10 @@ def preview_mix_dict(mix: PreviewMix) -> dict[str, JsonValue]:
             for voice in mix.voices
         ],
     }
+
+
+def _row_name(source: str, segment_part: int | None) -> str:
+    """The source's name, led by the segment for an export of one segment ("S2 · clip.mp4"), so
+    a name cut short to fit still says which segment it is"""
+    name = Path(source).name
+    return name if segment_part is None else f"S{segment_part} · {name}"

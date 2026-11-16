@@ -264,6 +264,7 @@ def parse_plan_request(
         trim_start=_opt_float(raw, "trim_start"),
         trim_end=_opt_float(raw, "trim_end"),
         segments=_parse_segments(raw),
+        segment_part=_opt_int(raw, "segment_part"),
         transform=_parse_transform(raw),
     )
     req.validate()

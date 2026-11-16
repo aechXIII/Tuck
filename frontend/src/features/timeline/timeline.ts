@@ -38,6 +38,8 @@ export interface TimelineHost {
   flushVideoSeek?: () => void;
   // the lossless cut task shows keyframes and where each cut really starts
   cutTask?: () => boolean;
+  // the right-click menu's export of one segment alone, named for the task ("Compress segment")
+  exportSegment?: { label: () => string; run: (index: number) => void };
   showCutRow?: (index: number, time: number) => void;
   AudioTimeline?: {
     isSourceGroupSelected?: () => boolean;
@@ -2364,6 +2366,8 @@ function initTimelineResizer() {
     addMarker: (time) => markers.addAt(time),
     hasSound: () => !!selectedClip(session)?.probeData?.has_audio,
     cutTask: () => !!host.cutTask?.(),
+    exportSegmentLabel: () => host.exportSegment?.label() ?? "",
+    exportSegment: (index) => host.exportSegment?.run(index),
     toggleSegmentMute: (index) => host.AudioTimeline?.toggleSegmentMute?.(index),
     remove: recorded("remove segment", removeSegmentAt),
     ripple: recorded("ripple delete", rippleDeleteSegment),

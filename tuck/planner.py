@@ -5,6 +5,7 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
+from .audio_mix import segment_alone
 from .encoding.capabilities import can_tone_map_hdr
 from .encoding.target_size import (
     MAX_AUDIO_BITRATE,
@@ -116,10 +117,15 @@ def plan(
     # Compress's Quality goal: the encoder spends what each picture needs, as Upscale does
     by_quality = workflow == WORKFLOW_COMPRESSION and rc_method in QUALITY_RC_METHODS
 
+    segment_part = request.segment_part if request is not None else None
     if request is not None and request.segments is not None:
         segments = list(request.segments)
         validate_segments(segments, float(info.duration))
         user_selection = True
+        if segment_part is not None:
+            segments, audio_tracks, source_audio_segments = segment_alone(
+                segments, audio_tracks, source_audio_segments, segment_part
+            )
     else:
         trim_start = 0.0
         trim_end = float(info.duration)
@@ -265,7 +271,8 @@ def plan(
             .replace("{height}", str(target_h))
         )
         out_parent = export_directory(source, output_dir, output_subfolder)
-        output = out_parent / f"{source.stem}{name_suffix}.mp4"
+        part = f"_S{segment_part}" if segment_part is not None else ""
+        output = out_parent / f"{source.stem}{part}{name_suffix}.mp4"
     else:
         output = Path(output)
 
@@ -482,6 +489,7 @@ def plan(
         trim_start=float(segments[0].start) if len(segments) == 1 else 0.0,
         trim_end=float(segments[0].end) if len(segments) == 1 else 0.0,
         segments=segments,
+        segment_part=segment_part,
         transform=transform,
         keep_file_dates=keep_file_dates,
         replace_existing=replace_existing,

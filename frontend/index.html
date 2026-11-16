@@ -1743,16 +1743,26 @@
               </svg>
             </summary>
             <div class="export-actions-menu">
+              <!-- this video first, then every video, a GIF, and profiles, each group set off by a line -->
+              <button class="btn2" id="btn-copy" data-action-click="encoding-run-copy" hidden>
+                Export another copy
+              </button>
+              <button class="btn2" id="btn-segment" data-action-click="encoding-run-segment" hidden>
+                Compress segment
+              </button>
+              <button class="btn2" id="btn-each" data-action-click="encoding-run-each" hidden>
+                Compress as files
+              </button>
+              <div class="export-actions-sep" id="export-video-sep" role="separator" hidden></div>
               <button class="btn2" id="btn-all" data-action-click="encoding-run-all" aria-describedby="btn-all-note" disabled>
                 Compress all
               </button>
               <p class="export-actions-note" id="btn-all-note" hidden></p>
-              <button class="btn2" id="btn-copy" data-action-click="encoding-run-copy" hidden>
-                Export another copy
-              </button>
+              <div class="export-actions-sep" role="separator"></div>
               <button class="btn2" id="btn-gif" data-action-click="encoding-save-gif">
                 Save as GIF…
               </button>
+              <div class="export-actions-sep encoding-profile-action" role="separator"></div>
               <button class="btn2 encoding-profile-action" data-action-click="encoding-save-profile-as">
                 Save as new profile…
               </button>

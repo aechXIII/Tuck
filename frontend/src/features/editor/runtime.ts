@@ -330,6 +330,10 @@ export function installEditorRuntime(
     getPreviewSec: () => player?.getPreviewSec() ?? null,
     flushVideoSeek: () => player?.flushVideoSeek(),
     cutTask: () => encoding?.workflow() === 2,
+    exportSegment: {
+      label: () => `${encoding?.exportVerb() ?? "Compress"} segment`,
+      run: (index) => void encoding?.exportSegments([index + 1]),
+    },
     timeFormat: () => timeFormat(session.appSettings.time_format),
     showCutRow: (index, time) => {
       timeline.selectSegment(index, false);
@@ -909,6 +913,8 @@ export function installEditorRuntime(
         "encoding-run-selected": () => void encoding.compressOne(),
         "encoding-run-all": () => void encoding.compressAll(),
         "encoding-run-copy": () => void encoding.compressCopy(),
+        "encoding-run-segment": () => void encoding.exportSelectedSegment(),
+        "encoding-run-each": () => void encoding.exportEachSegment(),
         "encoding-save-gif": () => saveAsGif(session.selPath),
         "playback-speed-reset": () => player.resetSpeed(),
         "timeline-add-segment": () => timeline.addSegment(),

@@ -276,6 +276,8 @@ class CutPlan:
     # a setting applied when the cut is saved; it doesn't change what is cut
     keep_file_dates: bool = field(default=False, compare=False)
     replace_existing: bool = field(default=False, compare=False)
+    # the timeline segment this cut holds alone, counted from one; it only names the export
+    segment_part: int | None = field(default=None, compare=False)
 
     @property
     def source(self) -> str:

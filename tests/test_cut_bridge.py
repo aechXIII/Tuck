@@ -175,6 +175,36 @@ def test_cut_output_name_follows_the_saved_suffix(api, planned_cut):
     assert Path(item.plan.output).name == "source trimmed.mp4"
 
 
+def test_one_cut_segment_goes_to_exports_alone_and_named_after_it(api, planned_cut):
+    from pathlib import Path
+
+    from tuck.bridge_serialization import queue_item_dict
+    from tuck.models.cutting import CutPlan
+
+    request, _ = planned_cut
+    request = {
+        **request,
+        "segments": [
+            {"start": MediaTime(0).to_dict(), "end": MediaTime(1).to_dict()},
+            {"start": MediaTime(2).to_dict(), "end": MediaTime(3).to_dict()},
+        ],
+        "segment_part": 2,
+    }
+    preview = api.create_plan(request)["data"]
+    assert len(preview["segments"]) == 1
+    assert Path(preview["output_path"]).name == "source_S2_cut.mp4"
+
+    result = api.enqueue_with_options({**request, "plan_fingerprint": preview["fingerprint"]})
+
+    assert result["ok"]
+    [item] = api._queue.items
+    assert isinstance(item.plan, CutPlan) and item.plan.segment_part == 2
+    row = queue_item_dict(item)
+    assert (row["source"], row["segment_part"]) == ("S2 · source.mp4", 2)
+    # the part survives a restart, where the saved plan is read back
+    assert CutPlan.from_dict(item.plan.to_dict()).segment_part == 2
+
+
 def test_cut_batch_preserves_partial_success_and_rejected_plan(api, planned_cut):
     request, preview = planned_cut
     result = api.enqueue_batch(

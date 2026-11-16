@@ -157,6 +157,33 @@ def test_an_explicit_output_name_wins_over_the_suffix(tmp_path):
     assert parse_cut_request(raw, name_suffix="-trim").output_name == "chosen.mp4"
 
 
+def test_one_kept_segment_is_cut_alone_and_named_after_it(tmp_path):
+    from tuck.cutting.planner import parse_cut_request
+
+    # placed segments with a gap between them; alone, the second starts the file
+    segments = [
+        {"start": moment(0), "end": moment(1), "timeline_start": moment(0)},
+        {"start": moment(2), "end": moment(3), "timeline_start": moment(1)},
+    ]
+    raw = _plain_cut_request(tmp_path / "clip.mp4", segments=segments, segment_part=2)
+
+    request = parse_cut_request(raw)
+
+    assert [(r.start.seconds, r.end.seconds) for r in request.segments] == [(2, 3)]
+    assert request.output_name == "clip_S2_cut.mp4"
+
+
+@pytest.mark.parametrize("part", [0, 3, True, "1", 1.0])
+def test_a_cut_segment_part_must_name_a_kept_segment(tmp_path, part):
+    from tuck.cutting.planner import parse_cut_request
+
+    segments = [{"start": moment(0), "end": moment(1)}, {"start": moment(2), "end": moment(3)}]
+    raw = _plain_cut_request(tmp_path / "clip.mp4", segments=segments, segment_part=part)
+
+    with pytest.raises(ValueError, match="kept segments"):
+        parse_cut_request(raw)
+
+
 def test_export_parsing_uses_the_same_suffix_as_preview(tmp_path):
     from tuck.cutting.planner import parse_cut_export, parse_cut_request
 
