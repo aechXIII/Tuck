@@ -110,6 +110,12 @@ pub enum BackendCommand {
     },
     /// stops the preview being made and removes the one shown, as the dialog closes
     CancelGifPreview,
+    /// Compare: a few seconds of the export from a place in it; a newer one stops it
+    MakeComparePreview {
+        request: Value,
+    },
+    /// stops the piece being made and removes the one shown, as Compare turns off
+    CancelComparePreview,
     EnqueueGif {
         request: Value,
     },
@@ -318,6 +324,10 @@ impl BackendCommand {
             Self::CancelSizeEstimate => ("cancel_size_estimate", json!({})),
             Self::MakeGifPreview { request } => ("make_gif_preview", json!({ "request": request })),
             Self::CancelGifPreview => ("cancel_gif_preview", json!({})),
+            Self::MakeComparePreview { request } => {
+                ("make_compare_preview", json!({ "request": request }))
+            }
+            Self::CancelComparePreview => ("cancel_compare_preview", json!({})),
             Self::EnqueueGif { request } => ("enqueue_gif", json!({ "request": request })),
             Self::CompilePreviewMix { request } => {
                 ("compile_preview_mix", json!({ "request": request }))
@@ -483,6 +493,23 @@ mod tests {
             serde_json::from_value(json!({ "command": "cancel_gif_preview" })).unwrap();
         let envelope = cancel.to_sidecar_request("gif-2").unwrap();
         assert_eq!(envelope["method"], "cancel_gif_preview");
+        assert_eq!(envelope["params"], json!({}));
+    }
+
+    #[test]
+    fn compare_requests_reach_the_sidecar_and_cancel_takes_no_payload() {
+        let request = json!({ "plan": { "source": "clip.mp4" }, "at": 4.5 });
+        let parsed: BackendCommand = serde_json::from_value(
+            json!({ "command": "make_compare_preview", "payload": { "request": request } }),
+        )
+        .expect("Compare is allowlisted");
+        let envelope = parsed.to_sidecar_request("compare-1").unwrap();
+        assert_eq!(envelope["method"], "make_compare_preview");
+        assert_eq!(envelope["params"]["request"], request);
+        let cancel: BackendCommand =
+            serde_json::from_value(json!({ "command": "cancel_compare_preview" })).unwrap();
+        let envelope = cancel.to_sidecar_request("compare-2").unwrap();
+        assert_eq!(envelope["method"], "cancel_compare_preview");
         assert_eq!(envelope["params"], json!({}));
     }
 

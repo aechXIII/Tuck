@@ -10,6 +10,8 @@ import { isPreviewMixPayload } from "./preview-mix-types.ts";
 import { isSizeEstimateCancellation, isSizeEstimatePayload } from "./size-estimate-types.ts";
 import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estimate-types.ts";
 import { isGifPreviewCancellation, isGifPreviewPayload } from "./gif-types.ts";
+import { isComparePreviewCancellation, isComparePreviewPayload } from "./compare-types.ts";
+import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewRequest } from "./compare-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
 import type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult } from "./frame-types.ts";
@@ -108,6 +110,8 @@ type TauriBackendCommand =
   | { command: "cancel_size_estimate" }
   | { command: "make_gif_preview"; payload: { request: GifRequest } }
   | { command: "cancel_gif_preview" }
+  | { command: "make_compare_preview"; payload: { request: ComparePreviewRequest } }
+  | { command: "cancel_compare_preview" }
   | { command: "enqueue_gif"; payload: { request: GifRequest } }
   | { command: "compile_preview_mix"; payload: { request: PlanRequest } }
   | { command: "enqueue_with_options"; payload: { request: PlanRequest } }
@@ -611,6 +615,22 @@ class TauriTransport implements TauriBackendClient {
       "cancelGifPreview",
       { command: "cancel_gif_preview" },
       isGifPreviewCancellation,
+    );
+  }
+
+  makeComparePreview(request: ComparePreviewRequest): Promise<BackendResult<ComparePreviewPayload>> {
+    return this.#request(
+      "makeComparePreview",
+      { command: "make_compare_preview", payload: { request } },
+      isComparePreviewPayload,
+    );
+  }
+
+  cancelComparePreview(): Promise<BackendResult<ComparePreviewCancellation>> {
+    return this.#request(
+      "cancelComparePreview",
+      { command: "cancel_compare_preview" },
+      isComparePreviewCancellation,
     );
   }
 

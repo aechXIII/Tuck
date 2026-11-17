@@ -341,6 +341,26 @@
             <span class="lc-label lc-label-original">Original</span>
             <span id="lut-compare-name" class="lc-label lc-label-lut"></span>
           </div>
+          <!-- Compare: a few seconds of the export, right of the line, over either player -->
+          <div id="export-compare" class="lut-compare export-compare" hidden>
+            <video id="export-compare-video" class="export-compare-video" muted playsinline disablepictureinpicture preload="auto" aria-hidden="true" hidden></video>
+            <div
+              id="export-compare-divider"
+              class="lc-divider"
+              role="slider"
+              tabindex="0"
+              aria-label="Split between original and export"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="50"
+              aria-valuetext="50% original"
+            ><span class="lc-handle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8l-4 4 4 4M14 8l4 4-4 4"></path></svg></span></div>
+            <span class="lc-label lc-label-original">Original</span>
+            <div class="export-compare-side">
+              <span id="export-compare-name" class="lc-label">Export</span>
+              <p id="export-compare-stage" class="lc-label export-compare-stage" role="status" hidden></p>
+            </div>
+          </div>
         </div>
         <div id="player-bar">
           <div id="stage-controls">
@@ -509,6 +529,21 @@
                   data-tip="Preview volume"
                 />
               </div>
+              <button
+                type="button"
+                class="pbtn"
+                id="btn-compare"
+                data-action-click="player-compare"
+                aria-label="Compare with the export"
+                aria-pressed="false"
+                data-tip="Compare with the export"
+                disabled
+              >
+                <svg class="line" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="2.5" y="3.5" width="11" height="9" rx="1.5"></rect>
+                  <path d="M8 2v12"></path>
+                </svg>
+              </button>
               <button
                 type="button"
                 class="pbtn"

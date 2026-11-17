@@ -4,6 +4,7 @@ import type { JoinCancellation, JoinStatus } from "./join-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
 import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estimate-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
+import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewRequest } from "./compare-types.ts";
 import type { TimelineFramesPayload } from "./timeline-frame-types.ts";
 export type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult, VideoTransformJSON, LutSettingsJSON } from "./frame-types.ts";
 
@@ -249,6 +250,10 @@ export interface DomainBackendClient {
   makeGifPreview(request: GifRequest): Promise<BackendResult<GifPreviewPayload>>;
   /** stops the preview being made and removes the one shown, as the dialog closes */
   cancelGifPreview(): Promise<BackendResult<GifPreviewCancellation>>;
+  /** Compare: a few seconds of the export from `at`; a newer piece or a cancel stops it */
+  makeComparePreview(request: ComparePreviewRequest): Promise<BackendResult<ComparePreviewPayload>>;
+  /** stops the piece being made and removes the one shown, as Compare turns off */
+  cancelComparePreview(): Promise<BackendResult<ComparePreviewCancellation>>;
   enqueueGif(request: GifRequest): Promise<BackendResult<JsonObject>>;
   compilePreviewMix(request: PlanRequest): Promise<BackendResult<PreviewMixPayload>>;
   enqueueWithOptions(request: PlanRequest): Promise<BackendResult<JsonObject>>;

@@ -148,7 +148,10 @@ def _domain_code(method: str, field: object, code: object) -> str | None:
     if method == "retry_item" and code in RETRY_REFUSAL_CODES:
         return code.upper()
     # the page waits for the exports, or drops a result a newer request stopped
-    if method in {"estimate_size", "make_gif_preview"} and code in {"export_running", "cancelled"}:
+    if method in {"estimate_size", "make_gif_preview", "make_compare_preview"} and code in {
+        "export_running",
+        "cancelled",
+    }:
         return code
     # the page asks whether to export anyway or pick another folder
     if method in {"enqueue_with_options", "enqueue_batch"} and code == "low_space":
@@ -269,6 +272,15 @@ def _make_gif_preview(api: BridgeAPI, params: dict[str, object]) -> object:
 def _cancel_gif_preview(api: BridgeAPI, params: dict[str, object]) -> object:
     _empty(params)
     return api.cancel_gif_preview()
+
+
+def _make_compare_preview(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.make_compare_preview(_object(params, "request"))
+
+
+def _cancel_compare_preview(api: BridgeAPI, params: dict[str, object]) -> object:
+    _empty(params)
+    return api.cancel_compare_preview()
 
 
 def _enqueue_gif(api: BridgeAPI, params: dict[str, object]) -> object:
@@ -613,6 +625,8 @@ _HANDLERS: dict[str, Handler] = {
     "cancel_size_estimate": _cancel_size_estimate,
     "make_gif_preview": _make_gif_preview,
     "cancel_gif_preview": _cancel_gif_preview,
+    "make_compare_preview": _make_compare_preview,
+    "cancel_compare_preview": _cancel_compare_preview,
     "enqueue_gif": _enqueue_gif,
     "compile_preview_mix": _compile_preview_mix,
     "cancel_item": _cancel_item,

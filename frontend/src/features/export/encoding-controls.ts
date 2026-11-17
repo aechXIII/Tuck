@@ -160,6 +160,10 @@ export interface EncodingControlsApi {
   exportSegments: (parts: readonly number[]) => Promise<void>;
   exportSelectedSegment: () => Promise<void>;
   exportEachSegment: () => Promise<void>;
+  // Compare's export: the selected video's request as it would be queued, or null when it can't be
+  compareRequest: () => PlanRequest | null;
+  // what the export aims for, for Compare's label ("10 MB"), or empty
+  compareAim: () => string;
   saveProfileChanges: () => Promise<void>;
   saveProfileAs: () => Promise<void>;
   onSize: (value: string) => void;
@@ -1780,14 +1784,20 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     return Math.min(count, Math.max(0, index) + 1);
   }
 
-  // each file of a Size export gets the whole size, which the count in the label doesn't say
-  function sizeEach(): string {
+  // the size a Size export aims for ("10 MB"), or empty for the other goals and tasks
+  function sizeGoal(): string {
     if (wf !== 0 || !session.selPath) return "";
     const request = buildRequest(session.selPath);
     const method = request["rate_control_method"];
     const bytes = Number(request["target_size_bytes"]);
     if (method === "crf" || method === "cq" || !(bytes > 0)) return "";
-    return `, ${Number((bytes / 1048576).toFixed(1))} MB each`;
+    return `${Number((bytes / 1048576).toFixed(1))} MB`;
+  }
+
+  // each file of a Size export gets the whole size, which the count in the label doesn't say
+  function sizeEach(): string {
+    const goal = sizeGoal();
+    return goal ? `, ${goal} each` : "";
   }
 
   // the lines for this video's segments head the menu, and show only when there's more than one
@@ -1804,6 +1814,17 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     }
     one.disabled = each.disabled = disabled;
     el("export-video-sep").hidden = one.hidden && each.hidden && el("btn-copy").hidden;
+  }
+
+  function compareRequest(): PlanRequest | null {
+    if (wf === 2) return null;
+    const clip = session.selPath ? session.clips[session.selPath] : null;
+    if (!clip || !isProbeReady(clip) || !blending.valid() || !lut.valid() || !videoSettingsValid()) return null;
+    return buildRequest(clip.path) as PlanRequest;
+  }
+
+  function compareAim(): string {
+    return sizeGoal();
   }
 
   async function exportSelectedSegment(): Promise<void> {
@@ -2637,6 +2658,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     exportSegments,
     exportSelectedSegment,
     exportEachSegment,
+    compareRequest,
+    compareAim,
     saveProfileChanges,
     saveProfileAs,
     onSize,

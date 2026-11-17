@@ -98,7 +98,7 @@
 }
 #timeline-gap-caption[hidden] { display: none; }
 #timeline-gap-caption .inspector-reset { padding: 0; font-size: calc(12px * var(--text-scale)); }
-#stage.timeline-gap :is(#media-viewport, #crop-ui, #lut-compare, .preview-status) { visibility: hidden; }
+#stage.timeline-gap :is(#media-viewport, #crop-ui, #lut-compare, #export-compare, .preview-status) { visibility: hidden; }
 
 /* covers only the shown picture, so the split and its labels line up with the frame; it sits
    under the crop box, which takes over the picture while cropping */
@@ -168,6 +168,51 @@
 }
 .lc-label-original { left: 10px; }
 .lc-label-lut { right: 10px; }
+
+/* the export's piece fills the picture and shows right of the line; the line, its labels and the
+   stage sit over it */
+.export-compare-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.export-compare-video[hidden] { display: none; }
+/* what the export side is waiting for sits under its name, wherever the line is */
+.export-compare-side {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: calc(50% - 24px);
+}
+.export-compare-side .lc-label {
+  position: static;
+  max-width: 100%;
+}
+.export-compare-side .export-compare-stage {
+  margin: 0;
+  white-space: normal;
+  text-align: right;
+}
+.export-compare-stage[hidden] { display: none; }
+.export-compare-stage small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-weight: 500;
+}
+/* a key that stays pressed while Compare shows: a raised surface, not a color */
+#btn-compare[aria-pressed="true"] {
+  background: var(--raised-2);
+  color: var(--text);
+}
+body.task-cut #btn-compare { display: none; }
 
 .preview-status {
   position: absolute;

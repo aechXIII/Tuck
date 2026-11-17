@@ -1,5 +1,6 @@
 import type { CutPlanPayload, CutPlanRequest, KeyframeCursor } from "./cutting-types.ts";
 import type { GifRequest } from "./gif-types.ts";
+import type { ComparePreviewRequest } from "./compare-types.ts";
 import type {
   BackendCall,
   BackendClient,
@@ -226,6 +227,18 @@ class DeterministicFakeBackend implements BackendClient {
 
   cancelGifPreview() {
     return this.#record("cancelGifPreview", [], this.#responses.cancelGifPreview ?? success({ cancelled: false }));
+  }
+
+  makeComparePreview(request: ComparePreviewRequest) {
+    return this.#record(
+      "makeComparePreview",
+      [request],
+      this.#responses.makeComparePreview ?? notConfigured("No Compare preview is configured."),
+    );
+  }
+
+  cancelComparePreview() {
+    return this.#record("cancelComparePreview", [], this.#responses.cancelComparePreview ?? success({ cancelled: false }));
   }
 
   enqueueGif(request: GifRequest) {

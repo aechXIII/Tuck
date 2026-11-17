@@ -57,6 +57,7 @@ export function healthyBackendFixture(): FakeBackendFixture {
       estimateSize: { size_bytes: 0, video_bytes: 0, audio_bytes: 0, sampled_seconds: 0, encoder: "libx264" },
       cancelSizeEstimate: { cancelled: false },
       cancelGifPreview: { cancelled: false },
+      cancelComparePreview: { cancelled: false },
     },
     startup: { files: [], sendto: null },
   };
@@ -187,6 +188,8 @@ export async function installFakeBackend(
         cancelSizeEstimate: () => respond("cancelSizeEstimate", []),
         makeGifPreview: (request: unknown) => respond("makeGifPreview", [request]),
         cancelGifPreview: () => respond("cancelGifPreview", []),
+        makeComparePreview: (request: unknown) => respond("makeComparePreview", [request]),
+        cancelComparePreview: () => respond("cancelComparePreview", []),
         enqueueGif: (request: unknown) => respond("enqueueGif", [request]),
         exportFrame: (request: unknown) => respond("exportFrame", [request]),
         analyzeCut: (path: string, workId: string, background?: boolean) =>

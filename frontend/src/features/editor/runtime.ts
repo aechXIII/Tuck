@@ -37,6 +37,7 @@ import { installNativePlayer } from "../player/native-player.ts";
 import { SOURCE_FAILED_EVENT } from "../preview/preview-controller.ts";
 import { createStageFullscreen, tauriWindowFullscreen } from "../player/stage-fullscreen.ts";
 import { createTauriPlayerEngine, readPlayerReport } from "../../backend/native-player.ts";
+import { installExportCompare, type ExportCompare } from "../preview/export-compare.ts";
 import { installFrameExport } from "../player/frame-export.ts";
 import { isProbeReady } from "../../state/probe.ts";
 import {
@@ -134,6 +135,7 @@ export function installEditorRuntime(
   let exportDragOut = false;
   let settings: SettingsApi;
   let frameExport: ReturnType<typeof installFrameExport> | undefined;
+  let exportCompare: ExportCompare | undefined;
 
   const requestPreview = (): void => {
     void encoding?.reqPreview();
@@ -719,6 +721,7 @@ export function installEditorRuntime(
     actionButtonsChanged: () => {
       join?.refresh();
       gifDialog?.queueChanged();
+      exportCompare?.refresh();
     },
     singleExportQueued: (itemId) => queue?.watchSingleExport(itemId),
     audioRequestPayload: (clip) =>
@@ -822,6 +825,28 @@ export function installEditorRuntime(
 
   history.updateButtons();
 
+  // Compare and the LUT's own compare both draw a line over the picture, so one turns the other off
+  const lutCompareToggle = byId<HTMLInputElement>("lut-compare-toggle");
+  exportCompare = installExportCompare({
+    document: windowRef.document,
+    video: byId<HTMLVideoElement>("vid")!,
+    client: getBackendClient,
+    request: () => encoding?.compareRequest() ?? null,
+    aim: () => encoding?.compareAim() ?? "",
+    playhead: () => player?.timelineTime() ?? 0,
+    playing: () => player?.isPlaying() ?? false,
+    onChange: (on) => {
+      if (on && lutCompareToggle?.checked) {
+        lutCompareToggle.checked = false;
+        lutCompareToggle.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    },
+  });
+  lutCompareToggle?.addEventListener("change", () => {
+    if (lutCompareToggle.checked) exportCompare?.toggle(false);
+  });
+  exportCompare.refresh();
+
   frameExport = installFrameExport({
     byId,
     notify: toast,
@@ -888,6 +913,7 @@ export function installEditorRuntime(
         "player-toggle-mute": () => player.toggleMute(),
         "player-fullscreen": () => player.toggleFullscreen(),
         "player-save-frame": () => void frameExport?.save(),
+        "player-compare": () => exportCompare?.toggle(),
         "player-copy-frame": () => void frameExport?.copy(),
         "transform-crop-aspect": (target) =>
           transform.setCropAspect(target.dataset.aspect ?? "off"),

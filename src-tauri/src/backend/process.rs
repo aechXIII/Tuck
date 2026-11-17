@@ -818,6 +818,7 @@ impl BackendCommand {
             | Self::CancelJoin { .. }
             | Self::CancelSizeEstimate
             | Self::CancelGifPreview
+            | Self::CancelComparePreview
             | Self::ListLuts
             | Self::ClearLutHistory
             | Self::GetQueueState
@@ -866,6 +867,7 @@ impl BackendCommand {
             | Self::CreatePlan { .. }
             | Self::EstimateSize { .. }
             | Self::MakeGifPreview { .. }
+            | Self::MakeComparePreview { .. }
             | Self::EnqueueGif { .. }
             | Self::CheckTenBit { .. }
             | Self::JoinVideos { .. }
@@ -981,6 +983,18 @@ mod launch_config_tests {
         assert_eq!(preview.timeout(), MEDIA_REQUEST_TIMEOUT);
         assert_eq!(
             BackendCommand::CancelGifPreview.timeout(),
+            LIGHT_REQUEST_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn compare_pieces_get_time_to_encode_and_cancel_answers_quickly() {
+        let preview = BackendCommand::MakeComparePreview {
+            request: serde_json::json!({}),
+        };
+        assert_eq!(preview.timeout(), MEDIA_REQUEST_TIMEOUT);
+        assert_eq!(
+            BackendCommand::CancelComparePreview.timeout(),
             LIGHT_REQUEST_TIMEOUT
         );
     }

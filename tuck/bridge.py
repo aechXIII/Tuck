@@ -32,6 +32,7 @@ from .bridge_validation import (
     parse_plan_request,
     validate_path,
 )
+from .compare_preview import ComparePreviews
 from .cutting.analysis import CutAnalysisError, check_request
 from .cutting.planner import CutPlanChanged, parse_cut_export, parse_cut_request, plan_cut
 from .cutting.serialization import (
@@ -153,6 +154,9 @@ class BridgeAPI:
         # the preview the page shows: its file and media token go when a newer one replaces it
         self._gif_shown: tuple[Path, str] | None = None
         self._gif_lock = threading.Lock()
+        self._compare_previews = ComparePreviews(lambda: self._settings.cache_dir)
+        # Compare's piece the page shows, dropped like the GIF preview's
+        self._compare_shown: tuple[Path, str] | None = None
         self._audio_probe_cache = ProbeCache(lambda path: probe_audio(path))
         self._cut_analysis = CutAnalysisService()
         self._joins = JoinService()
@@ -722,6 +726,63 @@ class BridgeAPI:
         cancelled = self._gif_previews.cancel()
         with self._gif_lock:
             shown, self._gif_shown = self._gif_shown, None
+        self._drop_gif_preview(shown)
+        return {"ok": True, "cancelled": cancelled}
+
+    def make_compare_preview(self, request: object) -> BridgeResult:
+        """Makes a few seconds of the export from `at` (seconds into the export) for Compare."""
+        if not isinstance(request, dict):
+            return {"ok": False, "error": "Expected request object"}
+        req_id = request.get("_request_id", 0)
+        _, current, pending = self._queue.snapshot()
+        if current is not None or pending:
+            # making it would slow the export and be slowed by it
+            return {
+                "ok": False,
+                "code": "export_running",
+                "error": "Tuck makes the preview once the exports finish.",
+                "_request_id": req_id,
+            }
+        at = request.get("at")
+        raw_plan = request.get("plan")
+        try:
+            if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e7:
+                raise ValueError("Expected where in the export to start")
+            if not isinstance(raw_plan, dict):
+                raise ValueError("Expected the export to compare")
+            req = self._parse_plan_request(raw_plan)
+            if req.segment_part is not None:
+                raise ValueError("Compare takes the whole timeline")
+            profile = self._resolve_profile(req.profile_id)
+            if profile is None:
+                raise ValueError(f"Profile not found: {req.profile_id}")
+            preview = self._compare_previews.make(self._build_plan(req, profile), float(at))
+        except EncodeCancelled:
+            return {"ok": False, "code": "cancelled", "error": "Stopped", "_request_id": req_id}
+        except PlanValidationError as e:
+            return {"ok": False, "error": str(e), "field": e.field, "_request_id": req_id}
+        except Exception as e:
+            logger.warning("Compare preview failed", exc_info=True)
+            return {"ok": False, "code": "failed", "error": str(e), "_request_id": req_id}
+        token = self._media_server.register_file(str(preview.path))
+        with self._gif_lock:
+            older, self._compare_shown = self._compare_shown, (preview.path, token)
+        self._drop_gif_preview(older)
+        return {
+            "ok": True,
+            "_request_id": req_id,
+            "url": self._media_server.get_url(token),
+            "start": preview.start,
+            "seconds": preview.seconds,
+            "width": preview.width,
+            "height": preview.height,
+        }
+
+    def cancel_compare_preview(self) -> BridgeResult:
+        """Stops the piece being made and removes the one shown: Compare is off."""
+        cancelled = self._compare_previews.cancel()
+        with self._gif_lock:
+            shown, self._compare_shown = self._compare_shown, None
         self._drop_gif_preview(shown)
         return {"ok": True, "cancelled": cancelled}
 

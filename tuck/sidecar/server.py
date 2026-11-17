@@ -35,6 +35,8 @@ MEDIA_METHODS = frozenset(
         "estimate_size",
         # makes the GIF itself, a second or two for a short timeline
         "make_gif_preview",
+        # encodes three seconds of the export with its real settings, for Compare
+        "make_compare_preview",
         # one test frame, which can wait on a GPU driver starting
         "check_ten_bit",
     }

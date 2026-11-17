@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import dataclasses
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+from conftest import wait_until
+
+from tuck.compare_preview import (
+    COMPARE_SECONDS,
+    ComparePreviews,
+    compare_start,
+    export_window,
+    piece_plan,
+)
+from tuck.encoding.runner import EncodeCancelled, FFmpegEngine
+from tuck.models import (
+    RC_EXPLICIT_BITRATE,
+    RCM_CRF,
+    EncodePlan,
+    PlanRequest,
+    Profile,
+    Segment,
+)
+from tuck.planner import plan as make_plan
+
+
+def test_a_window_follows_kept_footage_across_a_cut():
+    # the export runs the segments back to back, so 8 s in is 8 s into the first one
+    segments = [Segment(0, 10), Segment(12, 20)]
+
+    assert export_window(segments, 8, 3) == [Segment(8, 10), Segment(12, 13)]
+    assert export_window(segments, 0, 3) == [Segment(0, 3)]
+
+
+def test_a_window_of_a_placed_timeline_keeps_its_gap():
+    # S1 plays 0 to 5, then 2 s of black, then S2 from 7
+    segments = [Segment(5, 10, timeline_start=0), Segment(12, 20, timeline_start=7)]
+
+    assert export_window(segments, 4, 5) == [
+        Segment(9, 10, timeline_start=0),
+        Segment(12, 14, timeline_start=3),
+    ]
+
+
+def test_the_piece_starts_early_enough_to_run_its_length_near_the_end():
+    assert compare_start(10, 9) == 10 - COMPARE_SECONDS
+    assert compare_start(10, 2) == 2
+    assert compare_start(2, 1) == 0
+
+
+def _plan(**overrides: object) -> EncodePlan:
+    plan = EncodePlan(
+        source="clip.mp4",
+        output="clip_tucked.mp4",
+        segments=[Segment(0, 30)],
+        video_bitrate=2_400_000,
+        target_size=10 * 1024 * 1024,
+        audio_bitrate=128_000,
+        rate_control_method="cbr",
+    )
+    return dataclasses.replace(plan, **overrides)
+
+
+def test_a_size_piece_is_encoded_once_at_the_whole_exports_bitrate(tmp_path):
+    piece = piece_plan(_plan(), [Segment(4, 7)], tmp_path / "piece.mp4")
+
+    # filling the size would spend far more on three seconds than the export does
+    assert (piece.rate_control, piece.video_bitrate) == (RC_EXPLICIT_BITRATE, 2_400_000)
+    assert piece.segments == [Segment(4, 7)]
+    assert (piece.audio_enabled, piece.audio_tracks, piece.segment_part) == (False, [], None)
+    assert piece.output == str(tmp_path / "piece.mp4")
+
+
+def test_a_quality_piece_keeps_its_level(tmp_path):
+    quality = _plan(rate_control_method=RCM_CRF, crf=28, target_size=0)
+
+    piece = piece_plan(quality, [Segment(4, 7)], tmp_path / "piece.mp4")
+
+    assert (piece.rate_control, piece.rate_control_method, piece.crf) == (
+        quality.rate_control,
+        RCM_CRF,
+        28,
+    )
+
+
+def _source(tmp_path: Path) -> Path:
+    from tuck.media_tools import find_ffmpeg
+
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg
+    source = tmp_path / "moving.mp4"
+    command = [ffmpeg, "-y", "-v", "error", "-f", "lavfi"]
+    command += ["-i", "testsrc2=size=640x360:rate=30:duration=8", "-c:v", "libx264"]
+    command += ["-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source)]
+    subprocess.run(
+        command,
+        check=True,
+        timeout=60,
+    )
+    return source
+
+
+@pytest.mark.usefixtures("skip_if_no_ffmpeg")
+def test_a_real_piece_is_three_seconds_of_the_export(tmp_path):
+    from tuck.probe import probe
+
+    source = _source(tmp_path)
+    profile = Profile(name="Small", two_pass=False, target_size_bytes=2 * 1024 * 1024)
+    plan = make_plan(
+        str(source),
+        profile,
+        output_dir=str(tmp_path),
+        request=PlanRequest(source=str(source), segments=[Segment(0, 2), Segment(4, 8)]),
+        source_info=probe(str(source)),
+    )
+    previews = ComparePreviews(lambda: tmp_path / "cache")
+
+    preview = previews.make(plan, at=5.0)
+
+    # 6 s of export, so a piece asked for at 5 s starts at 3
+    assert (preview.start, preview.seconds) == (3.0, 3.0)
+    assert (preview.width, preview.height) == (640, 360)
+    info = probe(str(preview.path))
+    assert info.duration == pytest.approx(3.0, abs=0.1)
+    assert not info.has_audio
+    assert preview.path.parent == tmp_path / "cache" / "compare-previews"
+
+
+class _Engine(FFmpegEngine):
+    """Writes a piece at once, or, when told to block, waits until it is canceled."""
+
+    def __init__(self, started: threading.Event, block: bool) -> None:
+        super().__init__()
+        self.started = started
+        self.block = block
+
+    def encode(self, plan, on_progress=None):  # type: ignore[override]
+        del on_progress
+        self.started.set()
+        if self.block:
+            wait_until(self._cancel_event.is_set, timeout=5, what="cancel")
+            raise EncodeCancelled("stopped")
+        Path(plan.output).write_bytes(b"piece")
+        return Path(plan.output)
+
+
+def test_a_new_piece_stops_the_one_being_made(tmp_path):
+    started = threading.Event()
+    engines = iter([_Engine(started, block=True), _Engine(threading.Event(), block=False)])
+    previews = ComparePreviews(lambda: tmp_path, engine_factory=lambda: next(engines))
+    failures: list[BaseException] = []
+
+    def first() -> None:
+        try:
+            previews.make(_plan(), at=0)
+        except BaseException as exc:
+            failures.append(exc)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    assert started.wait(5)
+    second = previews.make(_plan(), at=10)
+    thread.join(5)
+
+    assert len(failures) == 1 and isinstance(failures[0], EncodeCancelled)
+    assert second.start == 10
+    assert list((tmp_path / "compare-previews").glob("*.mp4")) == [second.path]
+
+
+def test_the_bridge_waits_for_exports_and_reaches_the_page(tmp_path, monkeypatch):
+    from tuck import settings as settings_mod
+    from tuck.bridge import BridgeAPI
+    from tuck.sidecar import handlers
+    from tuck.sidecar.server import MEDIA_METHODS
+
+    monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+    api = BridgeAPI()
+    api._settings.load()
+    monkeypatch.setattr(api._queue, "snapshot", lambda: ([], object(), []))
+
+    busy = api.make_compare_preview({"plan": {"source": "clip.mp4"}, "at": 0, "_request_id": 4})
+
+    assert busy == {
+        "ok": False,
+        "code": "export_running",
+        "error": "Tuck makes the preview once the exports finish.",
+        "_request_id": 4,
+    }
+    assert api.cancel_compare_preview() == {"ok": True, "cancelled": False}
+    for method in ("make_compare_preview", "cancel_compare_preview"):
+        assert method in handlers._HANDLERS
+    assert "make_compare_preview" in MEDIA_METHODS
+    assert "cancel_compare_preview" not in MEDIA_METHODS
+    assert handlers._domain_code("make_compare_preview", None, "export_running") == "export_running"
+    assert handlers._domain_code("make_compare_preview", None, "cancelled") == "cancelled"
+
+
+@pytest.mark.parametrize("at", [None, True, -1, "3"])
+def test_the_bridge_needs_a_place_in_the_export(tmp_path, monkeypatch, at):
+    from tuck import settings as settings_mod
+    from tuck.bridge import BridgeAPI
+
+    monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+    api = BridgeAPI()
+    api._settings.load()
+    monkeypatch.setattr(api._queue, "snapshot", lambda: ([], None, []))
+
+    result = api.make_compare_preview({"plan": {"source": "clip.mp4"}, "at": at})
+
+    assert result["ok"] is False and result["code"] == "failed"
+    assert "where in the export" in str(result["error"])

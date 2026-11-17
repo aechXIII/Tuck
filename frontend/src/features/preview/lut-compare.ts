@@ -84,6 +84,8 @@ export interface LutCompareHost {
   readonly video: HTMLVideoElement;
   /** the person moved the divider */
   readonly onSplit: (split: number) => void;
+  /** the overlay's elements; the LUT's own by default. Compare draws the same divider */
+  readonly ids?: { readonly root: string; readonly divider: string; readonly name: string };
 }
 
 export interface LutCompare {
@@ -98,9 +100,10 @@ export interface LutCompare {
  */
 export function installLutCompare(host: LutCompareHost): LutCompare {
   const doc = host.document;
-  const root = doc.getElementById("lut-compare");
-  const divider = doc.getElementById("lut-compare-divider");
-  const name = doc.getElementById("lut-compare-name");
+  const ids = host.ids ?? { root: "lut-compare", divider: "lut-compare-divider", name: "lut-compare-name" };
+  const root = doc.getElementById(ids.root);
+  const divider = doc.getElementById(ids.divider);
+  const name = doc.getElementById(ids.name);
   const stage = doc.getElementById("stage");
   const viewport = doc.getElementById("media-viewport");
   let shown = false;
