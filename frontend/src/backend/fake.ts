@@ -237,6 +237,14 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  comparePreviewProgress() {
+    return this.#record(
+      "comparePreviewProgress",
+      [],
+      this.#responses.comparePreviewProgress ?? success({ piece: 0, made: 0, total: 0, still_url: null }),
+    );
+  }
+
   cancelComparePreview() {
     return this.#record("cancelComparePreview", [], this.#responses.cancelComparePreview ?? success({ cancelled: false }));
   }

@@ -278,6 +278,11 @@ def _make_compare_preview(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.make_compare_preview(_object(params, "request"))
 
 
+def _compare_preview_progress(api: BridgeAPI, params: dict[str, object]) -> object:
+    _empty(params)
+    return api.compare_preview_progress()
+
+
 def _cancel_compare_preview(api: BridgeAPI, params: dict[str, object]) -> object:
     _empty(params)
     return api.cancel_compare_preview()
@@ -626,6 +631,7 @@ _HANDLERS: dict[str, Handler] = {
     "make_gif_preview": _make_gif_preview,
     "cancel_gif_preview": _cancel_gif_preview,
     "make_compare_preview": _make_compare_preview,
+    "compare_preview_progress": _compare_preview_progress,
     "cancel_compare_preview": _cancel_compare_preview,
     "enqueue_gif": _enqueue_gif,
     "compile_preview_mix": _compile_preview_mix,

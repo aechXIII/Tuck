@@ -257,6 +257,8 @@ def test_a_real_motionade_export_keeps_its_length_rate_range_and_sound(tmp_path)
 def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
     import subprocess
 
+    import av
+
     from tuck.compare_preview import ComparePreviews
     from tuck.media_tools import find_ffmpeg
     from tuck.planner import plan
@@ -286,8 +288,21 @@ def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
         source_info=probe(str(source)),
     )
 
-    piece = ComparePreviews(lambda: tmp_path).make(export, 1.0)
+    previews = ComparePreviews(lambda: tmp_path)
+    piece = previews.make(export, 1.0)
 
     made = probe(str(piece.path))
     assert made.video_codec == "h264" and made.fps == pytest.approx(60)
     assert made.duration == pytest.approx(3, abs=0.05) and not made.has_audio
+    # the picture shown first is the piece's own frame at the playhead, in the same colors
+    still = previews.progress().still
+    assert still is not None
+    # through FFmpeg, which reads the piece's color tags as a player does
+    frame = tmp_path / "frame.png"
+    command = [ffmpeg, "-y", "-v", "error", "-i", str(piece.path), "-frames:v", "1", str(frame)]
+    subprocess.run(command, check=True)
+    with av.open(str(still)) as image, av.open(str(frame)) as video:
+        picture = next(image.decode(video=0)).to_ndarray(format="rgb24").astype(int)
+        first = next(video.decode(video=0)).to_ndarray(format="rgb24").astype(int)
+    assert picture.shape == first.shape
+    assert abs(picture - first).mean() < 6

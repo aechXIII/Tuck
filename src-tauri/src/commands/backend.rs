@@ -114,6 +114,8 @@ pub enum BackendCommand {
     MakeComparePreview {
         request: Value,
     },
+    /// how many frames of Motionade's piece are made, and its first picture
+    ComparePreviewProgress,
     /// stops the piece being made and removes the one shown, as Compare turns off
     CancelComparePreview,
     EnqueueGif {
@@ -327,6 +329,7 @@ impl BackendCommand {
             Self::MakeComparePreview { request } => {
                 ("make_compare_preview", json!({ "request": request }))
             }
+            Self::ComparePreviewProgress => ("compare_preview_progress", json!({})),
             Self::CancelComparePreview => ("cancel_compare_preview", json!({})),
             Self::EnqueueGif { request } => ("enqueue_gif", json!({ "request": request })),
             Self::CompilePreviewMix { request } => {
@@ -510,6 +513,11 @@ mod tests {
             serde_json::from_value(json!({ "command": "cancel_compare_preview" })).unwrap();
         let envelope = cancel.to_sidecar_request("compare-2").unwrap();
         assert_eq!(envelope["method"], "cancel_compare_preview");
+        assert_eq!(envelope["params"], json!({}));
+        let progress: BackendCommand =
+            serde_json::from_value(json!({ "command": "compare_preview_progress" })).unwrap();
+        let envelope = progress.to_sidecar_request("compare-3").unwrap();
+        assert_eq!(envelope["method"], "compare_preview_progress");
         assert_eq!(envelope["params"], json!({}));
     }
 

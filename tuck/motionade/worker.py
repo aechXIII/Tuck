@@ -513,6 +513,41 @@ def _final_command(
     return command
 
 
+def _still_request(payload: dict[str, object], ffmpeg: str) -> tuple[int, list[str]] | None:
+    raw = payload.get("still")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("SVP received an invalid still picture request")
+    index, candidate = raw.get("index"), raw.get("command")
+    if type(index) is not int or index < 0 or not isinstance(candidate, list):
+        raise ValueError("SVP received an invalid still picture request")
+    command = [part for part in candidate if isinstance(part, str)]
+    if len(command) != len(candidate) or command[:1] != [ffmpeg] or "pipe:0" not in command:
+        raise ValueError("SVP received an invalid still picture request")
+    return index, command
+
+
+def _write_still(command: list[str], picture: bytes) -> bool:
+    """The first picture is a courtesy: if it fails, the preview still arrives."""
+    try:
+        done = subprocess.run(
+            command,
+            input=picture,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"still picture failed: {exc}", file=sys.stderr, flush=True)
+        return False
+    if done.returncode != 0:
+        print(f"still picture failed: {done.stderr[-500:]!r}", file=sys.stderr, flush=True)
+    return done.returncode == 0
+
+
 def _encoder_plane(data: np.ndarray, width: int) -> memoryview | bytes:
     if data.shape[1] == width:
         return data.data
@@ -527,6 +562,7 @@ def render(payload: dict[str, object]) -> None:
     runtime = Path(str(payload["runtime"]))
     ffmpeg = str(payload["ffmpeg"])
     final_command = _final_command(payload, ffmpeg, output)
+    still = _still_request(payload, ffmpeg)
     width = _whole(payload, "width")
     height = _whole(payload, "height")
     source_frames = _whole(payload, "source_frames")
@@ -747,6 +783,7 @@ def render(payload: dict[str, object]) -> None:
         report_every = max(1, int(stage_rate / 4))
         for index in range(stage_frames):
             frame = require(library.osvp_get_frame(clip, index + offset))
+            picture: list[bytes] | None = [] if still and still[0] == index else None
             try:
                 for plane in range(3):
                     plane_width = width if plane == 0 else width // 2
@@ -758,12 +795,17 @@ def render(payload: dict[str, object]) -> None:
                     data = np.ctypeslib.as_array(pointer, shape=(stride * plane_height,)).reshape(
                         plane_height, stride
                     )
-                    encoder.stdin.write(_encoder_plane(data, plane_width))
+                    written = _encoder_plane(data, plane_width)
+                    encoder.stdin.write(written)
+                    if picture is not None:
+                        picture.append(bytes(written))
             except BrokenPipeError as exc:
                 encoder.wait(timeout=60)
                 raise RuntimeError(encoder_detail() or "SVP video encoding stopped early") from exc
             finally:
                 library.osvp_frame_free(frame)
+            if still and picture is not None and _write_still(still[1], b"".join(picture)):
+                print(json.dumps({"type": "still", "done": index + 1}), flush=True)
             if index % report_every == 0:
                 print(
                     json.dumps({"type": "progress", "done": index + 1, "total": stage_frames}),

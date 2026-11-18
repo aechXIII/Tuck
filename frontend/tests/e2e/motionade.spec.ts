@@ -147,6 +147,44 @@ test("Compare shows Motionade's frames and ignores what only the export's encode
   await expect.poll(pieces).toBe(2);
 });
 
+test("Motionade's preview shows its count and can be stopped and made again", async ({ page }) => {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: true };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
+  fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  fixture.holdMethods = ["makeComparePreview"];
+  fixture.responses.comparePreviewProgress = { piece: 1, made: 45, total: 180, still_url: null };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator(".tl-segment")).toHaveCount(1);
+  await chooseMotionade(page);
+  const stage = page.locator("#export-compare-stage");
+  const calls = (method: string) =>
+    page.evaluate((name) => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).length, method);
+
+  await page.locator("#btn-compare").click();
+  await expect(stage).toContainText("Making preview · 45 of 180 frames");
+  // with room beside the words, Stop stays on their line
+  const onOneLine = await stage.evaluate((element) => {
+    const words = element.querySelector("span")!.getBoundingClientRect();
+    const stop = element.querySelector("button")!.getBoundingClientRect();
+    return stop.left >= words.right && stop.top < words.bottom;
+  });
+  expect(onOneLine).toBe(true);
+
+  await stage.getByRole("button", { name: "Stop" }).click();
+  await expect(stage).toContainText("Preview stopped");
+  await expect.poll(() => calls("cancelComparePreview")).toBe(1);
+  await page.waitForTimeout(800);
+  expect(await calls("makeComparePreview")).toBe(1);
+
+  await stage.getByRole("button", { name: "Make preview" }).click();
+  await expect.poll(() => calls("makeComparePreview")).toBe(2);
+  await expect(stage.getByRole("button", { name: "Stop" })).toBeVisible();
+});
+
 test("opening straight into Motionade with no profile of its own exports with Compress's encoding", async ({ page }) => {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];

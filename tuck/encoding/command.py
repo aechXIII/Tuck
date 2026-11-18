@@ -628,18 +628,14 @@ def _motionade_export_filters(plan: EncodePlan, video_filters: list[str]) -> lis
     return filters
 
 
-def motionade_preview_command(
-    plan: EncodePlan, ffmpeg: str, rate: Fraction, output: Path
-) -> list[str]:
-    """An FFmpeg that takes Motionade's frames as they are made and writes a file a player can
-    show, so a preview needs no lossless copy and no separate encode afterwards."""
+def _motionade_frames_input(plan: EncodePlan, ffmpeg: str, rate: Fraction) -> list[str]:
+    """An FFmpeg reading Motionade's raw frames from its input, through the export's filters."""
     info = plan.source_info
     if info is None:
         raise ValueError("Motionade needs the recording's details")
     filters = _motionade_export_filters(
         plan, build_plan_video_filters(replace(plan, apply_fps_filter=False))
     )
-    frame_rate = f"{rate.numerator}/{rate.denominator}"
     return [
         ffmpeg,
         "-hide_banner",
@@ -652,7 +648,7 @@ def motionade_preview_command(
         "-s",
         f"{info.width}x{info.height}",
         "-framerate",
-        frame_rate,
+        f"{rate.numerator}/{rate.denominator}",
         "-color_range",
         "pc",
         "-chroma_sample_location",
@@ -662,6 +658,40 @@ def motionade_preview_command(
         "-an",
         "-vf",
         join_video_filters(filters),
+    ]
+
+
+def motionade_still_command(
+    plan: EncodePlan, ffmpeg: str, rate: Fraction, output: Path
+) -> list[str]:
+    """An FFmpeg that turns one of Motionade's frames into the picture a preview shows first."""
+    return [
+        *_motionade_frames_input(plan, ffmpeg, rate),
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-pix_fmt",
+        "rgb24",
+        "-compression_level",
+        "1",
+        "-f",
+        "image2",
+        "-update",
+        "1",
+        "-y",
+        str(output),
+    ]
+
+
+def motionade_preview_command(
+    plan: EncodePlan, ffmpeg: str, rate: Fraction, output: Path
+) -> list[str]:
+    """An FFmpeg that takes Motionade's frames as they are made and writes a file a player can
+    show, so a preview needs no lossless copy and no separate encode afterwards."""
+    frame_rate = f"{rate.numerator}/{rate.denominator}"
+    return [
+        *_motionade_frames_input(plan, ffmpeg, rate),
         "-r",
         frame_rate,
         "-fps_mode",

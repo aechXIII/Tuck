@@ -195,10 +195,19 @@ def test_the_bridge_waits_for_exports_and_reaches_the_page(tmp_path, monkeypatch
         "_request_id": 4,
     }
     assert api.cancel_compare_preview() == {"ok": True, "cancelled": False}
-    for method in ("make_compare_preview", "cancel_compare_preview"):
+    assert api.compare_preview_progress() == {
+        "ok": True,
+        "piece": 0,
+        "made": 0,
+        "total": 0,
+        "still_url": None,
+    }
+    for method in ("make_compare_preview", "compare_preview_progress", "cancel_compare_preview"):
         assert method in handlers._HANDLERS
     assert "make_compare_preview" in MEDIA_METHODS
     assert "cancel_compare_preview" not in MEDIA_METHODS
+    # the count is asked for while the media workers are busy making the piece
+    assert "compare_preview_progress" not in MEDIA_METHODS
     assert handlers._domain_code("make_compare_preview", None, "export_running") == "EXPORT_RUNNING"
     assert handlers._domain_code("make_compare_preview", None, "cancelled") == "CANCELLED"
 
@@ -237,8 +246,13 @@ def _motionade_plan() -> EncodePlan:
 def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
     seen = {}
 
-    def make(plan, output, _check, _progress, ffmpeg, *, final_command):
-        seen.update(plan=plan, output=output, ffmpeg=ffmpeg, command=final_command)
+    def make(plan, output, _check, progress, ffmpeg, *, final_command, still):
+        seen.update(plan=plan, output=output, ffmpeg=ffmpeg, command=final_command, still=still)
+        progress(0.5)
+        seen["halfway"] = previews.progress()
+        (output.parent / "still.png").write_bytes(b"first")
+        still.ready()
+        seen["with_still"] = previews.progress()
         output.write_bytes(b"picture")
         (output.parent / "job.json").write_text("{}")
 
@@ -247,23 +261,28 @@ def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
     (tmp_path / "compare-previews" / ".compare-old").mkdir(parents=True)
     engines = []
 
-    preview = ComparePreviews(lambda: tmp_path, engine_factory=engines.pop).make(
-        _motionade_plan(), 2.0
-    )
+    previews = ComparePreviews(lambda: tmp_path, engine_factory=engines.pop)
+    preview = previews.make(_motionade_plan(), 2.0, piece=7)
 
     assert preview.path.read_bytes() == b"picture"
+    # 3 s at 60 fps, and the picture at the playhead, which is where this piece starts
+    assert (seen["halfway"].piece, seen["halfway"].made, seen["halfway"].total) == (7, 90, 180)
+    assert seen["still"].index == 0
+    assert seen["with_still"].still.read_bytes() == b"first"
     assert seen["command"][-1] == str(seen["output"])
     assert seen["command"].count("pipe:0") == 1
     assert seen["command"][seen["command"].index("-c:v") + 1] == "libx264"
     assert seen["plan"].audio_enabled is False
     # only the finished piece stays: no job, no log, nothing from an earlier run
-    assert [path.name for path in preview.path.parent.iterdir()] == [preview.path.name]
+    assert sorted(path.name for path in preview.path.parent.iterdir()) == sorted(
+        [preview.path.name, seen["with_still"].still.name]
+    )
 
 
 def test_a_stopped_motionade_piece_leaves_nothing(tmp_path, monkeypatch):
     started = threading.Event()
 
-    def make(_plan, output, check, _progress, _ffmpeg, *, final_command):
+    def make(_plan, output, check, _progress, _ffmpeg, *, final_command, still):
         output.write_bytes(b"part")
         started.set()
         while True:
@@ -289,3 +308,19 @@ def test_a_stopped_motionade_piece_leaves_nothing(tmp_path, monkeypatch):
 
     assert outcome == ["stopped"]
     assert list((tmp_path / "compare-previews").iterdir()) == []
+
+
+def test_the_picture_near_the_end_is_the_one_at_the_playhead(tmp_path, monkeypatch):
+    seen = {}
+
+    def make(_plan, output, _check, _progress, _ffmpeg, *, final_command, still):
+        seen["index"] = still.index
+        output.write_bytes(b"picture")
+
+    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+
+    # the piece starts at 27 to run its 3 s, so 29 is 2 s into it
+    ComparePreviews(lambda: tmp_path).make(_motionade_plan(), 29.0)
+
+    assert seen["index"] == 120

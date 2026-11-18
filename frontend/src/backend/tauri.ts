@@ -10,8 +10,8 @@ import { isPreviewMixPayload } from "./preview-mix-types.ts";
 import { isSizeEstimateCancellation, isSizeEstimatePayload } from "./size-estimate-types.ts";
 import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estimate-types.ts";
 import { isGifPreviewCancellation, isGifPreviewPayload } from "./gif-types.ts";
-import { isComparePreviewCancellation, isComparePreviewPayload } from "./compare-types.ts";
-import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewRequest } from "./compare-types.ts";
+import { isComparePreviewCancellation, isComparePreviewPayload, isComparePreviewProgress } from "./compare-types.ts";
+import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewProgress, ComparePreviewRequest } from "./compare-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
 import type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult } from "./frame-types.ts";
@@ -111,6 +111,7 @@ type TauriBackendCommand =
   | { command: "make_gif_preview"; payload: { request: GifRequest } }
   | { command: "cancel_gif_preview" }
   | { command: "make_compare_preview"; payload: { request: ComparePreviewRequest } }
+  | { command: "compare_preview_progress" }
   | { command: "cancel_compare_preview" }
   | { command: "enqueue_gif"; payload: { request: GifRequest } }
   | { command: "compile_preview_mix"; payload: { request: PlanRequest } }
@@ -623,6 +624,14 @@ class TauriTransport implements TauriBackendClient {
       "makeComparePreview",
       { command: "make_compare_preview", payload: { request } },
       isComparePreviewPayload,
+    );
+  }
+
+  comparePreviewProgress(): Promise<BackendResult<ComparePreviewProgress>> {
+    return this.#request(
+      "comparePreviewProgress",
+      { command: "compare_preview_progress" },
+      isComparePreviewProgress,
     );
   }
 

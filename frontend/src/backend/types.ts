@@ -4,7 +4,7 @@ import type { JoinCancellation, JoinStatus } from "./join-types.ts";
 import type { PreviewMixPayload } from "./preview-mix-types.ts";
 import type { SizeEstimateCancellation, SizeEstimatePayload } from "./size-estimate-types.ts";
 import type { GifPreviewCancellation, GifPreviewPayload, GifRequest } from "./gif-types.ts";
-import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewRequest } from "./compare-types.ts";
+import type { ComparePreviewCancellation, ComparePreviewPayload, ComparePreviewProgress, ComparePreviewRequest } from "./compare-types.ts";
 import type { TimelineFramesPayload } from "./timeline-frame-types.ts";
 export type { FrameCopyRequest, FrameCopyResult, FrameExportRequest, FrameExportResult, VideoTransformJSON, LutSettingsJSON } from "./frame-types.ts";
 
@@ -252,6 +252,8 @@ export interface DomainBackendClient {
   cancelGifPreview(): Promise<BackendResult<GifPreviewCancellation>>;
   /** Compare: a few seconds of the export from `at`; a newer piece or a cancel stops it */
   makeComparePreview(request: ComparePreviewRequest): Promise<BackendResult<ComparePreviewPayload>>;
+  /** how many frames of Motionade's piece are made, and its first picture */
+  comparePreviewProgress(): Promise<BackendResult<ComparePreviewProgress>>;
   /** stops the piece being made and removes the one shown, as Compare turns off */
   cancelComparePreview(): Promise<BackendResult<ComparePreviewCancellation>>;
   enqueueGif(request: GifRequest): Promise<BackendResult<JsonObject>>;

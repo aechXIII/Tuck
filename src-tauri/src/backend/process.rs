@@ -818,6 +818,7 @@ impl BackendCommand {
             | Self::CancelJoin { .. }
             | Self::CancelSizeEstimate
             | Self::CancelGifPreview
+            | Self::ComparePreviewProgress
             | Self::CancelComparePreview
             | Self::ListLuts
             | Self::ClearLutHistory
@@ -995,6 +996,10 @@ mod launch_config_tests {
         assert_eq!(preview.timeout(), MEDIA_REQUEST_TIMEOUT);
         assert_eq!(
             BackendCommand::CancelComparePreview.timeout(),
+            LIGHT_REQUEST_TIMEOUT
+        );
+        assert_eq!(
+            BackendCommand::ComparePreviewProgress.timeout(),
             LIGHT_REQUEST_TIMEOUT
         );
     }

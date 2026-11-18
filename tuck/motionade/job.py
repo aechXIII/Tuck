@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
@@ -342,12 +342,24 @@ def _exposure(chain: Chain) -> dict[str, object]:
     }
 
 
+@dataclass(frozen=True)
+class MotionadeStill:
+    """One made frame to save as a picture while the rest are still being made."""
+
+    # counted from the first frame the export keeps
+    index: int
+    # an FFmpeg that reads the frame from its input and writes the picture
+    command: list[str]
+    ready: Callable[[], None]
+
+
 def _run_worker(
     payload: Path,
     output: Path,
     stage_frames: int,
     check_cancel: Callable[[], None],
     on_progress: Callable[[float], None],
+    on_still: Callable[[], None] | None = None,
 ) -> None:
     events: queue.Queue[str | None] = queue.Queue(maxsize=64)
     stopped = threading.Event()
@@ -406,6 +418,8 @@ def _run_worker(
                 raise ValueError("SVP returned invalid progress")
             if event.get("type") == "progress" and event.get("total") == stage_frames:
                 on_progress(event["done"] / stage_frames)
+            elif event.get("type") == "still" and on_still is not None:
+                on_still()
             elif event.get("type") == "complete" and event["done"] == stage_frames:
                 finished = True
             else:
@@ -443,9 +457,11 @@ def prepare_motionade(
     ffmpeg: str,
     *,
     final_command: list[str] | None = None,
+    still: MotionadeStill | None = None,
 ) -> None:
     """Makes the export's frames into `output`, a lossless NUT the export encodes, or hands them
-    straight to `final_command`, an FFmpeg that reads them from its input and writes `output`."""
+    straight to `final_command`, an FFmpeg that reads them from its input and writes `output`.
+    A timeline of several stretches is made in parts and gives no `still`."""
     settings, info = plan.motionade, plan.source_info
     if settings is None or info is None:
         raise ValueError("A Motionade export needs its settings and the recording's details")
@@ -467,7 +483,9 @@ def prepare_motionade(
             final_command=final_command,
         )
         return
-    _make_stretch(plan, output, check_cancel, on_progress, ffmpeg, final_command=final_command)
+    _make_stretch(
+        plan, output, check_cancel, on_progress, ffmpeg, final_command=final_command, still=still
+    )
 
 
 def _make_stretch(
@@ -478,6 +496,7 @@ def _make_stretch(
     ffmpeg: str,
     *,
     final_command: list[str] | None = None,
+    still: MotionadeStill | None = None,
 ) -> None:
     settings, info = plan.motionade, plan.source_info
     if settings is None or info is None:
@@ -578,6 +597,11 @@ def _make_stretch(
         payload["output_offset"] = lead_frames
     if final_command is not None:
         payload["final_command"] = final_command
+    if still is not None:
+        payload["still"] = {
+            "index": min(still.index, output_count - 1),
+            "command": still.command,
+        }
     if single_blend is not None:
         payload.update(exposure=None, blend_frames=single_blend, blend_curve="equal")
     else:
@@ -585,7 +609,14 @@ def _make_stretch(
     job = output.with_suffix(".json")
     job.write_text(json.dumps(payload), encoding="utf-8")
     try:
-        _run_worker(job, output, output_count, check_cancel, on_progress)
+        _run_worker(
+            job,
+            output,
+            output_count,
+            check_cancel,
+            on_progress,
+            still.ready if still is not None else None,
+        )
     except BaseException as exc:
         save_failure(job, output, exc)
         raise

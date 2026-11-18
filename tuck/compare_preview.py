@@ -99,6 +99,18 @@ def piece_plan(plan: EncodePlan, window: list[Segment], output: Path) -> EncodeP
     )
 
 
+@dataclass
+class ComparePreviewProgress:
+    """How far the piece being made has come. Only Motionade's piece reports frames."""
+
+    piece: int
+    made: int = 0
+    total: int = 0
+    # the made frame at the playhead, saved while the rest are still being made
+    still: Path | None = None
+    still_read: bool = False
+
+
 class _PieceMaker(Protocol):
     def encode(self, plan: EncodePlan) -> Path: ...
 
@@ -108,8 +120,16 @@ class _PieceMaker(Protocol):
 class _MotionadePiece:
     """Motionade's frames for `plan`, encoded as they are made."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        into_piece: float,
+        on_frames: Callable[[int, int], None],
+        on_still: Callable[[Path], None],
+    ) -> None:
         self._stop = threading.Event()
+        self._into_piece = into_piece
+        self._on_frames = on_frames
+        self._on_still = on_still
 
     def cancel(self) -> None:
         self._stop.set()
@@ -119,9 +139,9 @@ class _MotionadePiece:
             raise EncodeCancelled("A newer preview started")
 
     def encode(self, plan: EncodePlan) -> Path:
-        from .encoding.command import motionade_preview_command
+        from .encoding.command import motionade_preview_command, motionade_still_command
         from .motionade.chain import motionade_chain
-        from .motionade.job import prepare_motionade
+        from .motionade.job import MotionadeStill, prepare_motionade
 
         ffmpeg = find_ffmpeg()
         if ffmpeg is None:
@@ -129,6 +149,8 @@ class _MotionadePiece:
         if plan.motionade is None or plan.source_info is None:
             raise ValueError("A Motionade preview needs its settings")
         rate = motionade_chain(plan.motionade, plan.source_info).output_rate
+        total = max(1, round(plan.effective_duration * rate))
+        self._on_frames(0, total)
         final = Path(plan.output)
         # the engine's job and logs sit next to what it writes
         workspace = final.with_name(f".{final.stem}")
@@ -136,8 +158,26 @@ class _MotionadePiece:
         try:
             output = workspace / final.name
             command = motionade_preview_command(plan, ffmpeg, rate, output)
+            made_still = workspace / "still.png"
+
+            def still_ready() -> None:
+                # beside the piece, since the page shows it after the workspace is gone
+                shown = final.with_suffix(".png")
+                os.replace(made_still, shown)
+                self._on_still(shown)
+
             prepare_motionade(
-                plan, output, self._check, lambda _done: None, ffmpeg, final_command=command
+                plan,
+                output,
+                self._check,
+                lambda done: self._on_frames(round(done * total), total),
+                ffmpeg,
+                final_command=command,
+                still=MotionadeStill(
+                    index=int(self._into_piece * rate),
+                    command=motionade_still_command(plan, ffmpeg, rate, made_still),
+                    ready=still_ready,
+                ),
             )
             os.replace(output, final)
         finally:
@@ -157,6 +197,7 @@ class ComparePreviews:
         self._engine_factory = engine_factory
         self._lock = threading.Lock()
         self._engine: _PieceMaker | None = None
+        self._progress: ComparePreviewProgress | None = None
         self._generation = 0
         self._swept = False
 
@@ -165,26 +206,59 @@ class ComparePreviews:
         root.mkdir(parents=True, exist_ok=True)
         if not self._swept:
             # pieces left by an earlier run of Tuck are never shown again
-            for stale in root.glob("compare-*.mp4"):
+            for stale in root.glob("compare-*.*"):
                 stale.unlink(missing_ok=True)
             for folder in root.glob(".*"):
                 shutil.rmtree(folder, ignore_errors=True)
             self._swept = True
         return root
 
-    def make(self, plan: EncodePlan, at: float, length: float = COMPARE_SECONDS) -> ComparePreview:
+    def _start_progress(self, progress: ComparePreviewProgress | None) -> None:
+        """Call with the lock held. A picture nobody asked for has no other owner."""
+        older, self._progress = self._progress, progress
+        if older is not None and older.still is not None and not older.still_read:
+            older.still.unlink(missing_ok=True)
+
+    def progress(self) -> ComparePreviewProgress | None:
+        """The piece being made or last made. Whoever reads a picture now owns its file."""
+        with self._lock:
+            if self._progress is None:
+                return None
+            self._progress.still_read = self._progress.still is not None
+            return dataclasses.replace(self._progress)
+
+    def make(
+        self, plan: EncodePlan, at: float, length: float = COMPARE_SECONDS, piece: int = 0
+    ) -> ComparePreview:
         total = plan.effective_duration
         start = compare_start(total, at, length)
         window = export_window(plan.effective_segments, start, length)
         if not window:
             raise ValueError("The export has no video here to compare.")
+        generation = 0
+
+        def on_frames(made: int, frames: int) -> None:
+            with self._lock:
+                if self._generation == generation and self._progress is not None:
+                    self._progress.made, self._progress.total = made, frames
+
+        def on_still(path: Path) -> None:
+            with self._lock:
+                if self._generation == generation and self._progress is not None:
+                    self._progress.still = path
+                    return
+            path.unlink(missing_ok=True)
+
         engine: _PieceMaker = (
-            _MotionadePiece() if plan.motionade is not None else self._engine_factory()
+            _MotionadePiece(at - start, on_frames, on_still)
+            if plan.motionade is not None
+            else self._engine_factory()
         )
         with self._lock:
             older, self._engine = self._engine, engine
             self._generation += 1
             generation = self._generation
+            self._start_progress(ComparePreviewProgress(piece))
             output = self._folder() / f"compare-{uuid.uuid4().hex}.mp4"
         if older is not None:
             older.cancel()
@@ -213,6 +287,7 @@ class ComparePreviews:
         with self._lock:
             self._generation += 1
             engine, self._engine = self._engine, None
+            self._start_progress(None)
         if engine is not None:
             engine.cancel()
         return engine is not None

@@ -159,6 +159,7 @@ class BridgeAPI:
         self._compare_previews = ComparePreviews(lambda: self._settings.cache_dir)
         # Compare's piece the page shows, dropped like the GIF preview's
         self._compare_shown: tuple[Path, str] | None = None
+        self._compare_still: tuple[Path, str] | None = None
         self._audio_probe_cache = ProbeCache(lambda path: probe_audio(path))
         self._cut_analysis = CutAnalysisService()
         self._joins = JoinService()
@@ -747,9 +748,12 @@ class BridgeAPI:
             }
         at = request.get("at")
         raw_plan = request.get("plan")
+        piece = request.get("piece", 0)
         try:
             if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e7:
                 raise ValueError("Expected where in the export to start")
+            if type(piece) is not int or piece < 0:
+                raise ValueError("Expected a number for the piece")
             if not isinstance(raw_plan, dict):
                 raise ValueError("Expected the export to compare")
             req = self._parse_plan_request(raw_plan)
@@ -758,7 +762,9 @@ class BridgeAPI:
             profile = self._resolve_profile(req.profile_id)
             if profile is None:
                 raise ValueError(f"Profile not found: {req.profile_id}")
-            preview = self._compare_previews.make(self._build_plan(req, profile), float(at))
+            preview = self._compare_previews.make(
+                self._build_plan(req, profile), float(at), piece=piece
+            )
         except EncodeCancelled:
             return {"ok": False, "code": "cancelled", "error": "Stopped", "_request_id": req_id}
         except PlanValidationError as e:
@@ -780,12 +786,36 @@ class BridgeAPI:
             "height": preview.height,
         }
 
+    def compare_preview_progress(self) -> BridgeResult:
+        """How many of the piece's frames are made, and its first picture once there is one."""
+        progress = self._compare_previews.progress()
+        if progress is None:
+            return {"ok": True, "piece": 0, "made": 0, "total": 0, "still_url": None}
+        still_url: str | None = None
+        older: tuple[Path, str] | None = None
+        if progress.still is not None:
+            with self._gif_lock:
+                if self._compare_still is None or self._compare_still[0] != progress.still:
+                    token = self._media_server.register_file(str(progress.still))
+                    older, self._compare_still = self._compare_still, (progress.still, token)
+                still_url = self._media_server.get_url(self._compare_still[1])
+        self._drop_gif_preview(older)
+        return {
+            "ok": True,
+            "piece": progress.piece,
+            "made": progress.made,
+            "total": progress.total,
+            "still_url": still_url,
+        }
+
     def cancel_compare_preview(self) -> BridgeResult:
         """Stops the piece being made and removes the one shown: Compare is off."""
         cancelled = self._compare_previews.cancel()
         with self._gif_lock:
             shown, self._compare_shown = self._compare_shown, None
+            still, self._compare_still = self._compare_still, None
         self._drop_gif_preview(shown)
+        self._drop_gif_preview(still)
         return {"ok": True, "cancelled": cancelled}
 
     def enqueue_gif(self, request: object) -> BridgeResult:

@@ -5,6 +5,8 @@ export interface ComparePreviewRequest extends JsonObject {
   readonly plan: PlanRequest;
   /** seconds into the export */
   readonly at: number;
+  /** names this piece, so its progress can be told from an earlier one's */
+  readonly piece?: number;
   readonly _request_id?: number;
 }
 
@@ -16,6 +18,15 @@ export interface ComparePreviewPayload extends JsonObject {
   readonly seconds: number;
   readonly width: number;
   readonly height: number;
+}
+
+/** How far Motionade's piece has come while it is made. */
+export interface ComparePreviewProgress extends JsonObject {
+  readonly piece: number;
+  readonly made: number;
+  readonly total: number;
+  /** the made frame at the playhead, once it exists */
+  readonly still_url: string | null;
 }
 
 export interface ComparePreviewCancellation extends JsonObject {
@@ -34,6 +45,12 @@ export function isComparePreviewPayload(value: unknown): value is ComparePreview
   return record(value)
     && typeof value.url === "string"
     && count(value.start) && count(value.seconds) && count(value.width) && count(value.height);
+}
+
+export function isComparePreviewProgress(value: unknown): value is ComparePreviewProgress {
+  return record(value)
+    && count(value.piece) && count(value.made) && count(value.total)
+    && (value.still_url === null || typeof value.still_url === "string");
 }
 
 export function isComparePreviewCancellation(value: unknown): value is ComparePreviewCancellation {

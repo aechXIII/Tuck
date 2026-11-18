@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { isComparePreviewProgress } from "../../src/backend/compare-types.ts";
 import { compareKey, exportTimeAt, pieceTimeAt } from "../../src/features/preview/export-compare.ts";
+
+test("a piece's progress has its counts, and a picture only once there is one", () => {
+  assert.equal(isComparePreviewProgress({ piece: 2, made: 15, total: 180, still_url: null }), true);
+  assert.equal(isComparePreviewProgress({ piece: 2, made: 15, total: 180, still_url: "http://x/y" }), true);
+  assert.equal(isComparePreviewProgress({ piece: 2, made: -1, total: 180, still_url: null }), false);
+  assert.equal(isComparePreviewProgress({ piece: 2, made: 15, total: 180 }), false);
+});
 
 test("Motionade's piece depends on its picture, not on how the export is encoded", () => {
   const motionade = { source: "a.mp4", motionade: { blend: { amount: 1 } }, target_size_bytes: 10, video_encoder: "libx264" };

@@ -9,6 +9,8 @@ const SETTLE_MS = 500;
 // while playing, the piece is put back in step only when it drifts further than this
 const PLAYING_DRIFT = 0.12;
 const PAUSED_DRIFT = 0.02;
+// how often Motionade's frame count is asked for while its piece is made
+const PROGRESS_MS = 200;
 
 interface ExportSegment {
   readonly start: number;
@@ -95,7 +97,18 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   const doc = host.document;
   const button = doc.getElementById("btn-compare") as HTMLButtonElement | null;
   const layer = doc.getElementById("export-compare-video") as HTMLVideoElement | null;
+  const still = doc.getElementById("export-compare-still") as HTMLImageElement | null;
   const stage = doc.getElementById("export-compare-stage");
+  const stageWords = doc.createElement("span");
+  const stageDetail = doc.createElement("small");
+  const stageAction = doc.createElement("button");
+  stageAction.type = "button";
+  stageAction.className = "preview-status-retry";
+  stageDetail.hidden = true;
+  stageAction.hidden = true;
+  stage?.replaceChildren(stageWords, stageDetail, stageAction);
+  let runStageAction: (() => void) | null = null;
+  stageAction.addEventListener("click", () => runStageAction?.());
   const name = doc.getElementById("export-compare-name");
   let shown = false;
   let split = 0.5;
@@ -103,6 +116,9 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   // the piece being made, by its request; a newer request or turning Compare off drops it
   let making = "";
   let ticket = 0;
+  // Stop was pressed: nothing is made again until it is asked for
+  let stopped = false;
+  let stillUrl = "";
   let timer = 0;
   let frame = 0;
   // the request and export time a piece was last asked for while the playhead is outside it
@@ -135,18 +151,42 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   });
 
   function placeClip(): void {
-    if (layer) layer.style.clipPath = lutInset(null, split);
+    const inset = lutInset(null, split);
+    if (layer) layer.style.clipPath = inset;
+    if (still) still.style.clipPath = inset;
   }
 
-  function setStage(text: string, detail = ""): void {
+  // the button stays the same element while the count changes, so a press isn't lost
+  function setStage(text: string, detail = "", action?: { label: string; run: () => void }, counting = false): void {
     if (!stage) return;
-    stage.replaceChildren(text);
-    if (detail) {
-      const small = doc.createElement("small");
-      small.textContent = detail;
-      stage.append(small);
-    }
+    if (stageWords.textContent !== text) stageWords.textContent = text;
+    stageDetail.textContent = detail;
+    stageDetail.hidden = !detail;
+    stageAction.textContent = action?.label ?? "";
+    stageAction.hidden = !action;
+    runStageAction = action?.run ?? null;
+    // a count that changes several times a second isn't read out
+    stage.setAttribute("aria-live", counting ? "off" : "polite");
     stage.hidden = !text;
+  }
+
+  function hideStill(): void {
+    stillUrl = "";
+    if (!still) return;
+    still.hidden = true;
+    still.removeAttribute("src");
+  }
+
+  function showStill(url: string): void {
+    if (!still || url === stillUrl) return;
+    stillUrl = url;
+    still.src = url;
+    void still.decode().then(
+      () => {
+        if (stillUrl === url && shown) still.hidden = false;
+      },
+      () => {},
+    );
   }
 
   function isMotionade(request: PlanRequest | null): boolean {
@@ -177,18 +217,57 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     }
   }
 
+  function stopMaking(): void {
+    ticket++;
+    making = "";
+    stopped = true;
+    waitingFor = "";
+    clearTimeout(timer);
+    timer = 0;
+    dropPiece();
+    void host.client().cancelComparePreview();
+    setStage("Preview stopped", "", { label: "Make preview", run: makeAgain });
+  }
+
+  function makeAgain(): void {
+    stopped = false;
+    waitingFor = "";
+    hideStill();
+    setStage("Making preview");
+  }
+
+  // Motionade's piece takes seconds: its frame at the playhead comes first, then the count
+  async function followFrames(mine: number, verb: string): Promise<void> {
+    const stop = { label: "Stop", run: stopMaking };
+    setStage(`${verb} preview · frame at the playhead`, "", stop);
+    while (mine === ticket && shown) {
+      const result = await host.client().comparePreviewProgress();
+      if (mine !== ticket || !shown) return;
+      if (result.ok && result.value.piece === mine && making) {
+        const { made, total, still_url: url } = result.value;
+        if (url) showStill(url);
+        if (url || made > 0) setStage(`${verb} preview · ${made} of ${total} frames`, "", stop, true);
+      }
+      await new Promise((done) => window.setTimeout(done, PROGRESS_MS));
+      if (!making) return;
+    }
+  }
+
   async function make(request: PlanRequest, key: string, at: number): Promise<void> {
     const mine = ++ticket;
     making = key;
     stageFor = key;
-    setStage("Making preview");
-    const result = await host.client().makeComparePreview({ plan: request, at });
+    hideStill();
+    if (isMotionade(request)) void followFrames(mine, piece ? "Updating" : "Making");
+    else setStage("Making preview");
+    const result = await host.client().makeComparePreview({ plan: request, at, piece: mine });
     if (mine !== ticket || !shown) return;
     making = "";
     if (!result.ok) {
       const code = result.error.code;
       if (code === "CANCELLED") return;
       dropPiece();
+      hideStill();
       if (code === "EXPORT_RUNNING") setStage("After export");
       else setStage("Couldn’t make the preview", result.error.message);
       return;
@@ -234,6 +313,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       timer = 0;
       if (layer.hidden && layer.readyState >= 2) {
         layer.hidden = false;
+        hideStill();
         setStage("");
       }
       if (host.playing()) {
@@ -250,7 +330,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       layer.hidden = true;
       layer.pause();
     }
-    if (at === null || making === key) return;
+    if (at === null || making === key || stopped) return;
     if (stageFor !== key) setStage("");
     // a playing preview carries on, and the piece is made where it stops
     if (!host.playing()) schedule(request, key, at);
@@ -258,6 +338,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
 
   function show(): void {
     shown = true;
+    stopped = false;
     waitingFor = "";
     if (name) name.textContent = label();
     divider.show(split, label());
@@ -267,6 +348,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
 
   function hide(): void {
     shown = false;
+    stopped = false;
     ticket++;
     making = "";
     waitingFor = "";
@@ -277,6 +359,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     divider.hide();
     setStage("");
     dropPiece();
+    hideStill();
     void host.client().cancelComparePreview();
   }
 

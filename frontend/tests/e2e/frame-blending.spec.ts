@@ -68,10 +68,10 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     await expect(page.getByRole("button", {name:"Compress this video", exact:true})).toBeEnabled();
     await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "gaussian");
     await page.getByLabel("Gaussian width", {exact:true}).fill("0.3");
-    await page.getByLabel("Custom weights", {exact:false}).fill("0, 0");
+    await page.locator("#frame-blending-panel").getByLabel("Custom weights", {exact:false}).fill("0, 0");
     await expect(page.locator("#blend-error")).toContainText("positive");
     await expect(page.getByRole("button", {name:"Compress this video", exact:true})).toBeDisabled();
-    await page.getByLabel("Custom weights", {exact:false}).fill("1, 2, 1");
+    await page.locator("#frame-blending-panel").getByLabel("Custom weights", {exact:false}).fill("1, 2, 1");
     await page.getByLabel("Blend in linear light", {exact:true}).check();
     await expect(page.locator("#blend-error")).toBeHidden();
     await page.getByRole("button", {name:"Compress this video", exact:true}).click();
@@ -81,7 +81,7 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     await page.getByRole("button", {name:"Upscale", exact:true}).click();
     await expect(panel).toBeVisible();
     await page.locator("#frame-blending-panel").getByLabel("Blur amount").fill("");
-    await page.getByLabel("Custom weights", {exact:false}).fill("0, 0");
+    await page.locator("#frame-blending-panel").getByLabel("Custom weights", {exact:false}).fill("0, 0");
     await page.getByLabel("Enable frame blending").uncheck();
     await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeVisible();
     await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeDisabled();
