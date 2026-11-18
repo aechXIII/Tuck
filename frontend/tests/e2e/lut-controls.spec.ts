@@ -30,11 +30,11 @@ for (const width of [1240, 960]) {
     await panel.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByLabel("Apply LUT", {exact:true})).toBeHidden();
-    await expect(page.getByLabel("Strength", {exact:true})).toBeHidden();
+    await expect(page.locator("#lut-panel").getByLabel("Strength", {exact:true})).toBeHidden();
     await panel.getByRole("button", {name:"Import",exact:true}).click();
     await expect(page.locator("#lut-current-name")).toHaveText("Warm.cube");
     await expect(page.getByLabel("Apply LUT", {exact:true})).toBeChecked();
-    const strength = page.getByLabel("Strength", {exact:true});
+    const strength = page.locator("#lut-panel").getByLabel("Strength", {exact:true});
     await strength.focus();
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
@@ -93,17 +93,17 @@ test("saved LUT profiles reload and old profiles disable the effect", async ({pa
   await expect(page.getByLabel("Apply LUT",{exact:true})).not.toBeChecked();
   await page.locator("#prof-pick").click();
   await page.locator('#prof-options [data-profile-id="look"]').click();
-  await expect(page.getByLabel("Strength",{exact:true})).toBeEnabled();
+  await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toBeEnabled();
   await expect(page.locator("#lut-current-name")).toHaveText("Saved look");
   await expect(page.locator("#lut-strength-value")).toHaveText("40%");
-  await page.getByLabel("Strength",{exact:true}).fill("55");
+  await page.locator("#lut-panel").getByLabel("Strength",{exact:true}).fill("55");
   await page.getByRole("button",{name:"Save to profile",exact:true}).click();
   const update = await page.evaluate(() => window.__tuckFakeBackendCalls?.find(c=>c.method==="updateProfile")?.args[1]);
   expect(update).toMatchObject({lut:{...lut,strength:.55}});
   await page.locator("#prof-pick").click();
   await page.locator('#prof-options [data-profile-id="old"]').click();
   await expect(page.getByLabel("Apply LUT",{exact:true})).not.toBeChecked();
-  await expect(page.getByLabel("Strength",{exact:true})).toBeDisabled();
+  await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toBeDisabled();
   await expect(page.locator("#lut-current-name")).toHaveText("No LUT selected");
 });
 
@@ -128,7 +128,7 @@ test("blending errors leave the LUT preview enabled and FPS controls stay synchr
   await page.getByRole("button",{name:/^LUT /}).click();
   await page.locator("#lut-options").getByRole("option",{name:"Saved look",exact:true}).click();
   await expect(page.getByLabel("Apply LUT",{exact:true})).toBeChecked();
-  await expect(page.getByLabel("Strength",{exact:true})).toBeEnabled();
+  await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toBeEnabled();
   await page.evaluate(async () => {
     const source = document.createElement("canvas"); source.width=128; source.height=72;
     source.getContext("2d")!.fillRect(0,0,128,72);

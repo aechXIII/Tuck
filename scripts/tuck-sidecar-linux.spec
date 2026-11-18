@@ -24,6 +24,9 @@ if not _entry.is_file():
 
 _hiddenimports = [
     "tuck",
+    # Motionade's worker runs as this executable with --motionade-worker
+    "tuck.motionade.worker",
+    "tuck.motionade.direct_decode",
     "tuck.bridge",
     "tuck.bridge_contract",
     "tuck.bridge_serialization",

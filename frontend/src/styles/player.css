@@ -45,6 +45,10 @@
   color: var(--muted);
   font: 500 calc(13px * var(--text-scale))/1.45 var(--font);
 }
+/* without a note the button keeps the same distance from the title */
+#empty-note[hidden] + #empty-add {
+  margin-top: calc(16px * var(--density-scale));
+}
 /* the Library's Add videos sits in a drawer at small window sizes, so the empty screen offers it too */
 #empty-add {
   display: inline-flex;

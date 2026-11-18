@@ -600,6 +600,31 @@ def _linear_light_luts(transfer: str) -> tuple[str, str]:
     return lut(f"round(maxval*{decode})"), lut(f"256*round(255*clip({encode},0,1))")
 
 
+def _motionade_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]:
+    """Motionade's frames to the export: they are full-range BT.709 YUV, which NUT doesn't tag,
+    and go back to the recording's own range, as every export keeps it."""
+    info = plan.source_info
+    ratio = info.sample_aspect_ratio if info else "1:1"
+    sar = (
+        Fraction(ratio.replace(":", "/"))
+        if ratio not in {"N/A", "0:1", "", "unknown"}
+        else Fraction(1)
+    )
+    if not Fraction(1, 1_000_000) <= sar <= 1_000_000:
+        raise ValueError("Motionade needs a supported positive sample aspect ratio")
+    if info and info.display_rotation in {90, 270}:
+        sar = 1 / sar
+    filters = [
+        "setparams=range=full:colorspace=bt709:color_trc=bt709:color_primaries=bt709",
+        f"setsar={sar.numerator}/{sar.denominator}:max=1000000",
+        *video_filters,
+    ]
+    full = info is not None and (info.color_range == "pc" or info.pixel_format.startswith("yuvj"))
+    if not full:
+        filters += ["scale=out_range=tv", "setparams=range=limited"]
+    return filters
+
+
 def _rgb_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]:
     """RGB pictures to the export: the source's shape, the export's filters, then BT.709 or 601."""
     info = plan.source_info
@@ -992,6 +1017,10 @@ def build_base_cmd(
         combined_source_concat = False
         if positioned and not blending:
             graph_parts.extend(placed_source_video_graph(plan, video_filters, placement_fps))
+        elif prepared_video is not None and plan.motionade is not None:
+            # Motionade's frames are exactly the export's, so no duration cuts them short
+            video_chain = join_video_filters(_motionade_export_filters(plan, video_filters))
+            graph_parts.append(f"[{len(imported_inputs) + 1}:v]{video_chain}[vout]")
         elif prepared_video is not None or streamed_video:
             video_chain = join_video_filters(_rgb_export_filters(plan, video_filters))
             graph_parts.append(f"[{len(imported_inputs) + 1}:v]{video_chain}[vout]")

@@ -5,8 +5,11 @@ import { hiddenParts, launchTask, taskAt, taskIndex, visibleInspectorTab, visibl
 test("hidden parts keep only known names and never hide every task", () => {
   assert.deepEqual([...hiddenParts(["cut", "lut", "unknown", 3, "lut"])], ["cut", "lut"]);
   assert.deepEqual([...hiddenParts(null)], []);
-  const everything = hiddenParts(["compression", "upscale", "cut"]);
+  assert.deepEqual(visibleTasks(hiddenParts(["compression", "upscale", "cut"])), ["motionade"]);
+  const everything = hiddenParts(["compression", "upscale", "cut", "motionade"]);
   assert.deepEqual(visibleTasks(everything), ["compression"]);
+  // without Motionade's engine, hiding the other three still leaves Compress
+  assert.deepEqual(visibleTasks(hiddenParts(["compression", "upscale", "cut"], false)), ["compression"]);
 });
 
 test("a shortcut task wins over the start task, which wins over the last task", () => {

@@ -22,6 +22,8 @@ export interface InspectorExportState extends InspectorAudioState, InspectorEnco
   width?: number;
   height?: number;
   fps?: number;
+  /** Motionade's card names its frame rates in their own row, so the line leaves it out */
+  omitFps?: boolean;
   /** a Quality export's cap in Mbps, named on the detail line so it shows without opening Advanced */
   maxBitrateMbps?: number;
 }
@@ -107,7 +109,7 @@ export function exportSummary(state: InspectorExportState): {
   const height = Math.max(0, Math.round(Number(state.height) || 0));
   const fps = Math.max(0, Number(Number(state.fps || 0).toFixed(3)));
   const upscale = state.workflow === "upscale";
-  const picture = width + "×" + height + " · " + fps + " fps";
+  const picture = state.omitFps ? width + "×" + height : width + "×" + height + " · " + fps + " fps";
   const cap = Number(state.maxBitrateMbps) || 0;
   const bitrate = state.goal === "quality"
     ? cap > 0 ? "max " + Math.round(cap * 10) / 10 + " Mbps" : ""

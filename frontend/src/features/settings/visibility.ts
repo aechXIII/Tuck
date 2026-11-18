@@ -1,7 +1,7 @@
 // which parts of Tuck the user chose to hide, and what opens on launch. Python validates and
 // stores the settings; these helpers only read them defensively for the editor.
 
-export type TaskName = "compression" | "upscale" | "cut";
+export type TaskName = "compression" | "upscale" | "cut" | "motionade";
 export type HideablePart =
   | TaskName
   | "panel_video"
@@ -10,7 +10,7 @@ export type HideablePart =
   | "frame_blending"
   | "lut";
 
-export const TASKS: readonly TaskName[] = ["compression", "upscale", "cut"];
+export const TASKS: readonly TaskName[] = ["compression", "upscale", "cut", "motionade"];
 export const HIDEABLE_PARTS: readonly HideablePart[] = [
   ...TASKS,
   "panel_video",
@@ -24,13 +24,15 @@ export function isTaskName(value: unknown): value is TaskName {
   return typeof value === "string" && (TASKS as readonly string[]).includes(value);
 }
 
-export function hiddenParts(value: unknown): ReadonlySet<HideablePart> {
+// `motionadeAvailable` is false where Motionade's engine isn't present, so its task stays hidden
+export function hiddenParts(value: unknown, motionadeAvailable = true): ReadonlySet<HideablePart> {
   const parts = new Set<HideablePart>();
   if (Array.isArray(value)) {
     for (const item of value) {
       if ((HIDEABLE_PARTS as readonly unknown[]).includes(item)) parts.add(item as HideablePart);
     }
   }
+  if (!motionadeAvailable) parts.add("motionade");
   // a settings file edited by hand can hide every task; Compress comes back so Export works
   if (TASKS.every((task) => parts.has(task))) parts.delete("compression");
   return parts;
@@ -56,12 +58,17 @@ export function launchTask(options: {
   return visible[0] ?? "compression";
 }
 
-export function taskIndex(task: TaskName): 0 | 1 | 2 {
-  return task === "cut" ? 2 : task === "upscale" ? 1 : 0;
+export function taskIndex(task: TaskName): 0 | 1 | 2 | 3 {
+  return task === "motionade" ? 3 : task === "cut" ? 2 : task === "upscale" ? 1 : 0;
 }
 
 export function taskAt(index: number): TaskName {
-  return index === 2 ? "cut" : index === 1 ? "upscale" : "compression";
+  return index === 3 ? "motionade" : index === 2 ? "cut" : index === 1 ? "upscale" : "compression";
+}
+
+/** What the user hid, and Motionade where this build can't run it. */
+export function hiddenFor(settings: object): ReadonlySet<HideablePart> {
+  return hiddenParts(Reflect.get(settings, "hidden_ui"), Reflect.get(settings, "motionade_available") === true);
 }
 
 // This video holds Transform and Audio, so it only goes when both are hidden; "audio" is an

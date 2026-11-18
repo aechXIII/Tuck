@@ -47,7 +47,7 @@ export interface LibraryEncodingHooks {
   // plans the videos that are not selected, so each row can say what it becomes
   planLibrary?: () => void;
   // the export task the Library describes each video for
-  task?: () => "compression" | "upscale" | "cut";
+  task?: () => "compression" | "upscale" | "cut" | "motionade";
   updateActionButtons?: () => void;
   syncFpsToClip?: (forceSourceValue?: boolean) => void;
   syncResolutionToClip?: (forceSourceValue?: boolean) => void;

@@ -42,6 +42,21 @@ test("the start screen says what each task does and follows task switches", asyn
   await expect(page.locator("#empty-note")).toHaveText("It will fit the size you pick, like 20 MB for Discord.");
 });
 
+test("Motionade's start screen has a title and no note", async ({ page }) => {
+  await open(page, fixtureWith({ last_task: "motionade", motionade_available: true }));
+  await expect(page.locator("#empty-title")).toHaveText("Drop a video to smooth it out");
+  await expect(page.locator("#empty-note")).toBeHidden();
+  const gap = await page.evaluate(() => {
+    const title = document.getElementById("empty-title")!.getBoundingClientRect();
+    const add = document.getElementById("empty-add")!.getBoundingClientRect();
+    return add.top - title.bottom;
+  });
+  expect(gap).toBeGreaterThan(10);
+
+  await page.locator("#wf-c").click();
+  await expect(page.locator("#empty-note")).toBeVisible();
+});
+
 test("with no videos the Inspector and timeline say where their controls will be", async ({ page }) => {
   const fixture = fixtureWith();
   fixture.responses.pickFiles = { ok: true, files: [RANKED] };

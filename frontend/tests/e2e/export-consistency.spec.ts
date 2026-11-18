@@ -15,8 +15,8 @@ for (const width of [1240, 960]) {
     if (width === 960) await page.getByRole("button",{name:"Inspector",exact:true}).click();
     await page.locator("#frame-blending-panel > summary").click();
     await page.getByLabel("Enable frame blending",{exact:true}).check();
-    await chooseSelect(page, page.getByLabel("Weighting",{exact:true}), "gaussian");
-    await page.getByText("Advanced settings",{exact:true}).click();
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting",{exact:true}), "gaussian");
+    await page.locator("#frame-blending-panel").getByText("Advanced settings",{exact:true}).click();
     await page.locator("#lut-panel > summary").click();
     await page.locator("#lut-import").click();
     await expect(page.getByRole("switch", {name:"Apply LUT",exact:true})).toBeChecked();

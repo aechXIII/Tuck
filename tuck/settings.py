@@ -144,6 +144,15 @@ def profiles_path() -> Path:
     return _config_dir() / "profiles.json"
 
 
+# Motionade's profiles live in their own file: a Tuck before 0.8.0 reads all of profiles.json or
+# none of it, so one profile it doesn't know would hide every other profile from it
+MOTIONADE_PROFILES_VERSION = 1
+
+
+def motionade_profiles_path() -> Path:
+    return _config_dir() / "motionade-profiles.json"
+
+
 def _dict_without_profiles(d: dict) -> dict:
 
     return {k: v for k, v in d.items() if k != "profiles"}
@@ -163,6 +172,26 @@ def _is_profiles_document(value: object) -> bool:
         and isinstance(value.get("profiles"), list)
         and bool(value["profiles"])
     )
+
+
+def _is_motionade_profiles_document(value: object) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("profiles"), list)
+
+
+def read_motionade_profiles(path: Path) -> list[Profile]:
+    """Motionade's profiles; no file is none yet. A file this version can't read raises."""
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not _is_motionade_profiles_document(data):
+        raise ValueError("Motionade's profile file must hold a list of profiles")
+    version = data.get("version", MOTIONADE_PROFILES_VERSION)
+    if type(version) is not int or version > MOTIONADE_PROFILES_VERSION:
+        raise ValueError("Motionade's profiles come from a newer Tuck")
+    profiles = [Profile.from_dict(entry) for entry in data["profiles"]]
+    if not all(profile.is_motionade for profile in profiles):
+        raise ValueError("Motionade's profile file holds a profile that isn't Motionade's")
+    return profiles
 
 
 def _atomic_write(
@@ -269,6 +298,8 @@ class SettingsManager:
 
         self._settings_snapshot: dict | None = None
         self._profiles_snapshot: list[dict] | None = None
+        # False when Motionade's profile file is from a newer Tuck or damaged
+        self._motionade_readable = True
 
     @property
     def config_dir(self) -> Path:
@@ -337,6 +368,11 @@ class SettingsManager:
             # profiles from another Tuck build are left on disk untouched; only a
             # profile change would overwrite them, so that one is refused up front
             profiles_changed = profiles_to_dicts(self._profiles or []) != self._profiles_snapshot
+            if not self._motionade_readable and self._motionade_changed():
+                raise ProfilesUnreadableError(
+                    "Your saved Motionade profiles come from a newer version of Tuck or are "
+                    "damaged. Motionade profile changes can't be saved here without losing them."
+                )
             if not profiles_readable and profiles_changed:
                 raise ProfilesUnreadableError(
                     "Your saved profiles come from a different version of Tuck or are "
@@ -348,15 +384,33 @@ class SettingsManager:
             _atomic_write(sp, data, backup_validator=_is_settings_document)
 
             if self._profiles is not None and profiles_readable:
+                regular = [p for p in self._profiles if not p.is_motionade]
+                motionade = [p for p in self._profiles if p.is_motionade]
+                # the order the two files are read back in, so the snapshot matches them
+                self._profiles = regular + motionade
                 wrapped = {
                     "version": PROFILE_SCHEMA_VERSION,
-                    "profiles": profiles_to_dicts(self._profiles),
+                    "profiles": profiles_to_dicts(regular),
                 }
                 if self._profile_id_migrations:
                     # an older settings backup still needs these ids after profiles are migrated
                     wrapped["profile_id_migrations"] = self._profile_id_migrations
                 profiles_data = json.dumps(wrapped, indent=2, ensure_ascii=False)
                 _atomic_write(pp, profiles_data, backup_validator=_is_profiles_document)
+                mp = motionade_profiles_path()
+                # a file this version can't read is left exactly as it is
+                if self._motionade_readable and (motionade or mp.exists()):
+                    motionade_data = json.dumps(
+                        {
+                            "version": MOTIONADE_PROFILES_VERSION,
+                            "profiles": profiles_to_dicts(motionade),
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                    _atomic_write(
+                        mp, motionade_data, backup_validator=_is_motionade_profiles_document
+                    )
 
             self._settings_snapshot = _dict_without_profiles(self._settings.to_dict())
             self._profiles_snapshot = profiles_to_dicts(self._profiles or [])
@@ -393,6 +447,16 @@ class SettingsManager:
         disk_profile_dicts: list[dict] = disk_data.get("profiles", [])
         if not isinstance(disk_profile_dicts, list):
             return True
+        try:
+            disk_motionade = read_motionade_profiles(motionade_profiles_path())
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError):
+            # Motionade's file alone is unreadable: the other profiles merge as usual
+            self._motionade_readable = False
+            disk_motionade = []
+        regular_ids = {entry.get("profile_id") for entry in disk_profile_dicts}
+        disk_profile_dicts = disk_profile_dicts + [
+            profile.to_dict() for profile in disk_motionade if profile.profile_id not in regular_ids
+        ]
 
         self._profile_id_migrations = profile_id_migrations(
             disk_profile_dicts, disk_data.get("profile_id_migrations")
@@ -529,22 +593,54 @@ class SettingsManager:
         return defaults
 
     def _load_profiles(self) -> list[Profile]:
+        motionade = self._load_motionade_profiles()
         pp = profiles_path()
         for candidate in (pp, _backup_path(pp)):
             try:
                 if not candidate.exists():
                     continue
                 profiles, replacements = read_profiles_json(candidate)
-                profiles = self._migrate_profiles(profiles)
+                profiles = self._with_motionade(self._migrate_profiles(profiles), motionade)
                 self._profile_id_migrations = replacements
                 self._profiles_snapshot = profiles_to_dicts(profiles)
                 return profiles
             except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError):
                 continue
 
-        defaults = [Profile.from_dict(p.to_dict()) for p in DEFAULT_PROFILES]
+        defaults = self._with_motionade(
+            [Profile.from_dict(p.to_dict()) for p in DEFAULT_PROFILES], motionade
+        )
         self._profiles_snapshot = profiles_to_dicts(defaults)
         return defaults
+
+    def _motionade_changed(self) -> bool:
+        ours = [p.to_dict() for p in self._profiles or [] if p.is_motionade]
+        saved = [entry for entry in self._profiles_snapshot or [] if entry.get("motionade")]
+        return ours != saved
+
+    def _load_motionade_profiles(self) -> list[Profile]:
+        path = motionade_profiles_path()
+        self._motionade_readable = True
+        if not path.exists():
+            return []
+        for candidate in (path, _backup_path(path)):
+            # a missing backup is no stand-in for a file this version can't read
+            if not candidate.exists():
+                continue
+            try:
+                return read_motionade_profiles(candidate)
+            except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError):
+                continue
+        # a file from a newer Tuck stays untouched; a Motionade profile change is refused instead
+        self._motionade_readable = False
+        return []
+
+    @staticmethod
+    def _with_motionade(profiles: list[Profile], motionade: list[Profile]) -> list[Profile]:
+        # Motionade's own file only holds Motionade's, and an id is never used twice
+        regular = [profile for profile in profiles if not profile.is_motionade]
+        taken = {profile.profile_id for profile in regular}
+        return regular + [profile for profile in motionade if profile.profile_id not in taken]
 
     def _migrate_settings(self, data: dict) -> dict:
         replacements = self._profile_id_migrations if data.get("profile_ids_version") != 1 else None

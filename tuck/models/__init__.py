@@ -144,6 +144,7 @@ from .export_preferences import DEFAULT_OUTPUT_SUBFOLDER, OUTPUT_LOCATION_SOURCE
 from .frame_blending import FrameBlending
 from .gif import GifSettings
 from .lut import LutSettings
+from .motionade import MotionadeSettings
 from .progress import EncodeProgress as EncodeProgress
 from .progress import EncodeStage as EncodeStage
 from .transforms import (
@@ -252,7 +253,12 @@ def migrate_profile_ids(
 ) -> dict[str, Any]:
     migrated = dict(data)
     replacements = collisions or {}
-    for key in ("default_profile_id", "last_compress_profile_id", "last_upscale_profile_id"):
+    for key in (
+        "default_profile_id",
+        "last_compress_profile_id",
+        "last_upscale_profile_id",
+        "last_motionade_profile_id",
+    ):
         value = migrated.get(key)
         if isinstance(value, str):
             migrated[key] = replacements.get(value, normalize_profile_id(value))
@@ -889,7 +895,7 @@ def positioned_frame_ranges(segments: list[Segment], fps: float) -> list[tuple[i
 
 class PlanValidationError(ValueError):
     def __init__(
-        self, field: Literal["lut", "frame_blending", "target_size"], message: str
+        self, field: Literal["lut", "frame_blending", "target_size", "motionade"], message: str
     ) -> None:
         super().__init__(message)
         self.field = field
@@ -953,6 +959,8 @@ class PlanRequest:
     # export only this segment (counted from one), as a file of its own
     segment_part: int | None = None
     transform: VideoTransform | None = None
+    # Motionade's stages, for a Motionade export
+    motionade: MotionadeSettings | None = None
 
     def validate(self) -> None:
         if self.resolution_mode is not None and self.resolution_mode not in VALID_RES_MODES:
@@ -1037,6 +1045,13 @@ class PlanRequest:
             raise ValueError("segments cannot be combined with trim_start or trim_end")
         if self.segments is not None:
             validate_segments(self.segments)
+        if self.motionade is not None:
+            if not isinstance(self.motionade, MotionadeSettings):
+                raise ValueError("motionade must be Motionade settings")
+            if self.workflow is not None and self.workflow != WORKFLOW_COMPRESSION:
+                raise ValueError("Motionade exports with Compress's size and quality")
+            if self.frame_blending is not None and self.frame_blending.enabled:
+                raise ValueError("Motionade blends frames in its own Frame blending stage")
         if self.segment_part is not None:
             if isinstance(self.segment_part, bool) or not isinstance(self.segment_part, int):
                 raise ValueError("segment_part must be a whole number")
@@ -1197,6 +1212,8 @@ class EncodePlan:
     warnings: list[str] = field(default_factory=list)
     # set for Save as GIF: the picture of this plan is written as a GIF with these settings
     gif: GifSettings | None = None
+    # set for a Motionade export: its stages make the pictures the encoder gets
+    motionade: MotionadeSettings | None = None
 
     @property
     def effective_segments(self) -> list[Segment]:
@@ -1279,6 +1296,7 @@ class EncodePlan:
             d["source_info"] = dataclasses.asdict(self.source_info)
         else:
             d["source_info"] = None
+        d["motionade"] = self.motionade.to_dict() if self.motionade is not None else None
         return d
 
     @classmethod
@@ -1293,6 +1311,7 @@ class EncodePlan:
         source_audio_tracks_data = data.pop("source_audio_tracks", None)
         audio_tracks_data = data.pop("audio_tracks", None)
         gif_data = data.pop("gif", None)
+        motionade_data = data.pop("motionade", None)
         for field_name, default in [
             ("resolution_mode", RES_MODE_SOURCE),
             ("fps_mode", FPS_MODE_SOURCE),
@@ -1317,6 +1336,8 @@ class EncodePlan:
         plan = cls(**{k: v for k, v in data.items() if k in _fields_for(cls)})
         if gif_data is not None:
             plan.gif = GifSettings.from_dict(gif_data)
+        if motionade_data is not None:
+            plan.motionade = MotionadeSettings.from_dict(motionade_data)
         if transform_data is not None:
             if not isinstance(transform_data, dict):
                 raise ValueError("transform must be an object or null")
@@ -1428,6 +1449,8 @@ class Profile:
     keyframe_seconds: float = 0.0
 
     transform_intent: ProfileTransformIntent | None = None
+    # set for a Motionade profile, which is saved in its own file so an older Tuck never reads it
+    motionade: MotionadeSettings | None = None
 
     profile_id: str | None = None
     schema_version: int = PROFILE_SCHEMA_VERSION
@@ -1453,6 +1476,13 @@ class Profile:
             self.transform_intent, ProfileTransformIntent
         ):
             raise ValueError("transform_intent must be a ProfileTransformIntent or None")
+        if self.motionade is not None:
+            if not isinstance(self.motionade, MotionadeSettings):
+                raise ValueError("motionade must be Motionade settings or None")
+            if self.workflow != WORKFLOW_COMPRESSION:
+                raise ValueError("Motionade exports with Compress's size and quality")
+            if self.frame_blending.enabled:
+                raise ValueError("Motionade blends frames in its own Frame blending stage")
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -1498,7 +1528,13 @@ class Profile:
             data["keyframe_seconds"] = self.keyframe_seconds
         if self.transform_intent is not None:
             data["transform_intent"] = self.transform_intent.to_dict()
+        if self.motionade is not None:
+            data["motionade"] = self.motionade.to_dict()
         return data
+
+    @property
+    def is_motionade(self) -> bool:
+        return self.motionade is not None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Profile:
@@ -1583,6 +1619,11 @@ class Profile:
                 if transform_data is not None
                 else None
             ),
+            motionade=(
+                MotionadeSettings.from_dict(merged["motionade"])
+                if merged.get("motionade") is not None
+                else None
+            ),
             profile_id=merged.get("profile_id") or None,
             schema_version=merged.get("schema_version", PROFILE_SCHEMA_VERSION),
         )
@@ -1632,6 +1673,7 @@ class AppSettings:
     last_task: str = WORKFLOW_COMPRESSION
     last_compress_profile_id: str = ""
     last_upscale_profile_id: str = ""
+    last_motionade_profile_id: str = ""
     left_sidebar_width: int = 240
     timeline_height: int = 0
     inspector_start_panel: str = "export"
@@ -1888,6 +1930,7 @@ _PROFILE_KNOWN = frozenset(
         "ten_bit",
         "keyframe_seconds",
         "transform_intent",
+        "motionade",
     }
 )
 

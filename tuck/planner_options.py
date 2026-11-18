@@ -27,6 +27,7 @@ from .models.encoding_policy import (
     validate_tune_for_encoder,
 )
 from .models.export_preferences import NAME_TAKEN_REPLACE, output_targets
+from .models.motionade import MotionadeSettings
 
 
 class OutputOptions(TypedDict):
@@ -92,6 +93,8 @@ class PlanOptions:
     bitrate_cap: int
     ten_bit: bool
     keyframe_seconds: float
+    # set for a Motionade export: its stages run before the encoder
+    motionade: MotionadeSettings | None = None
 
 
 def resolve_plan_options(profile: Profile, request: PlanRequest | None) -> PlanOptions:
@@ -239,4 +242,9 @@ def resolve_plan_options(profile: Profile, request: PlanRequest | None) -> PlanO
         bitrate_cap=bitrate_cap,
         ten_bit=ten_bit,
         keyframe_seconds=float(keyframe_seconds),
+        motionade=(
+            request.motionade
+            if request is not None and request.motionade is not None
+            else profile.motionade
+        ),
     )

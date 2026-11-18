@@ -1,4 +1,4 @@
-export type StartTask = "compression" | "upscale" | "cut";
+export type StartTask = "compression" | "upscale" | "cut" | "motionade";
 
 export interface StartScreenCopy {
   readonly title: string;
@@ -17,6 +17,10 @@ const TASK_COPY: Readonly<Record<StartTask, StartScreenCopy>> = {
   cut: {
     title: "Drop a video to cut it",
     note: "Cuts keep the original quality.",
+  },
+  motionade: {
+    title: "Drop a video to smooth it out",
+    note: "",
   },
 };
 
@@ -44,6 +48,8 @@ export function createStartScreen(deps: StartScreenDeps) {
     const note = doc.getElementById("empty-note");
     if (title && title.textContent !== copy.title) title.textContent = copy.title;
     if (note && note.textContent !== copy.note) note.textContent = copy.note;
+    // a task without a note leaves no empty line under the title
+    if (note) note.hidden = copy.note === "";
   }
 
   return {

@@ -50,14 +50,14 @@ for (const width of [1240, 960]) {
     releaseTable();
     await expect(apply).toBeChecked();
     await expect(page.locator("#lut-error")).toBeHidden();
-    await page.getByLabel("Strength",{exact:true}).fill("40");
+    await page.locator("#lut-panel").getByLabel("Strength",{exact:true}).fill("40");
     await expect(page.locator("#lut-summary")).toHaveText("40%");
     await apply.focus();
     await page.keyboard.press("Space");
     await expect(page.locator("#lut-summary")).toHaveText("Off");
     await expect(picker).toHaveText("Warm evening light.cube");
-    await expect(page.getByLabel("Strength",{exact:true})).toHaveValue("40");
-    await expect(page.getByLabel("Strength",{exact:true})).toBeDisabled();
+    await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toHaveValue("40");
+    await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toBeDisabled();
     await expect(page.locator("#lut-apply-help")).toHaveText("Off in preview and export.");
     await panel.screenshot({path:testInfo.outputPath(`off-${width}.png`)});
     await page.keyboard.press("Space");
@@ -66,7 +66,7 @@ for (const width of [1240, 960]) {
     await picker.click();
     await page.getByRole("option",{name:"Warm evening light.cube",exact:true}).click();
     await expect(apply).toBeChecked();
-    await expect(page.getByLabel("Strength",{exact:true})).toHaveValue("40");
+    await expect(page.locator("#lut-panel").getByLabel("Strength",{exact:true})).toHaveValue("40");
     await picker.click();
     const remove = page.getByRole("button",{name:"Remove LUT",exact:true});
     await remove.focus();

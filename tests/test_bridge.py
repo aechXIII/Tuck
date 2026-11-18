@@ -2256,8 +2256,8 @@ class TestBridgeInterfacePreferences:
             (["lut", None], "hidden_ui must only list interface part names"),
             (["timeline"], "hidden_ui has an unknown interface part: timeline"),
             (
-                ["compression", "cut", "upscale"],
-                "Keep at least one of Compress, Upscale, or Lossless cut visible.",
+                ["compression", "cut", "upscale", "motionade"],
+                "Keep at least one of Compress, Upscale, Lossless cut or Motionade visible.",
             ),
         ],
     )
@@ -2274,7 +2274,7 @@ class TestBridgeInterfacePreferences:
 
         assert api.save_settings({"start_task": start_task}) == {
             "ok": False,
-            "error": "start_task must be last, compression, upscale, or cut",
+            "error": "start_task must be last, compression, upscale, cut or motionade",
         }
         assert api.get_settings()["start_task"] == "last"
 

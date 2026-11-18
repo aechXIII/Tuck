@@ -23,7 +23,7 @@ const options = (changes: Partial<ProfileMenuOptions> = {}): ProfileMenuOptions 
   tasks: ["compression", "upscale"],
   pinned: [],
   hidden: [],
-  inUse: { compression: "discord", upscale: "" },
+  inUse: { compression: "discord", upscale: "", motionade: "" },
   ...changes,
 });
 
@@ -45,7 +45,7 @@ test("each group keeps pinned profiles first and hidden ones out, except the one
   const groups = profileMenuGroups(profiles, options({
     pinned: ["1440", "secret"],
     hidden: ["email", "4k", "discord"],
-    inUse: { compression: "discord", upscale: "4k" },
+    inUse: { compression: "discord", upscale: "4k", motionade: "" },
   }));
   assert.deepEqual(shape(groups), [
     ["compression", false, ["secret", "discord"]],

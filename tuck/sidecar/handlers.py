@@ -88,7 +88,7 @@ def _normalize_result(request: Request, value: object) -> Response:
                     message = "The backend could not complete the request."
                 field = value.get("field")
                 details: dict[str, JsonValue] = {"method": request.method}
-                if field in ("lut", "frame_blending", "target_size", "cut", "join"):
+                if field in ("lut", "frame_blending", "target_size", "motionade", "cut", "join"):
                     details["field"] = field
                 if field == "cut" and isinstance(value.get("_request_id"), int):
                     details["_request_id"] = value["_request_id"]

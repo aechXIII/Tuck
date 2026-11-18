@@ -1059,6 +1059,13 @@
                       <button type="button" id="enc-place" class="enc-chip" data-action-click="encoding-chip" data-chip="place">CPU</button>
                     </div>
                   </div>
+                  <!-- Motionade's frame rates, in fixed columns so the card keeps one height -->
+                  <div id="motionade-rates" class="m-rates" role="group" aria-label="Frame rates" hidden>
+                    <div><span>Recorded</span><b id="m-rate-recorded"></b></div>
+                    <div><span>Made</span><b id="m-rate-made"></b></div>
+                    <div><span>Pre-blend</span><b id="m-rate-pre"></b></div>
+                    <div><span>Out</span><b id="m-rate-out"></b></div>
+                  </div>
                 </div>
                 <ul id="export-plan-warnings" class="plan-warnings" aria-label="Export notes" hidden></ul>
               </div>
@@ -1078,6 +1085,7 @@
                   </div>
                   <div class="video-control-group">
                     <label for="export-fps-select">Frame rate</label>
+                    <span id="motionade-fps-note" class="m-set-by" hidden>Set by Frame blending</span>
                     <div class="video-fps-controls">
                       <select id="export-fps-select" data-action-change="encoding-frame-rate-facade"></select>
                       <label id="video-custom-fps" class="video-fps-value" hidden><input type="number" id="fps-slider" step="any" min="0.1" value="30" data-action-input="encoding-frame-rate" aria-label="Target frame rate" required /><span>fps</span></label>
@@ -1098,6 +1106,70 @@
                   <input type="hidden" id="fps-val" value="30" />
                 </div>
               </details>
+              <div id="motionade-panels" hidden>
+              <details class="adjust-panel m-stage" id="m-dedup-panel" data-stage="dedup">
+                <summary><span class="m-stage-name">Deduplication</span><span class="m-stage-sum" id="m-dedup-sum"></span><button type="button" class="m-stage-act" id="m-dedup-act" data-stage-act="dedup">Turn on</button></summary>
+                <div class="adjust-panel-body"><div class="m-fields" id="m-dedup-fields">
+                  <div class="export-setting-line"><label><button type="button" class="m-term" data-help="dedup-mode" aria-haspopup="dialog" aria-expanded="false">Mode</button></label><div class="m-cells" role="radiogroup" aria-label="Mode"><button type="button" role="radio" class="m-cell" data-dedup-mode="auto" aria-checked="true">Auto</button><button type="button" role="radio" class="m-cell" data-dedup-mode="custom" aria-checked="false">Custom</button></div></div>
+                  <div class="export-setting-line"><label for="m-dedup-threshold"><button type="button" class="m-term" data-help="dedup-threshold" aria-haspopup="dialog" aria-expanded="false">Threshold</button></label><input type="number" id="m-dedup-threshold" min="0" max="1" step="any" value="0.001" /></div>
+                </div></div>
+              </details>
+              <details class="adjust-panel m-stage" id="m-interp-panel" data-stage="interp">
+                <summary><span class="m-stage-name">Interpolation</span><span class="m-stage-sum" id="m-interp-sum"></span><button type="button" class="m-stage-act" id="m-interp-act" data-stage-act="interp">Turn on</button></summary>
+                <div class="adjust-panel-body"><div class="m-fields" id="m-interp-fields">
+                  <div class="export-setting-line"><label for="m-method"><button type="button" class="m-term" data-help="method" aria-haspopup="dialog" aria-expanded="false">Method</button></label><select id="m-method"><option value="svp">SVP</option></select></div>
+                  <div class="export-setting-line"><label for="m-fps"><button type="button" class="m-term" data-help="fps" aria-haspopup="dialog" aria-expanded="false">Interpolated fps</button></label><input type="number" id="m-fps" min="1" max="7200" step="1" value="1200" /></div>
+                  <fieldset class="m-fields" id="m-interp-rows">
+                  <div class="export-setting-line"><label for="m-speed"><button type="button" class="m-term" data-help="speed" aria-haspopup="dialog" aria-expanded="false">Speed</button></label><select id="m-speed"><option value="medium">Medium (most careful)</option><option value="fast">Fast</option><option value="faster">Faster</option><option value="fastest">Fastest</option></select></div>
+                  <div class="export-setting-line"><label for="m-tuning"><button type="button" class="m-term" data-help="tuning" aria-haspopup="dialog" aria-expanded="false">Tuning</button></label><select id="m-tuning"><option value="weak">Weak</option><option value="smooth">Smooth</option><option value="film">Film</option><option value="animation">Animation</option></select></div>
+                  <label class="toggle-row export-toggle" for="m-gpu"><span><button type="button" class="m-term" data-help="gpu" aria-haspopup="dialog" aria-expanded="false">Use the graphics card</button></span><input type="checkbox" role="switch" id="m-gpu" /><span class="toggle-track" aria-hidden="true"></span></label>
+                  <div class="m-subhead" role="heading" aria-level="4">Motion search</div>
+                  <div class="export-setting-line"><label for="m-block"><button type="button" class="m-term" data-help="block" aria-haspopup="dialog" aria-expanded="false">Block size</button></label><select id="m-block"><option value="">Set by Speed</option><option value="8">8</option><option value="16">16</option><option value="32">32</option></select></div>
+                  <label class="toggle-row export-toggle" for="m-half"><span><button type="button" class="m-term" data-help="half" aria-haspopup="dialog" aria-expanded="false">Half-size analysis</button></span><input type="checkbox" role="switch" id="m-half" /><span class="toggle-track" aria-hidden="true"></span></label>
+                  <div class="m-subhead" role="heading" aria-level="4">New frames</div>
+                  <div class="export-setting-line"><label for="m-algorithm"><button type="button" class="m-term" data-help="algorithm" aria-haspopup="dialog" aria-expanded="false">Algorithm</button></label><select id="m-algorithm"><option value="">Set by Tuning</option><option value="1">1 Fastest</option><option value="2">2 Sharp</option><option value="11">11 Simple Lite</option><option value="13">13 Standard</option><option value="21">21 Simple</option><option value="23">23 Complicated</option></select></div>
+                  <div class="export-setting-line"><label for="m-mask-area"><button type="button" class="m-term" data-help="mask" aria-haspopup="dialog" aria-expanded="false">Mask area</button></label><input type="number" id="m-mask-area" min="0" max="1000" step="1" /></div>
+                  <label class="toggle-row export-toggle" for="m-scene"><span><button type="button" class="m-term" data-help="scene" aria-haspopup="dialog" aria-expanded="false">Blend at scene changes</button></span><input type="checkbox" role="switch" id="m-scene" /><span class="toggle-track" aria-hidden="true"></span></label>
+                  </fieldset>
+                  <details class="blend-advanced" id="m-expert"><summary>Expert</summary><div class="m-fields">
+                  <label class="toggle-row export-toggle" for="m-manual"><span><button type="button" class="m-term" data-help="manual" aria-haspopup="dialog" aria-expanded="false">Use manual SVP strings</button></span><input type="checkbox" role="switch" id="m-manual" /><span class="toggle-track" aria-hidden="true"></span></label>
+                    <fieldset class="m-fields" id="m-strings" disabled>
+                  <div class="export-setting-line"><label for="m-super"><button type="button" class="m-term" data-help="super" aria-haspopup="dialog" aria-expanded="false">Super</button></label><input type="text" id="m-super" class="m-text" autocomplete="off" spellcheck="false" /></div>
+                  <div class="export-setting-line"><label for="m-vectors"><button type="button" class="m-term" data-help="vectors" aria-haspopup="dialog" aria-expanded="false">Vectors</button></label><input type="text" id="m-vectors" class="m-text" autocomplete="off" spellcheck="false" /></div>
+                  <div class="export-setting-line"><label for="m-smooth"><button type="button" class="m-term" data-help="smooth" aria-haspopup="dialog" aria-expanded="false">Smooth</button></label><input type="text" id="m-smooth" class="m-text" autocomplete="off" spellcheck="false" /></div>
+                    </fieldset>
+                  </div></details>
+                </div></div>
+              </details>
+              <details class="adjust-panel m-stage" id="m-preblend-panel" data-stage="preblend">
+                <summary><span class="m-stage-name">Pre-blend</span><span class="m-stage-sum" id="m-preblend-sum"></span><button type="button" class="m-stage-act" id="m-preblend-act" data-stage-act="preblend">Turn on</button></summary>
+                <div class="adjust-panel-body"><div class="m-fields" id="m-preblend-fields">
+                  <div class="export-setting-line"><label for="m-pre-fps"><button type="button" class="m-term" data-help="pre-fps" aria-haspopup="dialog" aria-expanded="false">Blend to (fps)</button></label><input type="number" id="m-pre-fps" min="1" max="7200" step="1" value="900" /></div>
+                  <div class="export-setting-line"><label for="m-pre-frames"><button type="button" class="m-term" data-help="pre-frames" aria-haspopup="dialog" aria-expanded="false">Frames per blend</button></label><input type="number" id="m-pre-frames" min="1" max="31" step="2" value="9" /></div>
+                  <div class="export-setting-line"><label for="m-pre-weighting"><button type="button" class="m-term" data-help="pre-curve" aria-haspopup="dialog" aria-expanded="false">Weighting</button></label><select id="m-pre-weighting"><option value="equal">Equal</option><option value="gaussian">Gaussian</option></select></div>
+                </div></div>
+              </details>
+              <details class="adjust-panel m-stage" id="m-blend-panel" data-stage="blend">
+                <summary><span class="m-stage-name">Frame blending</span><span class="m-stage-sum" id="m-blend-sum"></span><button type="button" class="m-stage-act" id="m-blend-act" data-stage-act="blend">Turn on</button></summary>
+                <div class="adjust-panel-body"><div class="m-fields" id="m-blend-fields">
+                  <div class="export-setting-line"><label for="m-blend-rate"><button type="button" class="m-term" data-help="blend-rate" aria-haspopup="dialog" aria-expanded="false">Output frame rate</button></label><select id="m-blend-rate"><option value="">Source</option><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="144">144 fps</option><option value="240">240 fps</option></select></div>
+                  <div class="export-setting-line"><label for="m-blend-amount"><button type="button" class="m-term" data-help="blend-amount" aria-haspopup="dialog" aria-expanded="false">Blur amount</button></label><input type="number" id="m-blend-amount" min="0" max="4" step="0.01" value="1" /></div>
+                  <div class="export-setting-line"><label for="m-blend-weighting"><button type="button" class="m-term" data-help="blend-curve" aria-haspopup="dialog" aria-expanded="false">Weighting</button></label><select id="m-blend-weighting"><option value="equal">Equal</option><option value="vegas">Vegas</option><option value="gaussian">Gaussian</option><option value="triangular">Triangular</option><option value="ascending">Ascending</option><option value="descending">Descending</option></select></div>
+                  <figure class="blend-preview"><svg id="m-blend-chart" viewBox="0 0 256 48" preserveAspectRatio="none" role="img" aria-label="Weight preview, earlier to later"></svg><figcaption><span>Earlier</span><span>Weight preview</span><span>Later</span></figcaption></figure>
+                  <details class="blend-advanced" id="m-blend-advanced"><summary>Advanced settings</summary><div class="m-fields">
+                  <div class="export-setting-line"><label for="m-blend-weights"><button type="button" class="m-term" data-help="weights" aria-haspopup="dialog" aria-expanded="false">Custom weights</button></label><input type="text" id="m-blend-weights" placeholder="e.g. 1, 2, 3, 2, 1" autocomplete="off" spellcheck="false" /></div>
+                  </div></details>
+                </div></div>
+              </details>
+              <details class="adjust-panel m-stage" id="m-sharpen-panel" data-stage="sharpen">
+                <summary><span class="m-stage-name">Sharpening</span><span class="m-stage-sum" id="m-sharpen-sum"></span><button type="button" class="m-stage-act" id="m-sharpen-act" data-stage-act="sharpen">Turn on</button></summary>
+                <div class="adjust-panel-body"><div class="m-fields" id="m-sharpen-fields">
+                  <div class="export-setting-line"><label for="m-sharpen-strength"><button type="button" class="m-term" data-help="strength" aria-haspopup="dialog" aria-expanded="false">Strength</button></label><input type="number" id="m-sharpen-strength" min="0" max="1" step="0.05" value="0.35" /></div>
+                </div></div>
+              </details>
+                <p id="m-error" class="blend-error" role="alert" hidden></p>
+                <div id="m-help" class="m-help" popover="auto" role="dialog" aria-labelledby="m-help-title"><p class="m-help-title" id="m-help-title"></p><p id="m-help-text"></p><p class="m-help-note" id="m-help-note"></p></div>
+              </div>
               <details class="adjust-panel" id="frame-blending-panel">
                 <summary><span>Frame blending</span><span id="blend-summary">Off</span></summary>
                 <div class="adjust-panel-body blend-body">
@@ -1763,6 +1835,20 @@
         >
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.2" cy="12" r="2.2"></circle><circle cx="11.8" cy="12" r="2.2"></circle><path d="M5.6 10.3 11.5 2"></path><path d="M10.4 10.3 4.5 2"></path></svg>
           <span data-label="Lossless cut">Lossless cut</span>
+        </button>
+        <button
+          type="button"
+          class="task-tab"
+          id="wf-m"
+          data-action-click="encoding-workflow"
+          data-action-value="3"
+          data-shortcut-commands="task.motionade"
+          data-shortcut-label="Motionade"
+          aria-pressed="false"
+          hidden
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="11.2" cy="8" r="3.3"></circle><path d="M7.9 4.7a3.3 3.3 0 0 0 0 6.6" stroke-opacity=".65"></path><path d="M4.6 5.3a2.7 2.7 0 0 0 0 5.4" stroke-opacity=".4"></path></svg>
+          <span data-label="Motionade">Motionade</span>
         </button>
       </div>
       <div class="task-bar-side end">

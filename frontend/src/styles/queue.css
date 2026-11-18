@@ -41,7 +41,7 @@
 
 /* equal slots let the thumb find the active task from its index alone, whatever the window width */
 #task-wf {
-  --slots: 3;
+  --slots: 4;
   --slot: 0;
   --chosen-weight: 650;
   position: relative;
@@ -57,14 +57,21 @@
      measures from the same edge as the tabs */
   box-shadow: inset 0 0 0 1px var(--hair-2);
 }
-#task-wf:has(> .user-hidden) {
+/* a tab is gone when the user hid its task, or when this build has no Motionade */
+#task-wf:has(> .task-tab:is(.user-hidden, [hidden])) {
+  --slots: 3;
+}
+#task-wf:has(> .task-tab:is(.user-hidden, [hidden]) ~ .task-tab:is(.user-hidden, [hidden])) {
   --slots: 2;
 }
-#task-wf:has(> .task-tab:not(.user-hidden) ~ .task-tab.on) {
+#task-wf:has(> .task-tab:not(.user-hidden, [hidden]) ~ .task-tab.on) {
   --slot: 1;
 }
-#task-wf:has(> .task-tab:not(.user-hidden) ~ .task-tab:not(.user-hidden) ~ .task-tab.on) {
+#task-wf:has(> .task-tab:not(.user-hidden, [hidden]) ~ .task-tab:not(.user-hidden, [hidden]) ~ .task-tab.on) {
   --slot: 2;
+}
+#task-wf:has(> .task-tab:not(.user-hidden, [hidden]) ~ .task-tab:not(.user-hidden, [hidden]) ~ .task-tab:not(.user-hidden, [hidden]) ~ .task-tab.on) {
+  --slot: 3;
 }
 #task-wf::before {
   content: "";

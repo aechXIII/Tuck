@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -76,6 +77,7 @@ def plan(
     compression_suffix: str = "_tucked_{size}",
     upscale_suffix: str = "_upscaled_{width}x{height}",
     source_info: VideoInfo | None = None,
+    motionade_suffix: str = "_motionade",
     audio_source_durations: dict[str, float] | None = None,
     output_subfolder: str = "",
     keep_file_dates: bool = False,
@@ -114,6 +116,13 @@ def plan(
 
     if not math.isfinite(info.duration) or info.duration <= 0:
         raise ValueError(f"Duration is zero or negative: {info.duration:.2f}s")
+    motionade = options.motionade
+    motionade_fps = 0.0
+    if motionade is not None:
+        check_motionade_source(info, workflow)
+        # Frame blending sets the file's rate, or it keeps the recording's
+        rate = motionade.blend.rate
+        motionade_fps = rate.fps if rate is not None else info.decision_fps
     # Compress's Quality goal: the encoder spends what each picture needs, as Upscale does
     by_quality = workflow == WORKFLOW_COMPRESSION and rc_method in QUALITY_RC_METHODS
 
@@ -258,7 +267,13 @@ def plan(
         raise ValueError("Resolution scaling resulted in zero dimension")
 
     if output is None:
-        suffix_template = upscale_suffix if workflow == WORKFLOW_UPSCALE else compression_suffix
+        suffix_template = (
+            motionade_suffix
+            if motionade is not None
+            else upscale_suffix
+            if workflow == WORKFLOW_UPSCALE
+            else compression_suffix
+        )
         size_mb = int(target_size / (1024 * 1024))
         size_str = f"{size_mb}MB" if size_mb else ""
         if by_quality:
@@ -269,6 +284,7 @@ def plan(
             suffix_template.replace("{size}", size_str)
             .replace("{width}", str(target_w))
             .replace("{height}", str(target_h))
+            .replace("{fps}", f"{motionade_fps:.2f}".rstrip("0").rstrip("."))
         )
         out_parent = export_directory(source, output_dir, output_subfolder)
         part = f"_S{segment_part}" if segment_part is not None else ""
@@ -282,7 +298,11 @@ def plan(
     if not replace_existing:
         output = resolve_output_collision(output, respect_reservation=False)
 
-    target_fps, apply_fps = resolve_frame_rate(fps_mode, info, profile, request)
+    if motionade is not None:
+        # Motionade makes its frames, so its rate can go above the recording's
+        target_fps, apply_fps = motionade_fps, False
+    else:
+        target_fps, apply_fps = resolve_frame_rate(fps_mode, info, profile, request)
 
     from .lut import snapshot_lut
 
@@ -297,6 +317,9 @@ def plan(
         if request and request.frame_blending is not None
         else profile.frame_blending
     )
+    if motionade is not None:
+        # Motionade's own Frame blending stage does the blending
+        blending = FrameBlending()
     if blending.enabled:
         from .encoding.frame_blending import validate_blending_source
 
@@ -490,6 +513,7 @@ def plan(
         trim_end=float(segments[0].end) if len(segments) == 1 else 0.0,
         segments=segments,
         segment_part=segment_part,
+        motionade=motionade,
         transform=transform,
         keep_file_dates=keep_file_dates,
         replace_existing=replace_existing,
@@ -597,6 +621,46 @@ def ensure_output_differs_from_source(output: Path, source: Path) -> None:
             same = False
     if same:
         raise ValueError("Output path must differ from source path")
+
+
+# the largest 8-bit SDR picture Motionade's engine was tested with
+MOTIONADE_LARGEST = (4096, 2160)
+
+
+def check_motionade_source(info: VideoInfo, workflow: str) -> None:
+    """Refuses what Motionade can't take, with what to do instead, rather than converting it."""
+    if workflow != WORKFLOW_COMPRESSION:
+        raise PlanValidationError(
+            "motionade", "Motionade exports with Compress's size and quality."
+        )
+    if info.is_hdr:
+        raise PlanValidationError(
+            "motionade", "Motionade works with SDR recordings, and this one is HDR."
+        )
+    if is_high_bit_depth(info.pixel_format):
+        raise PlanValidationError(
+            "motionade", "Motionade works with 8-bit recordings, and this one has more bits."
+        )
+    longest, shortest = MOTIONADE_LARGEST
+    if max(info.width, info.height) > longest or min(info.width, info.height) > shortest:
+        raise PlanValidationError(
+            "motionade",
+            f"Motionade works with recordings up to {longest} x {shortest}. "
+            "Lower the resolution first, or use Compress.",
+        )
+
+
+def is_high_bit_depth(pixel_format: str) -> bool:
+    """Whether the pixel format holds more than 8 bits a sample: a depth after the planes
+    (yuv420p10le, gbrp12le, gray10le), the packed P010 kind, or 16 bits a channel (rgb48le)."""
+    return bool(
+        _DEEP_FORMAT.search(pixel_format)
+        or pixel_format.startswith(("p01", "p21", "p41", "y210", "y212", "xv30", "v30x"))
+        or pixel_format.startswith(("rgb48", "bgr48", "rgba64", "bgra64", "x2rgb", "x2bgr"))
+    )
+
+
+_DEEP_FORMAT = re.compile(r"(?:p|gray|ya)(?:9|10|12|14|16)(?:le|be)?$")
 
 
 def resolve_frame_rate(

@@ -1,6 +1,6 @@
 import { pickerProfiles, type ProfileListEntry } from "./profile-list.ts";
 
-export type ProfileTask = "compression" | "upscale";
+export type ProfileTask = "compression" | "upscale" | "motionade";
 
 export interface ProfileMenuGroup<T> {
   readonly task: ProfileTask;
@@ -22,21 +22,25 @@ export interface ProfileMenuOptions {
 export const PROFILE_TASK_LABELS: Readonly<Record<ProfileTask, string>> = {
   compression: "Compress",
   upscale: "Upscale",
+  motionade: "Motionade",
 };
 
 export function profileTask(profile: ProfileListEntry): ProfileTask {
+  // a Motionade profile is a Compress profile with Motionade's settings
+  if (profile.motionade !== undefined && profile.motionade !== null) return "motionade";
   return profile.workflow === "upscale" ? "upscale" : "compression";
 }
 
 /**
- * The profile menu's groups: the current task first, then the other task when it is shown.
+ * The profile menu's groups: the current task first, then the other tasks that are shown.
  * The current task's group is always there, even when empty, so the menu can say so.
  */
 export function profileMenuGroups<T extends ProfileListEntry>(
   profiles: readonly T[],
   options: ProfileMenuOptions,
 ): ProfileMenuGroup<T>[] {
-  const order: ProfileTask[] = options.current === "upscale" ? ["upscale", "compression"] : ["compression", "upscale"];
+  const others: ProfileTask[] = ["compression", "upscale", "motionade"];
+  const order: ProfileTask[] = [options.current, ...others.filter((task) => task !== options.current)];
   const groups: ProfileMenuGroup<T>[] = [];
   for (const task of order) {
     const switches = task !== options.current;

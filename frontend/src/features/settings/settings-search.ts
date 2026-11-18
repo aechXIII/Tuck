@@ -73,6 +73,7 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
   { id: "task-compression", page: "tools", label: "Compress", keywords: "task show hide" },
   { id: "task-upscale", page: "tools", label: "Upscale", keywords: "task show hide" },
   { id: "task-cut", page: "tools", label: "Lossless cut", keywords: "task show hide trim" },
+  { id: "task-motionade", page: "tools", label: "Motionade", keywords: "task show hide motion blur interpolation frames" },
   { id: "panel-video", page: "tools", label: "Transform panel", keywords: "crop rotate flip resize show hide" },
   { id: "panel-audio", page: "tools", label: "Audio panel", keywords: "volume show hide" },
   { id: "audio-editing", page: "tools", label: "Audio editing", keywords: "tracks music show hide" },

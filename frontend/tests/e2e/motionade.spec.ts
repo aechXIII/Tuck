@@ -1,0 +1,163 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { healthyBackendFixture, installFakeBackend } from "../fixtures/fake-backend";
+
+const VIDEO = "C:\\videos\\Replay.mp4";
+
+async function open(page: Page, available = true): Promise<void> {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: available };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
+  fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator(".tl-segment")).toHaveCount(1);
+}
+
+const plans = (page: Page): Promise<Array<Record<string, unknown>>> =>
+  page.evaluate(() =>
+    (window.__tuckFakeBackendCalls ?? [])
+      .filter((call) => call.method === "createPlan")
+      .map((call) => call.args[0] as Record<string, unknown>),
+  );
+
+async function chooseMotionade(page: Page): Promise<void> {
+  await page.locator("#wf-m").click();
+  const exportTab = page.locator("#insp-tab-export");
+  if ((await exportTab.getAttribute("aria-pressed")) !== "true") await exportTab.click();
+  await expect(page.locator("#motionade-panels")).toBeVisible();
+}
+
+test("a build without Motionade's engine has no Motionade task", async ({ page }) => {
+  await open(page, false);
+  await expect(page.locator("#wf-m")).toBeHidden();
+  await expect(page.locator("#wf-c")).toBeVisible();
+});
+
+test("Motionade is a fourth task with its own stages, frame rates and words", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#btn-one")).toHaveText("Export this video");
+  // Compress's own Frame blending gives way to Motionade's
+  await expect(page.locator("#frame-blending-panel")).toBeHidden();
+  await expect(page.locator("#motionade-fps-note")).toHaveText("Set by Frame blending");
+  await expect(page.locator("#motionade-rates")).toContainText("Recorded60 fps");
+  await expect(page.locator("#m-rate-made")).toHaveText("1200 fps");
+  await expect(page.locator("#m-rate-pre")).toHaveText("Off");
+  await expect(page.locator("#m-rate-out")).toHaveText("60 fps");
+  await expect(page.locator("#export-summary-detail")).not.toContainText("fps");
+
+  await expect.poll(async () => (await plans(page)).some((plan) => plan["motionade"])).toBe(true);
+  const plan = (await plans(page)).filter((entry) => entry["motionade"]).at(-1)!;
+  expect(plan).not.toHaveProperty("frame_blending");
+  expect(plan["motionade"]).toMatchObject({
+    interpolation: { enabled: true, fps: 1200, speed: "medium", tuning: "weak" },
+    pre_blend: { enabled: false },
+    blend: { enabled: true, amount: 1 },
+  });
+});
+
+test("header words turn a stage on and off, and a change to an off stage turns it on", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  const act = page.locator("#m-preblend-act");
+  await expect(act).toHaveText("Turn on");
+
+  await act.click();
+  await expect(page.locator("#m-preblend-panel")).toHaveAttribute("open", "");
+  await expect(act).toHaveText("Turn off");
+  await expect(page.locator("#m-rate-pre")).toHaveText("900 fps");
+
+  await act.click();
+  await expect(page.locator("#m-rate-pre")).toHaveText("Off");
+  // the rows are dimmed, not locked: changing one wakes the stage
+  await page.locator("#m-pre-frames").fill("5");
+  await expect(act).toHaveText("Turn off");
+  await expect.poll(async () => {
+    const last = (await plans(page)).at(-1)?.["motionade"] as { pre_blend?: { enabled: boolean; frames: number } } | undefined;
+    return last?.pre_blend;
+  }).toEqual({ enabled: true, fps: 900, frames: 5, weighting: "gaussian" });
+});
+
+test("a setting's name opens its help", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  await page.locator("#m-interp-panel > summary .m-stage-name").click();
+
+  await page.locator('#m-interp-panel [data-help="gpu"]').click();
+
+  await expect(page.locator("#m-help")).toBeVisible();
+  await expect(page.locator("#m-help-title")).toHaveText("Use the graphics card");
+  // the name sits in the switch's label, which it must not flip
+  await expect(page.locator("#m-gpu")).toBeChecked();
+});
+
+test("a setting's help closes on Esc, a second click or a scroll, never by moving away", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  await page.locator("#m-interp-panel > summary .m-stage-name").click();
+  const term = page.locator('#m-interp-panel [data-help="gpu"]');
+  const help = page.locator("#m-help");
+
+  await term.click();
+  await page.mouse.move(5, 5);
+  await expect(help).toBeVisible();
+  await expect(term).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await expect(term).toHaveAttribute("aria-expanded", "false");
+
+  await term.click();
+  await expect(help).toBeVisible();
+  await term.click();
+  await expect(help).toBeHidden();
+
+  await term.click();
+  await expect(help).toBeVisible();
+  // placed once under its name, it would float away from it
+  await page.locator("#motionade-panels").evaluate((panels) => {
+    let box: Element | null = panels;
+    while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+    box?.dispatchEvent(new Event("scroll"));
+  });
+  await expect(help).toBeHidden();
+});
+
+test("opening straight into Motionade with no profile of its own exports with Compress's encoding", async ({ page }) => {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.responses.getSettings = {
+    ...(fixture.responses.getSettings as object),
+    motionade_available: true,
+    last_task: "motionade",
+    last_compress_profile_id: "small",
+    profiles: [
+      { profile_id: "other", name: "Other", workflow: "compression", video_encoder: "libx264", preset: "fast", target_size_bytes: 50 * 1024 * 1024 },
+      { profile_id: "small", name: "Small", workflow: "compression", video_encoder: "libx264", preset: "slow", target_size_bytes: 20 * 1024 * 1024 },
+    ],
+  };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
+  fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+
+  await expect.poll(async () => (await plans(page)).some((plan) => plan["motionade"])).toBe(true);
+  expect((await plans(page)).filter((plan) => plan["motionade"]).at(-1)).toMatchObject({
+    preset: "slow",
+    video_encoder: "libx264",
+    target_size_bytes: 20 * 1024 * 1024,
+  });
+});
+
+test("the 4 key chooses Motionade", async ({ page }) => {
+  await open(page);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("4");
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+});

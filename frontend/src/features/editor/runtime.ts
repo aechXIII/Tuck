@@ -69,7 +69,7 @@ import {
 import { createEditorSession, type EditorSession } from "./session.ts";
 import type { EditorClip } from "./types.ts";
 import type { Segment } from "../../types/foundation.ts";
-import { hiddenParts } from "../settings/visibility.ts";
+import { hiddenFor } from "../settings/visibility.ts";
 import { applyAppearance, createInterfaceSizer } from "../appearance/appearance.ts";
 import { createSessionFiles } from "../library/session-files.ts";
 import { createStartScreen } from "../library/start-screen.ts";
@@ -80,7 +80,7 @@ interface LaunchData {
   readonly files?: readonly unknown[];
   readonly sendto?: unknown;
   // the Export task a Send To shortcut asked for
-  readonly task?: "compression" | "upscale" | "cut" | null;
+  readonly task?: "compression" | "upscale" | "cut" | "motionade" | null;
 }
 
 export interface EditorRuntime {
@@ -768,7 +768,7 @@ export function installEditorRuntime(
     syncSelects: () => selects.sync(windowRef.document),
     reloadEditorSettings: async (preserveExportSettings = false) => {
       await encoding.loadSettings(preserveExportSettings);
-      panels.applyVisibility(hiddenParts(session.appSettings.hidden_ui));
+      panels.applyVisibility(hiddenFor(session.appSettings));
       applyPreferences();
       sessionFiles.sync(library.orderedClipKeys());
       library.noticeMissingTools();
@@ -1179,9 +1179,12 @@ export function installEditorRuntime(
       execute: () => void encoding.compressOne(),
     });
     // a task hidden in Settings has no tab and no shortcut
-    for (const [command, id, index] of [["task.compress", "wf-c", 0], ["task.upscale", "wf-u", 1], ["task.cut", "wf-l", 2]] as const) {
+    for (const [command, id, index] of [["task.compress", "wf-c", 0], ["task.upscale", "wf-u", 1], ["task.cut", "wf-l", 2], ["task.motionade", "wf-m", 3]] as const) {
       shortcuts.registerAction(command, {
-        enabled: () => !byId(id)?.classList.contains("user-hidden"),
+        enabled: () => {
+          const tab = byId(id);
+          return !!tab && !tab.hidden && !tab.classList.contains("user-hidden");
+        },
         execute: () => encoding.setWf(index),
       });
     }
@@ -1268,7 +1271,7 @@ export function installEditorRuntime(
     try {
       await encoding.loadSettings();
       setShortcutOverrides(session.appSettings.shortcut_overrides);
-      panels.applyVisibility(hiddenParts(session.appSettings.hidden_ui));
+      panels.applyVisibility(hiddenFor(session.appSettings));
       encoding.openTask(launch.task, true);
       timeline.setSnap(session.appSettings.timeline_snap !== false);
       timeline.setKeyframes(session.appSettings.timeline_keyframes !== false);

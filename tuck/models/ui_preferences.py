@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from .export_preferences import NAME_TAKEN_CHOICES
 
-EXPORT_TASKS: tuple[str, ...] = ("compression", "upscale", "cut")
+EXPORT_TASKS: tuple[str, ...] = ("compression", "upscale", "cut", "motionade")
 
 # order here is the stored order, so saved lists stay stable across edits
 HIDDEN_UI_PARTS: tuple[str, ...] = (
@@ -20,7 +20,9 @@ HIDDEN_UI_PARTS: tuple[str, ...] = (
 START_TASK_LAST = "last"
 START_TASKS: tuple[str, ...] = (START_TASK_LAST, *EXPORT_TASKS)
 
-ALL_TASKS_HIDDEN_ERROR = "Keep at least one of Compress, Upscale, or Lossless cut visible."
+ALL_TASKS_HIDDEN_ERROR = (
+    "Keep at least one of Compress, Upscale, Lossless cut or Motionade visible."
+)
 
 
 def normalize_hidden_ui(value: object) -> list[str]:
@@ -43,7 +45,7 @@ def normalize_hidden_ui(value: object) -> list[str]:
 
 def normalize_start_task(value: object) -> str:
     if not isinstance(value, str) or value not in START_TASKS:
-        raise ValueError("start_task must be last, compression, upscale, or cut")
+        raise ValueError("start_task must be last, compression, upscale, cut or motionade")
     return value
 
 

@@ -34,6 +34,7 @@ from .models.encoding_policy import (
 )
 from .models.frame_blending import FrameBlending
 from .models.lut import LutSettings
+from .models.motionade import MotionadeSettings
 
 # the one list of files Tuck offers and serves as video or audio: the desktop shell's file
 # pickers (src-tauri/src/commands/native.rs) and the page's drop routing
@@ -204,6 +205,29 @@ def _parse_mute_ranges(raw: dict[str, Any], field: str) -> list[MuteRange] | Non
     return list(parse_mute_ranges(raw[field]))
 
 
+MASK_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".bmp"})
+
+
+def _parse_motionade(
+    raw: dict[str, Any], validate_path_fn: Callable[[str], str]
+) -> MotionadeSettings | None:
+    value = raw.get("motionade")
+    if value is None:
+        return None
+    try:
+        motionade = MotionadeSettings.from_dict(value)
+    except (ValueError, TypeError) as exc:
+        raise PlanValidationError("motionade", str(exc)) from exc
+    image = motionade.masking.mask_image
+    if not image:
+        return motionade
+    # the page names the mask picture; it is checked like any other file it sends
+    if Path(image).suffix.lower() not in MASK_IMAGE_EXTENSIONS:
+        raise PlanValidationError("motionade", "Choose a PNG, JPEG or BMP picture for the mask.")
+    masking = replace(motionade.masking, mask_image=validate_path_fn(image))
+    return replace(motionade, masking=masking)
+
+
 def parse_plan_request(
     raw: dict[str, Any],
     validate_path_fn: Callable[[str], str],
@@ -223,6 +247,7 @@ def parse_plan_request(
         )
     except ValueError as exc:
         raise PlanValidationError("frame_blending", str(exc)) from exc
+    motionade = _parse_motionade(raw, validate_path_fn)
     req = PlanRequest(
         source=source,
         profile_id=_opt_str(raw, "profile_id") or "",
@@ -266,6 +291,7 @@ def parse_plan_request(
         segments=_parse_segments(raw),
         segment_part=_opt_int(raw, "segment_part"),
         transform=_parse_transform(raw),
+        motionade=motionade,
     )
     req.validate()
     if req.video_encoder is not None:

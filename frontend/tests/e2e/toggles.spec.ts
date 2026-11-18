@@ -9,7 +9,7 @@ for (const width of [1240, 960]) {
     await page.goto("/");
     if (width === 960) await page.getByRole("button", { name: "Inspector", exact: true }).click();
     await page.locator("#frame-blending-panel > summary").click();
-    await page.getByText("Advanced settings", { exact: true }).click();
+    await page.locator("#frame-blending-panel").getByText("Advanced settings", { exact: true }).click();
     const blend = page.getByRole("switch", { name: "Enable frame blending", exact: true });
     const linear = page.getByRole("switch", { name: "Blend in linear light", exact: true });
     await expect(linear).toBeDisabled();

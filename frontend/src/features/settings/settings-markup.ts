@@ -10,6 +10,8 @@ const ICONS = {
   compress: svg('<path d="M6.5 2v4.5H2"></path><path d="M6.5 6.5 2 2"></path><path d="M9.5 14V9.5H14"></path><path d="M9.5 9.5 14 14"></path>', "0 0 16 16"),
   upscale: svg('<path d="M2 6.5V2h4.5"></path><path d="M2 2l4.5 4.5"></path><path d="M14 9.5V14H9.5"></path><path d="M14 14 9.5 9.5"></path>', "0 0 16 16"),
   cut: svg('<circle cx="4.2" cy="12" r="2.2"></circle><circle cx="11.8" cy="12" r="2.2"></circle><path d="M5.6 10.3 11.5 2"></path><path d="M10.4 10.3 4.5 2"></path>', "0 0 16 16"),
+  // Motionade's Echoes: a ball with two fading outlines behind it
+  echoes: svg('<circle cx="11.2" cy="8" r="3.3"></circle><path d="M7.9 4.7a3.3 3.3 0 0 0 0 6.6" stroke-opacity=".65"></path><path d="M4.6 5.3a2.7 2.7 0 0 0 0 5.4" stroke-opacity=".4"></path>', "0 0 16 16"),
   folder: svg('<path d="M3 7.5V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9.5a2 2 0 0 0-2-2h-7l-2-2.5H5a2 2 0 0 0-2 2.5Z"></path>'),
   refresh: svg('<path d="M19 12a7 7 0 1 1-2.1-5"></path><path d="M19 4.5v4h-4"></path>'),
   plus: svg('<path d="M12 5.5v13M5.5 12h13"></path>'),

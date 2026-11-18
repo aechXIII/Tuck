@@ -80,6 +80,8 @@ def profile_ui_dict(
         "custom_fps": profile.custom_fps,
         "lut": profile.lut.to_dict(),
         "frame_blending": profile.frame_blending.to_dict(),
+        # a Motionade profile carries its stages; the others have none
+        "motionade": profile.motionade.to_dict() if profile.motionade is not None else None,
         "rate_control": profile.rate_control,
         "explicit_bitrate_kbps": (
             round(profile.explicit_bitrate / 1000) if profile.explicit_bitrate else 0
@@ -119,6 +121,21 @@ def _legacy_trim_value(
     return None if segments else 0.0
 
 
+def _motionade_preview(plan: EncodePlan) -> dict[str, Any] | None:
+    """What Speed and Tuning set, and the strings they make, so the panel names them."""
+    if plan.motionade is None:
+        return None
+    from fractions import Fraction
+
+    from .motionade.strings import made_strings, set_by
+
+    interpolation = plan.motionade.interpolation
+    return {
+        "set_by": set_by(interpolation),
+        "strings": made_strings(interpolation, Fraction(interpolation.fps)),
+    }
+
+
 def plan_preview_dict(plan: EncodePlan) -> dict[str, Any]:
     source_info = plan.source_info
     geometry = (
@@ -131,6 +148,7 @@ def plan_preview_dict(plan: EncodePlan) -> dict[str, Any]:
         "source": plan.source,
         "output": plan.output,
         "profile_id": plan.profile_id,
+        "motionade": _motionade_preview(plan),
         "target_width": plan.target_width,
         "target_height": plan.target_height,
         "target_fps": round(plan.target_fps, 2),

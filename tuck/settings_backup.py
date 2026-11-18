@@ -38,6 +38,7 @@ _SESSION_KEYS = frozenset(
         "last_task",
         "last_compress_profile_id",
         "last_upscale_profile_id",
+        "last_motionade_profile_id",
     }
 )
 # paths that may not exist on another computer; a restore skips them instead of failing

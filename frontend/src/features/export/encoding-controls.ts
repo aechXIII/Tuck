@@ -1,5 +1,6 @@
 import { installLutControls } from "./lut-controls.ts";
 import { installFrameBlending } from "./frame-blending.ts";
+import { installMotionade, motionadeFrom, type MotionadePreview } from "./motionade.ts";
 import { installCutControls } from "./cut-controls.ts";
 import { createCutState } from "./cut-state.ts";
 import type { CutPlanPreview } from "../../backend/cutting-types.ts";
@@ -10,7 +11,7 @@ import { isProbeReady, probeSummary } from "../../state/probe.ts";
 import * as InspectorUi from "../panels/inspector-ui.ts";
 import { cropForAspect, isFullCrop, type CropTransform } from "../transform/crop-geometry.ts";
 import { SegmentEditing } from "../timeline/segments.ts";
-import { hiddenParts, launchTask, taskAt, taskIndex, visibleTasks } from "../settings/visibility.ts";
+import { hiddenFor, launchTask, taskAt, taskIndex, visibleTasks } from "../settings/visibility.ts";
 import { legacyBackendResult } from "../editor/backend-compat.ts";
 import { closeMod, confirmToast, showMod, toast } from "../editor/toast.ts";
 import { lowSpaceOf, lowSpaceQuestion } from "./space-check.ts";
@@ -127,7 +128,7 @@ export interface EncodingControlsApi {
   reqPreview: () => Promise<void>;
   // plans the other videos so each Library row can say what it becomes
   planLibrary: () => Promise<void>;
-  task: () => "compression" | "upscale" | "cut";
+  task: () => "compression" | "upscale" | "cut" | "motionade";
   reqPreviewAndDirty: () => void;
   buildRequest: (source: string) => Record<string, unknown>;
   /** what the native player's mix is compiled from: the request this video's export would send */
@@ -205,6 +206,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   let encodingWf = 0;
   let lastComp = "";
   let lastUpscale = "";
+  let lastMotionade = "";
   let previewRequestId = 0;
   let previewSettingsKey = "";
   let profileSnapshot = "";
@@ -256,6 +258,17 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     updateActionButtons();
   });
 
+  const motionade = installMotionade({
+    document,
+    changed: () => {
+      updateDirty();
+      reqPreviewAndDirty();
+    },
+    recordedFps: () => {
+      const clip = session.selPath ? session.clips[session.selPath] : null;
+      return num(clip?.probeData?.fps) || 0;
+    },
+  });
   const cutting = installCutControls({
     session,client,request: cutRequest,
     selectSegment: deps.selectCutSegment,moveStarts: deps.moveCutStarts,
@@ -277,19 +290,36 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     return (wf === 2 ? encodingWf : wf) === 1 ? "upscale" : "compression";
   }
 
+  // the task whose profiles are in use: Lossless cut keeps the one before it
+  function profileTaskNow(): ProfileTask {
+    const task = wf === 2 ? encodingWf : wf;
+    return task === 3 ? "motionade" : task === 1 ? "upscale" : "compression";
+  }
+
+  function remember(task: ProfileTask, pid: string): void {
+    if (task === "motionade") lastMotionade = pid;
+    else if (task === "upscale") lastUpscale = pid;
+    else lastComp = pid;
+  }
+
+  function lastProfileFor(task: ProfileTask): string {
+    return task === "motionade" ? lastMotionade : task === "upscale" ? lastUpscale : lastComp;
+  }
+
   function setWf(idx: number): void {
-    if (wf === idx || ![0,1,2].includes(idx)) return;
+    if (wf === idx || ![0,1,2,3].includes(idx)) return;
     const previous = wf;
     if (idx === 2) encodingWf = wf;
     document.body.classList.toggle("task-cut",idx === 2);
     session.wf = idx;
     if (idx === 2 || previous === 2 && idx === encodingWf) {
       wf = idx;
-      for (const [index,id] of ["wf-c","wf-u","wf-l"].entries()) {
+      for (const [index,id] of ["wf-c","wf-u","wf-l","wf-m"].entries()) {
         el(id).classList.toggle("on",idx === index);
         el(id).setAttribute("aria-pressed",String(idx === index));
       }
       cutting.setActive(idx === 2);
+      motionade.setActive(idx === 3);
       updateActionButtons();
       deps.renderClips?.();
       if (idx !== 2) void reqPreview();
@@ -298,21 +328,15 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     }
     cutting.setActive(false);
     const curPid = select("prof-sel").value;
-    if (curPid) {
-      if (wf === 0 || wf === 2 && encodingWf === 0) lastComp = curPid;
-      else lastUpscale = curPid;
-    }
+    if (curPid) remember(profileTaskNow(), curPid);
     wf = idx;
     encodingWf = idx;
-    el("wf-l").classList.remove("on");
-    el("wf-l").setAttribute("aria-pressed","false");
-    const c = el("wf-c");
-    const u = el("wf-u");
+    for (const [index,id] of ["wf-c","wf-u","wf-l","wf-m"].entries()) {
+      el(id).classList.toggle("on",idx === index);
+      el(id).setAttribute("aria-pressed",String(idx === index));
+    }
+    motionade.setActive(idx === 3);
     const up = idx === 1;
-    c.classList.toggle("on", !up);
-    c.setAttribute("aria-pressed", String(!up));
-    u.classList.toggle("on", up);
-    u.setAttribute("aria-pressed", String(up));
     el("sz-grp").classList.toggle("hid", up);
     input("two-pass").disabled = up;
     el("two-pass-wrap").classList.toggle("hid", up);
@@ -346,9 +370,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       open_output_folder_after_queue: !!settings.open_output_folder_after_queue,
       compression_suffix: settings.compression_suffix,
       upscale_suffix: settings.upscale_suffix,
-      last_task: wf === 2 ? "cut" : workflowName(),
+      last_task: wf === 2 ? "cut" : wf === 3 ? "motionade" : workflowName(),
       last_compress_profile_id: lastComp,
       last_upscale_profile_id: lastUpscale,
+      last_motionade_profile_id: lastMotionade,
       left_sidebar_width: 220,
     };
     const r = await legacyBackendResult(client().saveSettings(data as never));
@@ -408,7 +433,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const one = el<HTMLButtonElement>("btn-one");
     const all = el<HTMLButtonElement>("btn-all");
     // the settings are shared; this button acts on the selected video only
-    let label = up ? "Upscale this video" : "Compress this video";
+    let label = up ? "Upscale this video" : wf === 3 ? "Export this video" : "Compress this video";
     const sizeMessage = paintSizeProblem();
     one.disabled = !selReady || !blending.valid() || !lut.valid() || !videoSettingsValid() || !!sizeMessage;
     // the button is off because of the size, and says so to assistive tech
@@ -416,7 +441,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     else one.removeAttribute("aria-describedby");
     const alreadyQueued = readiness.ready.filter((path) => isQueueActive(session.clips[path]?._queueState)).length;
     const exported = readiness.ready.length + readiness.loading.length - alreadyQueued;
-    all.textContent = (up ? "Upscale all" : "Compress all") + (exported ? ` (${exported})` : "");
+    all.textContent = (up ? "Upscale all" : wf === 3 ? "Export all" : "Compress all") + (exported ? ` (${exported})` : "");
     all.disabled = !allReady || !blending.valid() || !lut.valid() || !videoSettingsValid();
     all.classList.toggle("upscale-batch", up);
     const selected = session.selPath ? session.clips[session.selPath] : null;
@@ -448,7 +473,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const readiness = exportReadiness(paths);
     const ready = readiness.ready.length > 0 && !readiness.loading.length;
     return {
-      label: wf === 1 ? "Upscale" : "Compress",
+      label: wf === 1 ? "Upscale" : wf === 3 ? "Export" : "Compress",
       disabled: !ready || enqueueBusyShown || !blending.valid() || !lut.valid() || !videoSettingsValid(),
     };
   }
@@ -472,6 +497,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       width: planned ? num(plan.target_width) : Number(input("res-w").value),
       height: planned ? num(plan.target_height) : Number(input("res-h").value),
       fps: Number(input("fps-val").value),
+      omitFps: wf === 3,
       videoEncoder,
       audioBitrateKbps: Number(audioBitrateKbps),
       audioEnabled: keepAudio || Number(audioBitrateKbps) > 0,
@@ -485,6 +511,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     }
     paintGoal();
     paintEncoderChips();
+    if (wf === 3) motionade.paintRates();
     el("export-summary-detail").textContent = summary.detail;
     el("export-audio-summary").textContent = InspectorUi.audioSummary({
       audioEnabled: keepAudio || Number(audioBitrateKbps) > 0,
@@ -632,8 +659,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       lastUpscale =
         typeof s.last_upscale_profile_id === "string" ? s.last_upscale_profile_id : "";
     if (s.last_task === "upscale" && !lastUpscale) lastUpscale = def;
+    if (!lastMotionade)
+      lastMotionade = typeof s.last_motionade_profile_id === "string" ? s.last_motionade_profile_id : "";
     updateEncoderOptions();
-    const hidden = hiddenParts(s.hidden_ui);
+    const hidden = hiddenFor(s);
     const task = taskIndex(launchTask({start:"last", last:s.last_task, hidden}));
     if (task === 2 && wf !== 2) refilter();
     if (task !== wf) setWf(task);
@@ -643,10 +672,12 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function applyTaskVisibility(): void {
-    const visible = visibleTasks(hiddenParts(appSettings().hidden_ui));
-    for (const [index, id] of ["wf-c", "wf-u", "wf-l"].entries()) {
+    const visible = visibleTasks(hiddenFor(appSettings()));
+    for (const [index, id] of ["wf-c", "wf-u", "wf-l", "wf-m"].entries()) {
       el(id).classList.toggle("user-hidden", !visible.includes(taskAt(index)));
     }
+    // a build without Motionade's engine never shows its task
+    el("wf-m").hidden = !visible.includes("motionade") && appSettings().motionade_available !== true;
     // one task left needs no picker
     el("task-wf").classList.toggle("user-hidden", visible.length < 2);
     const first = visible[0];
@@ -655,14 +686,14 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   // a hidden effect stays visible while it is on, so a profile never applies it unseen
   function applySectionVisibility(): void {
-    const hidden = hiddenParts(appSettings().hidden_ui);
+    const hidden = hiddenFor(appSettings());
     el("frame-blending-panel").classList.toggle("user-hidden", hidden.has("frame_blending") && !blending.read().enabled);
     el("lut-panel").classList.toggle("user-hidden", hidden.has("lut") && !lut.read().enabled);
   }
 
   function openTask(launch: unknown, atStart: boolean): void {
     const s = appSettings();
-    const task = launchTask({launch, start:atStart ? s.start_task : "last", last:taskAt(wf), hidden:hiddenParts(s.hidden_ui)});
+    const task = launchTask({launch, start:atStart ? s.start_task : "last", last:taskAt(wf), hidden:hiddenFor(s)});
     setWf(taskIndex(task));
     if (atStart) {
       // resolve the thumb at the starting task first, so only later switches slide
@@ -674,12 +705,11 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function refilter(preserveExportSettings = false): void {
     if (wf === 2) { cutting.refresh(); return; }
-    const up = wf === 1;
-    const targetWf = up ? "upscale" : "compression";
-    const lastId = up ? lastUpscale : lastComp;
+    const task = profileTaskNow();
+    const lastId = lastProfileFor(task);
     const s = appSettings();
     const matching = pickerProfiles(
-      profiles().filter((p) => (p.workflow || "compression") === targetWf),
+      profiles().filter((p) => profileTask(p) === task),
       idList(s.pinned_profile_ids),
       idList(s.hidden_profile_ids),
       lastId ?? "",
@@ -688,6 +718,14 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const previousId = sel.value;
     sel.replaceChildren();
     if (!matching.length) {
+      // Motionade has no profiles until one is saved. Coming from Compress the form is already
+      // filled in; opening straight into Motionade it takes Compress's last encoding settings
+      if (task === "motionade" && !select("preset-sel").value) {
+        const compress = profiles().filter((p) => profileTask(p) === "compression");
+        const base = compress.find((p) => p.profile_id === lastComp) ?? compress[0];
+        if (base) applyProfile(false, base);
+        else updatePresetOptions();
+      }
       renderProfileCard();
       updateActionButtons();
       return;
@@ -709,10 +747,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function onProfileChange(): void {
     const pid = select("prof-sel").value;
-    if (pid) {
-      if (wf === 0) lastComp = pid;
-      else lastUpscale = pid;
-    }
+    if (pid) remember(profileTaskNow(), pid);
     applyProfile();
     void reqPreview();
     void persistSession();
@@ -770,13 +805,13 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   // applies the chosen profile, or the given settings in its place
   function applyProfile(forceTransform?: boolean, settings?: ProfileRecord): void {
     const pid = select("prof-sel").value;
-    if (!pid) return;
     const p = settings ?? profiles().find((profile) => profile.profile_id === pid);
     if (!p) return;
     for (const path of Object.keys(session.clips)) {
       applyProfileTransformToClip(p, session.clips[path], !!forceTransform);
     }
     blending.apply(p.frame_blending);
+    if (profileTask(p) === "motionade") motionade.apply(motionadeFrom(p.motionade));
     lut.apply(p.lut);
     applySectionVisibility();
     showSize(Math.round((num(p.target_size_bytes) || 0) / (1024 * 1024)));
@@ -784,7 +819,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const resolutionMode =
       p.resolution_mode === "custom" || p.resolution_mode === "short_side" ? p.resolution_mode : "source";
     input("res-mode").value = resolutionMode;
-    input("use-source-res").checked = wf === 0 && resolutionMode === "source";
+    input("use-source-res").checked = (wf === 0 || wf === 3) && resolutionMode === "source";
     input("res-short").value = String(num(p.short_side) || 1080);
     input("res-w").value = String(num(p.custom_width) || num(p.max_width) || 1920);
     input("res-h").value = String(num(p.custom_height) || num(p.max_height) || 1080);
@@ -814,7 +849,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     if (!select("enc-sel").value) select("enc-sel").selectedIndex = 0;
     // a quality method on a Compress profile is its Quality goal, kept for that encoder
     const method = String(p.rate_control_method);
-    const quality = wf === 0 && (method === "crf" || method === "cq" || method === "cqp");
+    const quality = (wf === 0 || wf === 3) && (method === "crf" || method === "cq" || method === "cqp");
     goal = quality ? "quality" : "size";
     if (quality) {
       qualityLevels.set(
@@ -1394,7 +1429,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function gateTwoPass(): void {
     const can = twoPassEligible(workflowName(), select("enc-sel").value);
-    const quality = wf === 0 && goal === "quality";
+    const quality = (wf === 0 || wf === 3) && goal === "quality";
     input("two-pass").disabled = !can || quality;
     el("two-pass-note").textContent = quality
       ? "Two-pass is used only with Size."
@@ -1462,14 +1497,25 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       }
       audioPayload = deps.audioRequestPayload(clip);
     }
-    return buildPlanRequest(form, {
+    return withMotionade(buildPlanRequest(form, {
       source,
       ...(requestId !== undefined ? { requestId } : {}),
       segments,
       transform,
       audioPayload,
       ...(platformCapabilities ? { platformCapabilities } : {}),
-    });
+    }));
+  }
+
+  function record(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  // a Motionade export is a Compress export with Motionade's stages, which blend for it
+  function withMotionade(request: Record<string, unknown>): Record<string, unknown> {
+    if (wf !== 3) return request;
+    const { frame_blending: _blending, ...rest } = request;
+    return { ...rest, motionade: motionade.read() };
   }
 
   // shown under Target size while it applies to the selected video; returns the message shown
@@ -1522,7 +1568,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       delete clip._previewRequestId;
       return;
     }
-    const settingsKey = JSON.stringify(buildPlanRequest(readForm(), { source: "" }));
+    const settingsKey = JSON.stringify(withMotionade(buildPlanRequest(readForm(), { source: "" })));
     if (settingsKey !== previewSettingsKey) {
       // export controls apply to every video, including plans still being calculated
       for (const video of Object.values(session.clips)) {
@@ -1548,9 +1594,11 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
         const field = r.details?.field;
         lut.setBackendError(field === "lut" ? message : "");
         blending.setBackendError(field === "frame_blending" ? message : "");
+        motionade.setBackendError(field === "motionade" ? message : "");
         setSizeProblem(path, field === "target_size" ? message : "");
         const generalError = el("export-plan-error");
-        generalError.textContent = field === "lut" || field === "frame_blending" || field === "target_size" ? "" : message;
+        generalError.textContent =
+          field === "lut" || field === "frame_blending" || field === "target_size" || field === "motionade" ? "" : message;
         generalError.hidden = !generalError.textContent;
         if (!r.ok) {
           clip._hadEstimate = false;
@@ -1569,6 +1617,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       ) {
         clip.planData = data;
         if (session.selPath !== path) return;
+        motionade.setPreview(record(data["motionade"]) ? data["motionade"] as MotionadePreview : null);
         paintPlanWarnings(data, path);
         syncExportSummary();
         deps.renderClips?.();
@@ -1768,7 +1817,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function exportVerb(): string {
-    return wf === 1 ? "Upscale" : wf === 2 ? "Export" : "Compress";
+    return wf === 1 ? "Upscale" : wf === 2 || wf === 3 ? "Export" : "Compress";
   }
 
   // how many segments an export of this video holds, as the request sends them
@@ -1786,7 +1835,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   // the size a Size export aims for ("10 MB"), or empty for the other goals and tasks
   function sizeGoal(): string {
-    if (wf !== 0 || !session.selPath) return "";
+    if ((wf !== 0 && wf !== 3) || !session.selPath) return "";
     const request = buildRequest(session.selPath);
     const method = request["rate_control_method"];
     const bytes = Number(request["target_size_bytes"]);
@@ -1946,7 +1995,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function profilePayload(name: string): Record<string, unknown> {
     const clip = session.selPath ? session.clips[session.selPath] : null;
-    return buildProfilePayload(readForm(), {
+    const payload = buildProfilePayload(readForm(), {
       name,
       currentProfile: selectedProfile(),
       clip: clip
@@ -1959,6 +2008,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
           : null,
       ...(platformCapabilities ? { platformCapabilities } : {}),
     });
+    // a profile saved in Motionade keeps its stages, and blends with them only
+    if (wf !== 3) return payload;
+    const blend = payload["frame_blending"];
+    return { ...payload, frame_blending: { ...(record(blend) ? blend : {}), enabled: false }, motionade: motionade.read() };
   }
 
   async function saveProfileChanges(): Promise<void> {
@@ -2070,10 +2123,11 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     return {
       pid: value("prof-sel"),
       blending: JSON.stringify(blending.read()),
+      motionade: wf === 3 ? JSON.stringify(motionade.read()) : "",
       lut: JSON.stringify(lut.read()),
-      goal: wf === 0 ? goal : "",
+      goal: wf === 0 || wf === 3 ? goal : "",
       size: value("sz-slider"),
-      level: wf === 0 ? String(qualityLevel()) : "",
+      level: wf === 0 || wf === 3 ? String(qualityLevel()) : "",
       lm: qualityMethod(select("enc-sel").value),
       rm: value("res-mode"),
       rw: customSize ? value("res-w") : "",
@@ -2137,13 +2191,13 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   let profileGroups: ProfileMenuGroup<ProfileRecord>[] = [];
 
   function shownProfileTasks(): ProfileTask[] {
-    return visibleTasks(hiddenParts(appSettings().hidden_ui)).filter((task): task is ProfileTask => task !== "cut");
+    return visibleTasks(hiddenFor(appSettings())).filter((task): task is ProfileTask => task !== "cut");
   }
 
   function menuGroups(): ProfileMenuGroup<ProfileRecord>[] {
     const s = appSettings();
-    const current = workflowName();
-    const inUse = { compression: lastComp, upscale: lastUpscale };
+    const current = profileTaskNow();
+    const inUse = { compression: lastComp, upscale: lastUpscale, motionade: lastMotionade };
     inUse[current] = select("prof-sel").value;
     return profileMenuGroups(profiles(), {
       current,
@@ -2476,12 +2530,9 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const profile = profiles().find((entry) => entry.profile_id === pid);
     if (!profile || !shownProfileTasks().includes(profileTask(profile))) return null;
     const task = taskIndex(profileTask(profile));
-    const remember = (): void => {
-      if (task === 1) lastUpscale = pid;
-      else lastComp = pid;
-    };
+    const keep = (): void => remember(profileTask(profile), pid);
     if (wf !== task) {
-      remember();
+      keep();
       setWf(task);
     }
     const sel = select("prof-sel");
@@ -2489,7 +2540,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       if ([...sel.options].some((option) => option.value === pid)) chooseProfile(pid);
       else {
         const unsaved = unsavedProfile();
-        remember();
+        keep();
         refilter();
         void persistSession();
         offerUnsavedUndo(unsaved);
@@ -2505,8 +2556,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     // it is in use again; after a task switch it belongs to the other task and stays put
     const profile = profiles().find((entry) => entry.profile_id === unsaved.pid);
     if (!offered && (!profile || taskIndex(profileTask(profile)) !== wf)) return;
-    if (wf === 0) lastComp = unsaved.pid;
-    else lastUpscale = unsaved.pid;
+    remember(profileTaskNow(), unsaved.pid);
     if (!offered) refilter();
     sel.value = unsaved.pid;
     applyProfile(false, unsaved.settings);
@@ -2624,7 +2674,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     openTask,
     reqPreview,
     planLibrary,
-    task: () => (wf === 2 ? "cut" : wf === 1 ? "upscale" : "compression"),
+    task: () => (wf === 3 ? "motionade" : wf === 2 ? "cut" : wf === 1 ? "upscale" : "compression"),
     reqPreviewAndDirty,
     buildRequest: (source: string) => buildRequest(source),
     previewMixRequest,

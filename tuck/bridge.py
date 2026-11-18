@@ -90,6 +90,7 @@ from .models.ui_preferences import (
     CHOICE_PREFERENCES,
     DEFAULT_CUT_SUFFIX,
     ENCODE_SUFFIXES,
+    EXPORT_TASKS,
     FLAG_PREFERENCES,
     PROFILE_LIST_PREFERENCES,
     normalize_choice,
@@ -103,6 +104,7 @@ from .models.ui_preferences import (
     normalize_timeline_toggle,
     normalize_update_check,
 )
+from .motionade.engine import engine_status
 from .output_paths import sweep_stale_outputs_later
 from .planner import plan, plan_gif
 from .planner_options import CutOutputOptions, OutputOptions, output_options
@@ -1236,12 +1238,15 @@ class BridgeAPI:
             "last_task": getattr(s, "last_task", "compression"),
             "last_compress_profile_id": getattr(s, "last_compress_profile_id", ""),
             "last_upscale_profile_id": getattr(s, "last_upscale_profile_id", ""),
+            "last_motionade_profile_id": s.last_motionade_profile_id,
             "left_sidebar_width": getattr(s, "left_sidebar_width", 240),
             "timeline_height": getattr(s, "timeline_height", 0),
             "inspector_start_panel": getattr(s, "inspector_start_panel", "export"),
             "last_inspector_panel": getattr(s, "last_inspector_panel", "export"),
             "hidden_ui": list(s.hidden_ui),
             "start_task": s.start_task,
+            # Motionade's task shows only where its engine is present and whole
+            "motionade_available": engine_status()[0],
             "compression_suffix": getattr(s, "compression_suffix", "_tucked_{size}")
             or "_tucked_{size}",
             "upscale_suffix": getattr(s, "upscale_suffix", "_upscaled_{width}x{height}")
@@ -1316,6 +1321,7 @@ class BridgeAPI:
             "last_task",
             "last_compress_profile_id",
             "last_upscale_profile_id",
+            "last_motionade_profile_id",
             "left_sidebar_width",
             "timeline_height",
             "inspector_start_panel",
@@ -1367,12 +1373,16 @@ class BridgeAPI:
                     not isinstance(data[key], int) or not 0 <= data[key] <= 365
                 ):
                     return {"ok": False, "error": "encoder_cache_days must be 0 to 365"}
-                if key == "last_task" and data[key] not in ("compression", "upscale", "cut"):
-                    return {"ok": False, "error": "last_task must be compression, upscale or cut"}
+                if key == "last_task" and data[key] not in EXPORT_TASKS:
+                    return {
+                        "ok": False,
+                        "error": "last_task must be compression, upscale, cut or motionade",
+                    }
 
                 if key in (
                     "last_compress_profile_id",
                     "last_upscale_profile_id",
+                    "last_motionade_profile_id",
                 ) and not isinstance(data[key], str):
                     return {"ok": False, "error": f"{key} must be string"}
                 if key == "left_sidebar_width" and (

@@ -26,23 +26,23 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     await panel.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByLabel("Enable frame blending")).toBeVisible();
-    await expect(page.getByLabel("Blur amount")).toBeVisible();
-    await expect(page.getByLabel("Blur amount")).toBeDisabled();
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeVisible();
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeDisabled();
     await page.getByLabel("Enable frame blending").check();
-    await page.getByLabel("Blur amount").focus();
+    await page.locator("#frame-blending-panel").getByLabel("Blur amount").focus();
     await page.keyboard.press("ArrowUp");
-    await expect(page.getByLabel("Blur amount")).toHaveValue("1.01");
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toHaveValue("1.01");
     await page.keyboard.press("ArrowDown");
-    await expect(page.getByLabel("Blur amount")).toHaveValue("1");
-    await page.getByLabel("Blur amount").fill("1.23");
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toHaveValue("1");
+    await page.locator("#frame-blending-panel").getByLabel("Blur amount").fill("1.23");
     await expect(page.getByRole("button", {name:"Compress this video", exact:true})).toBeEnabled();
-    await page.getByLabel("Blur amount").fill("1");
+    await page.locator("#frame-blending-panel").getByLabel("Blur amount").fill("1");
     await chooseSelect(page, page.getByLabel("Frame rate", {exact:true}), "30");
     await expect(page.locator("#blend-readout")).toHaveCount(0);
     await expect(page.locator("#blend-amount-help")).toHaveCount(0);
-    await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "vegas");
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "vegas");
     await expect(page.locator("#blend-chart")).toHaveAttribute("aria-label", /vegas/);
-    const preview = await page.locator(".blend-preview").evaluate(figure => {
+    const preview = await page.locator("#frame-blending-panel .blend-preview").evaluate(figure => {
       const bars = Array.from(figure.querySelectorAll("rect"));
       const labels = figure.querySelectorAll("figcaption span");
       return {
@@ -54,19 +54,19 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     expect(preview.visible).toBe(true);
     expect(Math.abs(preview.left)).toBeLessThan(1);
     expect(Math.abs(preview.right)).toBeLessThan(1);
-    await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "equal");
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "equal");
     await chooseSelect(page, page.getByLabel("Frame rate", {exact:true}), "custom");
     await page.getByLabel("Target frame rate", {exact:true}).fill("29.97");
     const equalChart = await page.locator("#blend-chart").innerHTML();
-    await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "gaussian");
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "gaussian");
     expect(await page.locator("#blend-chart").innerHTML()).not.toBe(equalChart);
-    await page.getByText("Advanced settings", {exact:true}).click();
+    await page.locator("#frame-blending-panel").getByText("Advanced settings", {exact:true}).click();
     await expect(page.getByLabel("Gaussian width", {exact:true})).toBeVisible();
     await page.getByLabel("Gaussian width", {exact:true}).fill("");
     await expect(page.getByRole("button", {name:"Compress this video", exact:true})).toBeDisabled();
-    await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "equal");
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "equal");
     await expect(page.getByRole("button", {name:"Compress this video", exact:true})).toBeEnabled();
-    await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "gaussian");
+    await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "gaussian");
     await page.getByLabel("Gaussian width", {exact:true}).fill("0.3");
     await page.getByLabel("Custom weights", {exact:false}).fill("0, 0");
     await expect(page.locator("#blend-error")).toContainText("positive");
@@ -80,11 +80,11 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     expect(request).toMatchObject({custom_fps:29.97, frame_blending:{enabled:true,curve:"gaussian",sigma:.3,custom_weights:[1,2,1],linear_light:true}});
     await page.getByRole("button", {name:"Upscale", exact:true}).click();
     await expect(panel).toBeVisible();
-    await page.getByLabel("Blur amount").fill("");
+    await page.locator("#frame-blending-panel").getByLabel("Blur amount").fill("");
     await page.getByLabel("Custom weights", {exact:false}).fill("0, 0");
     await page.getByLabel("Enable frame blending").uncheck();
-    await expect(page.getByLabel("Blur amount")).toBeVisible();
-    await expect(page.getByLabel("Blur amount")).toBeDisabled();
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeVisible();
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeDisabled();
     await page.getByRole("button", {name:"Upscale this video", exact:true}).click();
     const disabledRequest = await page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter(c=>c.method==="enqueueWithOptions").at(-1)?.args[0]);
     expect(disabledRequest).toMatchObject({frame_blending:{enabled:false,amount:1,custom_weights:[]}});
@@ -99,7 +99,7 @@ test("Vegas has a weight preview", async ({page}) => {
   await page.goto("/");
   await page.locator("#frame-blending-panel > summary").click();
   await page.getByLabel("Enable frame blending").check();
-  await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "vegas");
+  await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "vegas");
   const bars = page.locator("#blend-chart rect");
   await expect(bars).toHaveCount(32);
   expect(await bars.evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height > 0))).toBe(true);
@@ -117,7 +117,7 @@ test("the weight chart keeps its bars while the queue polls", async ({page}) => 
   // every poll refreshes the export panel; the bars must survive it
   await expect.poll(polls).toBeGreaterThanOrEqual(before + 2);
   expect(await page.evaluate(() => document.querySelector("#blend-chart rect") === window.__firstBar)).toBe(true);
-  await chooseSelect(page, page.getByLabel("Weighting", {exact:true}), "ascending");
+  await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "ascending");
   const heights = await page.locator("#blend-chart rect").evaluateAll(nodes => nodes.map(node => Number(node.getAttribute("height"))));
   expect(heights[0]).toBeLessThan(heights[31]!);
   expect(await page.evaluate(() => document.querySelector("#blend-chart rect") === window.__firstBar)).toBe(true);

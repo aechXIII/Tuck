@@ -60,6 +60,9 @@ except ImportError:
 
 _hiddenimports = [
     "tuck",
+    # Motionade's worker runs as this executable with --motionade-worker
+    "tuck.motionade.worker",
+    "tuck.motionade.direct_decode",
     "tuck.app",
     "tuck.bridge",
     "tuck.bridge_contract",

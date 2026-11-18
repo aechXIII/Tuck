@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import replace
+from fractions import Fraction
+
+import pytest
+
+from tuck.models import EncodePlan, PlanRequest, Profile, Segment, VideoInfo
+from tuck.models.motionade import (
+    Blend,
+    Interpolation,
+    MotionadeSettings,
+    OutputRate,
+    PreBlend,
+    Sharpening,
+    SvpStrings,
+)
+from tuck.motionade.chain import motionade_chain
+from tuck.motionade.engine import check_engine
+from tuck.motionade.sections import section_plans
+from tuck.motionade.strings import parse_svp, svp_options
+
+
+def _options(**interpolation: object) -> tuple[dict, dict, dict]:
+    return svp_options(
+        Interpolation(**interpolation),  # type: ignore[arg-type]
+        Fraction(1200),
+        gpu_queues=2,
+        dedup=None,
+    )
+
+
+def test_medium_weak_on_the_gpu_matches_smoothies_interframe():
+    super_options, vectors, smooth = _options()
+
+    assert super_options == {"gpu": 1}
+    assert vectors == {
+        "block": {"w": 8, "overlap": 2},
+        "main": {
+            "search": {
+                "distance": 0,
+                "coarse": {"distance": -1, "trymany": True, "bad": {"sad": 2000}},
+            }
+        },
+        "refine": [{"thsad": 250, "search": {"distance": -1, "satd": True}}],
+    }
+    assert smooth == {
+        "gpuid": 0,
+        "algo": 13,
+        "mask": {"cover": 80, "area": 0, "area_sharp": 1.2},
+        "scene": {"blend": True, "mode": 0, "limits": {"blocks": 50}},
+        "rate": {"num": 1200, "den": 1, "abs": True},
+        "gpu_qn": 2,
+    }
+
+
+def test_speed_and_tuning_set_the_rows_a_user_hasnt():
+    _, vectors, smooth = _options(speed="faster", tuning="smooth")
+    assert vectors["block"] == {"w": 16, "overlap": 1}
+    assert "refine" not in vectors and "distance" not in vectors["main"]["search"]
+    assert (smooth["algo"], smooth["mask"]) == (23, {"area": 150, "area_sharp": 1.2})
+
+    _, vectors, smooth = _options(tuning="animation")
+    assert vectors["block"] == {"w": 32, "overlap": 0}
+    assert vectors["main"]["search"]["coarse"] == {"type": 2, "distance": -6, "satd": False}
+    assert smooth["algo"] == 2
+
+    # a row the user set wins over Speed and Tuning
+    _, vectors, smooth = _options(tuning="animation", block_size=16, algorithm=23, scene_blend=True)
+    assert vectors["block"]["w"] == 16
+    assert smooth["algo"] == 23 and smooth["mask"]["cover"] == 80 and smooth["scene"]["blend"]
+
+
+def test_without_the_gpu_the_strings_ask_for_none():
+    super_options, vectors, smooth = _options(gpu=False)
+    assert super_options == {"gpu": 0}
+    assert vectors["block"]["w"] == 16
+    assert "gpuid" not in smooth and "gpu_qn" not in smooth
+
+
+def test_manual_strings_keep_their_settings_but_take_tucks_rate():
+    manual = SvpStrings(
+        super="{pel:1,gpu:1}",
+        vectors="{block:{w:16,overlap:0}}",
+        smooth='{"rate":{"num":24,"den":1},"algo":21}',
+    )
+    super_options, vectors, smooth = svp_options(
+        Interpolation(manual=manual), Fraction(1800), gpu_queues=3, dedup=0.002
+    )
+
+    assert super_options == {"pel": 1, "gpu": 1}
+    assert vectors == {"block": {"w": 16, "overlap": 0}}
+    assert smooth == {
+        "rate": {"num": 1800, "den": 1, "abs": True},
+        "algo": 21,
+        "gpu_qn": 3,
+        "dedup": 0.002,
+    }
+    with pytest.raises(ValueError, match="couldn't read"):
+        parse_svp("{block:")
+
+
+def _info(**overrides: object) -> VideoInfo:
+    info = VideoInfo(
+        path="replay.mp4",
+        duration=60,
+        width=1920,
+        height=1080,
+        fps=60,
+        video_codec="h264",
+        pixel_format="yuv420p",
+    )
+    return replace(info, **overrides)
+
+
+def test_the_chain_follows_the_stages_and_says_what_to_change():
+    chain = motionade_chain(MotionadeSettings(), _info())
+    assert (chain.interpolation_rate, chain.blend_rate, chain.output_rate) == (1200, 1200, 60)
+    # 1200 to 60 with blur amount 1 is a 20-frame window with half-weight ends
+    assert len(chain.final_weights) == 21 and chain.single_blend_frames is None
+
+    pre = MotionadeSettings(
+        pre_blend=PreBlend(enabled=True, fps=600, frames=3),
+        sharpening=Sharpening(enabled=True, when="before_blending"),
+    )
+    chain = motionade_chain(pre, _info())
+    assert (chain.blend_rate, chain.blend_frames, chain.sharpen) == (600, 3, 0.35)
+
+    for settings, message in [
+        (MotionadeSettings(interpolation=Interpolation(fps=50)), "at least the recording"),
+        (MotionadeSettings(blend=Blend(rate=OutputRate(60000, 1001))), "whole multiple"),
+        (MotionadeSettings(pre_blend=PreBlend(enabled=True, fps=600, frames=4)), "odd number"),
+        (MotionadeSettings(blend=Blend(gamma=2.2)), "Gamma"),
+        (
+            MotionadeSettings(sharpening=Sharpening(enabled=True, when="after_blending")),
+            "after blending",
+        ),
+        (
+            MotionadeSettings(
+                interpolation=Interpolation(fps=7200), blend=Blend(rate=OutputRate(24))
+            ),
+            "Pre-blend",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            motionade_chain(settings, _info())
+
+
+def test_a_placed_timeline_keeps_its_gaps_as_black():
+    plan = EncodePlan(
+        source="replay.mp4",
+        output="out.mp4",
+        segments=[Segment(10, 12, timeline_start=1), Segment(20, 21, timeline_start=4)],
+        source_info=_info(),
+    )
+
+    sections = list(section_plans(plan, Fraction(60)))
+
+    # a second of black, S1's 2 seconds, a second of black, then S2's second
+    assert [(s.gap_before, s.first_frame, s.frame_count) for s in sections] == [
+        (60, 60, 120),
+        (60, 240, 60),
+    ]
+    assert sections[0].plan.segments == [Segment(10.0, 12)]
+
+
+def test_segments_never_moved_play_back_to_back():
+    plan = EncodePlan(
+        source="replay.mp4",
+        output="out.mp4",
+        segments=[Segment(10, 12), Segment(20, 21)],
+        source_info=_info(),
+    )
+
+    sections = list(section_plans(plan, Fraction(60)))
+
+    assert [(s.gap_before, s.first_frame, s.frame_count) for s in sections] == [
+        (0, 0, 120),
+        (0, 120, 60),
+    ]
+
+
+def test_an_engine_whose_files_changed_is_refused(tmp_path):
+    for name in ("open_svpflow.dll", "svpflow1_vs.dll", "svpflow2_vs.dll"):
+        (tmp_path / name).write_bytes(b"engine")
+    import hashlib
+
+    digest = hashlib.sha256(b"engine").hexdigest()
+    manifest = {
+        "schema": 1,
+        "engine": "svp_match",
+        "abi": 2,
+        "sha256": dict.fromkeys(("open_svpflow.dll", "svpflow1_vs.dll", "svpflow2_vs.dll"), digest),
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    assert check_engine(tmp_path) == (tmp_path, "")
+    (tmp_path / "svpflow2_vs.dll").write_bytes(b"changed")
+    assert check_engine(tmp_path)[1] == "Motionade's engine files are damaged. Reinstall Tuck."
+    assert "isn't in this build" in check_engine(tmp_path / "missing")[1]
+
+
+ENGINE = os.environ.get("TUCK_MOTIONADE_ENGINE", "")
+
+
+@pytest.mark.skipif(not ENGINE or os.name != "nt", reason="needs Motionade's engine on Windows")
+@pytest.mark.usefixtures("skip_if_no_ffmpeg")
+def test_a_real_motionade_export_keeps_its_length_rate_range_and_sound(tmp_path):
+    import subprocess
+
+    from tuck.encoding.runner import FFmpegEngine
+    from tuck.media_tools import find_ffmpeg
+    from tuck.planner import plan
+    from tuck.probe import probe
+
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg
+    source = tmp_path / "moving.mp4"
+    command = [
+        ffmpeg,
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x360:rate=60:d=3",
+    ]
+    command += ["-f", "lavfi", "-i", "sine=frequency=300:d=3", "-shortest", "-c:v", "libx264"]
+    command += ["-pix_fmt", "yuvj420p", "-c:a", "aac", str(source)]
+    subprocess.run(command, check=True, timeout=60)
+    info = probe(str(source))
+    export = plan(
+        source,
+        Profile(name="Smooth", two_pass=False, target_size_bytes=2 * 1024 * 1024, keep_audio=True),
+        output_dir=str(tmp_path),
+        request=PlanRequest(
+            source=str(source),
+            segments=[Segment(0.5, 1.5, timeline_start=0), Segment(2.0, 2.5, timeline_start=1.25)],
+            motionade=MotionadeSettings(interpolation=Interpolation(fps=600)),
+        ),
+        source_info=info,
+    )
+
+    result = FFmpegEngine().encode(export)
+
+    out = probe(str(result))
+    # 1 s, a quarter second of black, then half a second
+    assert out.duration == pytest.approx(1.75, abs=0.05)
+    assert out.fps == pytest.approx(60) and out.has_audio and out.color_range == "pc"

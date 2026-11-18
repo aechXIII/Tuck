@@ -4,6 +4,7 @@ import contextlib
 import copy
 import errno
 import logging
+import math
 import os
 import signal
 import subprocess
@@ -347,6 +348,49 @@ class FFmpegEngine:
             raise EncodeError("No usable video encoders were detected in this FFmpeg installation.")
         return result
 
+    def _make_motionade_frames(
+        self,
+        plan: EncodePlan,
+        output: Path,
+        ffmpeg: str,
+        total_duration: float,
+        on_progress: ProgressCallback | None,
+    ) -> None:
+        """Motionade's frames, made once into the workspace; every encode attempt reads them."""
+        from ..motionade.chain import motionade_chain
+        from ..motionade.job import prepare_motionade
+        from ..motionade.timing import timeline_duration
+        from ..motionade.verification import verify_frames
+
+        def check_cancel() -> None:
+            if self._cancel_event.is_set():
+                raise EncodeCancelled("Encoding cancelled by user")
+
+        def progress(fraction: float) -> None:
+            _emit(
+                on_progress,
+                EncodeProgress(
+                    percent=0.0,
+                    stage=EncodeStage.PREPARING,
+                    current_time=fraction * total_duration,
+                    duration=total_duration,
+                    message=f"Making frames ({int(fraction * 100)}%)",
+                ),
+            )
+
+        progress(0.0)
+        try:
+            prepare_motionade(plan, output, check_cancel, progress, ffmpeg)
+            if plan.motionade is None or plan.source_info is None:
+                raise EncodeError("A Motionade export needs its settings")
+            rate = motionade_chain(plan.motionade, plan.source_info).output_rate
+            expected = math.ceil(timeline_duration(plan) * rate)
+            verify_frames(output, rate, expected, check_cancel)
+        except EncodeCancelled:
+            raise
+        except ValueError as exc:
+            raise EncodeError(str(exc)) from exc
+
     def encode(
         self,
         plan: EncodePlan | CutPlan,
@@ -418,7 +462,12 @@ class FFmpegEngine:
                     if plan.source_info is not None and can_hardware_decode_blend(plan, self._tmix)
                     else ""
                 )
-                if self._tmix is None and can_stream_blend(plan):
+                if plan.motionade is not None:
+                    self._prepared_video = transaction.workspace / "motionade.nut"
+                    self._make_motionade_frames(
+                        plan, self._prepared_video, ffmpeg_path, total_duration, on_progress
+                    )
+                elif self._tmix is None and can_stream_blend(plan):
                     self._stream_plan = plan
                 elif plan.frame_blending.enabled and self._tmix is None:
                     # the export workspace removes the blended video with everything else

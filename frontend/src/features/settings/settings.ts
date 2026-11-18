@@ -56,7 +56,7 @@ import { confirmToast, discardChangesIntent, toast } from "../editor/toast.ts";
 import { lutSettings } from "../export/lut-controls.ts";
 import { checkedAtText } from "../editor/time-format.ts";
 import { sizePresets as targetSizePresets } from "../panels/inspector-ui.ts";
-import { HIDEABLE_PARTS, hiddenParts, isTaskName, visibleTasks, type HideablePart, type TaskName } from "./visibility.ts";
+import { HIDEABLE_PARTS, hiddenFor, hiddenParts, isTaskName, visibleTasks, type HideablePart, type TaskName } from "./visibility.ts";
 import {
   bindingFromEvent,
   bindingKeys,
@@ -175,6 +175,8 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
   let settingsProfileId = "";
   let profileFilter = "all";
   let searchQuery = "";
+  // whether the saved settings hide Motionade, kept for builds that show no switch for it
+  let motionadeHiddenBefore = false;
   let editorOriginal: SettingsRecord = {};
   let editorSnapshot = "";
   let snapshot = "";
@@ -350,7 +352,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
   }
 
   function generalPage(s: SettingsRecord): Content {
-    const hidden = hiddenParts(s.hidden_ui);
+    const hidden = hiddenFor(s);
     const visible = visibleTasks(hidden);
     const taskOptions: (readonly [string, string])[] = [
       ["last", "Last used task"],
@@ -588,9 +590,10 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
   }
 
   function toolsPage(s: SettingsRecord): Content {
-    const hidden = hiddenParts(s.hidden_ui);
+    const hidden = hiddenFor(s);
+    motionadeHiddenBefore = hiddenParts(s.hidden_ui).has("motionade");
     const visible = visibleTasks(hidden);
-    const part = (id: HideablePart, setting: string, label: string, description?: string, icon?: "compress" | "upscale" | "cut") =>
+    const part = (id: HideablePart, setting: string, label: string, description?: string, icon?: "compress" | "upscale" | "cut" | "echoes") =>
       switchRow({
         setting,
         id: `set-show-${id}`,
@@ -606,6 +609,8 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       part("compression", "task-compression", "Compress", undefined, "compress"),
       part("upscale", "task-upscale", "Upscale", undefined, "upscale"),
       part("cut", "task-cut", "Lossless cut", undefined, "cut"),
+      // only a build with Motionade's engine offers its task
+      s.motionade_available === true ? part("motionade", "task-motionade", "Motionade", undefined, "echoes") : null,
     ), { description: "Turn off tasks you never use. At least one stays on." }),
     section("Editing tools", card(
       part("panel_video", "panel-video", "Transform panel"),
@@ -933,7 +938,14 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
 
   function chosenHiddenParts(): HideablePart[] {
     const switches = Array.from(document.querySelectorAll<HTMLInputElement>("#settings-page [data-hide-part]"));
-    return HIDEABLE_PARTS.filter((id) => switches.some((node) => node.dataset.hidePart === id && !node.checked));
+    const chosen = HIDEABLE_PARTS.filter((id) => switches.some((node) => node.dataset.hidePart === id && !node.checked));
+    // a build without Motionade has no switch for it; keep what was chosen where it has one
+    if (!motionadeSwitch() && motionadeHiddenBefore && !chosen.includes("motionade")) chosen.push("motionade");
+    return chosen;
+  }
+
+  function motionadeSwitch(): boolean {
+    return document.querySelector('#settings-page [data-hide-part="motionade"]') !== null;
   }
 
   /** What the open page would save; pages without autosaved fields return null. */
@@ -1292,7 +1304,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
 
   function syncVisibilityChoices(): void {
     const switches = Array.from(document.querySelectorAll<HTMLInputElement>("#settings-page [data-hide-part]"));
-    const hidden = hiddenParts(chosenHiddenParts());
+    const hidden = hiddenParts(chosenHiddenParts(), motionadeSwitch());
     const visible = visibleTasks(hidden);
     for (const node of switches) {
       node.disabled = visible.length === 1 && node.dataset.hidePart === visible[0];
@@ -1544,7 +1556,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       summarize: profileSummary,
       pinned: new Set(profileIdList("pinned_profile_ids")),
       hidden: new Set(profileIdList("hidden_profile_ids")),
-      canUse: (profile: ProfileListEntry) => visibleTasks(hiddenParts(appSettings().hidden_ui))
+      canUse: (profile: ProfileListEntry) => visibleTasks(hiddenFor(appSettings()))
         .includes(profile.workflow === "upscale" ? "upscale" : "compression"),
     };
     renderProfileList(document, own, visible.filter((p) => !p.builtin), {
@@ -2631,7 +2643,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     const keep = focusId || (active instanceof HTMLElement && fixed.contains(active) ? active.id : "");
     const result = await legacyBackendResult(client().listSendtoShortcuts());
     const shortcuts = (Array.isArray(result.shortcuts) ? result.shortcuts : []) as ShortcutRecord[];
-    const hidden = hiddenParts(session.appSettings.hidden_ui);
+    const hidden = hiddenFor(session.appSettings);
     fixed.replaceChildren();
     for (const item of SEND_TO_SHORTCUTS) {
       const installed = shortcuts.find((shortcut) => shortcut.type === "generic" && shortcut.kind === item.kind);

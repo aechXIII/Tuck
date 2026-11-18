@@ -1063,3 +1063,182 @@ body.task-cut .encoding-profile-action { display: none; }
 /* what this export will change or leave out, from the current plan */
 .plan-warnings { margin: -4px 12px 0; padding: 0 0 12px; list-style: none; font: 400 calc(11px * var(--text-scale))/1.45 var(--font); color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
 .plan-warnings li + li { margin-top: 3px; }
+
+/* Motionade's stages: words at the end of each header turn a stage on or off. "Turn on" is the
+   only accent, so the color always means a stage that can be turned on; "Turn off" is dim. An open
+   stage that is on shows "Turn off" where a closed one shows its values. */
+body:not(.task-motionade) #motionade-panels,
+body.task-motionade #frame-blending-panel,
+body.task-motionade .video-fps-controls {
+  display: none;
+}
+.m-stage > summary .m-stage-name {
+  color: var(--text);
+}
+.m-stage.m-off > summary .m-stage-name {
+  color: var(--disabled-text);
+}
+.m-stage > summary > .m-stage-sum {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-stage[open] > summary > .m-stage-sum,
+.m-stage:not([open]) > summary > .m-stage-act[data-on="true"] {
+  display: none;
+}
+/* the words take the header's whole height, so a near miss doesn't fold the panel */
+.m-stage-act {
+  align-self: stretch;
+  margin: 0 -8px 0 auto;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-light);
+  font: 600 calc(12px * var(--text-scale)) var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.m-stage-act[data-on="true"] {
+  color: var(--dim);
+}
+.m-stage-act:hover {
+  color: var(--text);
+}
+.m-stage-act:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+.m-fields {
+  display: grid;
+  gap: calc(8px * var(--density-scale));
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* an off stage's rows are dimmed, not locked: changing one turns the stage on */
+.m-stage.m-off .m-fields .export-setting-line,
+.m-stage.m-off .m-fields .toggle-row,
+.m-stage.m-off .blend-preview {
+  opacity: 0.55;
+}
+.m-fields:disabled :is(input, select, .m-term) {
+  color: var(--disabled-text);
+}
+.m-subhead {
+  margin-top: calc(4px * var(--density-scale));
+  color: var(--dim);
+  font: 600 calc(11px * var(--text-scale)) var(--font);
+}
+/* a setting's name opens its help; the dotted line says it can */
+.m-term {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.m-term:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.m-help {
+  position: fixed;
+  inset: auto;
+  max-width: 280px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.42);
+  font: 500 calc(12px * var(--text-scale)) / 1.45 var(--font);
+}
+.m-help:popover-open {
+  animation: surface-rise var(--dur-surface) var(--ease-out);
+}
+.m-help p {
+  margin: 0;
+  font-weight: 400;
+}
+.m-help-title {
+  margin-bottom: 4px !important;
+  font-weight: 650;
+}
+.m-help-note {
+  margin-top: 6px !important;
+  color: var(--muted);
+}
+.m-cells {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.m-cell {
+  height: calc(28px * var(--density-scale));
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: var(--raised);
+  color: var(--muted);
+  font: 500 calc(12px * var(--text-scale)) var(--font);
+  cursor: pointer;
+}
+.m-cell.on {
+  background: var(--raised-2);
+  color: var(--text);
+  font-weight: 650;
+}
+.m-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.m-text {
+  min-width: 0;
+  font-family: var(--mono);
+}
+.m-set-by {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+/* the card's four frame rates keep fixed columns, so the card has one height whatever is on */
+.m-rates {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: calc(8px * var(--density-scale));
+}
+.m-rates[hidden] {
+  display: none;
+}
+.m-rates > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.m-rates span {
+  color: var(--dim);
+  font: 600 calc(10px * var(--text-scale)) var(--font);
+}
+.m-rates b {
+  overflow: hidden;
+  color: var(--text);
+  font: 600 calc(11px * var(--text-scale)) var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-rates b.off {
+  color: var(--dim);
+}

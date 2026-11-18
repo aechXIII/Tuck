@@ -1352,7 +1352,7 @@ class TestInterfacePreferences:
             "lut",
             ["lut", "timeline"],
             ["lut", 3],
-            ["compression", "upscale", "cut"],
+            ["compression", "upscale", "cut", "motionade"],
             None,
         ],
     )
@@ -1406,6 +1406,7 @@ class TestNormalizeHiddenUi:
             "compression",
             "upscale",
             "cut",
+            "motionade",
             "panel_video",
             "panel_audio",
             "audio_editing",
@@ -1416,9 +1417,9 @@ class TestNormalizeHiddenUi:
     def test_two_tasks_may_be_hidden(self):
         assert normalize_hidden_ui(["upscale", "compression"]) == ["compression", "upscale"]
 
-    def test_all_three_tasks_hidden_is_rejected(self):
+    def test_every_task_hidden_is_rejected(self):
         with pytest.raises(ValueError, match="Keep at least one of Compress, Upscale"):
-            normalize_hidden_ui(["cut", "upscale", "compression", "lut"])
+            normalize_hidden_ui(["cut", "upscale", "compression", "motionade", "lut"])
 
     @pytest.mark.parametrize(
         ("value", "message"),
@@ -1438,7 +1439,7 @@ class TestNormalizeHiddenUi:
 
     @pytest.mark.parametrize("value", ["Last", "export", 0, None])
     def test_start_task_rejects_other_values(self, value):
-        with pytest.raises(ValueError, match="last, compression, upscale, or cut"):
+        with pytest.raises(ValueError, match="last, compression, upscale, cut or motionade"):
             normalize_start_task(value)
 
 

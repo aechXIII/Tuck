@@ -86,7 +86,7 @@ for (const width of [1240, 960]) {
     await expect(search).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
-    await page.getByLabel("Strength",{exact:true}).fill("35");
+    await page.locator("#lut-panel").getByLabel("Strength",{exact:true}).fill("35");
     await trigger.click();
     await expect(options).toHaveCount(0);
     await page.keyboard.press("Escape");
