@@ -441,8 +441,11 @@ def prepare_motionade(
     check_cancel: Callable[[], None],
     on_progress: Callable[[float], None],
     ffmpeg: str,
+    *,
+    final_command: list[str] | None = None,
 ) -> None:
-    """Makes the export's frames into `output`, a lossless NUT the export encodes."""
+    """Makes the export's frames into `output`, a lossless NUT the export encodes, or hands them
+    straight to `final_command`, an FFmpeg that reads them from its input and writes `output`."""
     settings, info = plan.motionade, plan.source_info
     if settings is None or info is None:
         raise ValueError("A Motionade export needs its settings and the recording's details")
@@ -454,10 +457,17 @@ def prepare_motionade(
     placed_late = bool(segments) and (segments[0].timeline_start or 0) > 0
     if len(segments) > 1 or placed_late:
         render_sections(
-            plan, output, check_cancel, on_progress, ffmpeg, _make_stretch, chain.output_rate
+            plan,
+            output,
+            check_cancel,
+            on_progress,
+            ffmpeg,
+            _make_stretch,
+            chain.output_rate,
+            final_command=final_command,
         )
         return
-    _make_stretch(plan, output, check_cancel, on_progress, ffmpeg)
+    _make_stretch(plan, output, check_cancel, on_progress, ffmpeg, final_command=final_command)
 
 
 def _make_stretch(
@@ -466,6 +476,8 @@ def _make_stretch(
     check_cancel: Callable[[], None],
     on_progress: Callable[[float], None],
     ffmpeg: str,
+    *,
+    final_command: list[str] | None = None,
 ) -> None:
     settings, info = plan.motionade, plan.source_info
     if settings is None or info is None:
@@ -564,6 +576,8 @@ def _make_stretch(
     }
     if lead_frames:
         payload["output_offset"] = lead_frames
+    if final_command is not None:
+        payload["final_command"] = final_command
     if single_blend is not None:
         payload.update(exposure=None, blend_frames=single_blend, blend_curve="equal")
     else:

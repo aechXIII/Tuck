@@ -60,6 +60,9 @@ scaler_to_ffmpeg_flag = _filters.scaler_to_ffmpeg_flag
 # pass would only set one gain for the whole clip, which leaves a quiet mic quiet next to a
 # loud game. loudnorm works at 192 kHz inside, so the output goes back to the export's rate.
 LOUDNESS_TARGET = "loudnorm=I=-14:TP=-1.5:LRA=11"
+# measured on 1080p game footage: keeps up with the frames being made, and shows the blur cleanly
+MOTIONADE_PREVIEW_PRESET = "superfast"
+MOTIONADE_PREVIEW_CRF = 16
 
 
 def _source_audio(track: int) -> str:
@@ -623,6 +626,65 @@ def _motionade_export_filters(plan: EncodePlan, video_filters: list[str]) -> lis
     if not full:
         filters += ["scale=out_range=tv", "setparams=range=limited"]
     return filters
+
+
+def motionade_preview_command(
+    plan: EncodePlan, ffmpeg: str, rate: Fraction, output: Path
+) -> list[str]:
+    """An FFmpeg that takes Motionade's frames as they are made and writes a file a player can
+    show, so a preview needs no lossless copy and no separate encode afterwards."""
+    info = plan.source_info
+    if info is None:
+        raise ValueError("Motionade needs the recording's details")
+    filters = _motionade_export_filters(
+        plan, build_plan_video_filters(replace(plan, apply_fps_filter=False))
+    )
+    frame_rate = f"{rate.numerator}/{rate.denominator}"
+    return [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-s",
+        f"{info.width}x{info.height}",
+        "-framerate",
+        frame_rate,
+        "-color_range",
+        "pc",
+        "-chroma_sample_location",
+        "left",
+        "-i",
+        "pipe:0",
+        "-an",
+        "-vf",
+        join_video_filters(filters),
+        "-r",
+        frame_rate,
+        "-fps_mode",
+        "cfr",
+        "-c:v",
+        "libx264",
+        "-preset",
+        MOTIONADE_PREVIEW_PRESET,
+        "-crf",
+        str(MOTIONADE_PREVIEW_CRF),
+        "-pix_fmt",
+        "yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-movflags",
+        "+faststart",
+        "-y",
+        str(output),
+    ]
 
 
 def _rgb_export_filters(plan: EncodePlan, video_filters: list[str]) -> list[str]:

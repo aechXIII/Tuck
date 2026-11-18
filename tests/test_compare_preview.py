@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,9 @@ from tuck.models import (
     PlanRequest,
     Profile,
     Segment,
+    VideoInfo,
 )
+from tuck.models.motionade import MotionadeSettings
 from tuck.planner import plan as make_plan
 
 
@@ -216,3 +219,73 @@ def test_the_bridge_needs_a_place_in_the_export(tmp_path, monkeypatch, at):
 
     assert result["ok"] is False and result["code"] == "failed"
     assert "where in the export" in str(result["error"])
+
+
+def _motionade_plan() -> EncodePlan:
+    info = VideoInfo(
+        path="clip.mp4",
+        duration=30,
+        width=1920,
+        height=1080,
+        fps=60,
+        video_codec="h264",
+        pixel_format="yuv420p",
+    )
+    return dataclasses.replace(_plan(), motionade=MotionadeSettings(), source_info=info)
+
+
+def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
+    seen = {}
+
+    def make(plan, output, _check, _progress, ffmpeg, *, final_command):
+        seen.update(plan=plan, output=output, ffmpeg=ffmpeg, command=final_command)
+        output.write_bytes(b"picture")
+        (output.parent / "job.json").write_text("{}")
+
+    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    (tmp_path / "compare-previews" / ".compare-old").mkdir(parents=True)
+    engines = []
+
+    preview = ComparePreviews(lambda: tmp_path, engine_factory=engines.pop).make(
+        _motionade_plan(), 2.0
+    )
+
+    assert preview.path.read_bytes() == b"picture"
+    assert seen["command"][-1] == str(seen["output"])
+    assert seen["command"].count("pipe:0") == 1
+    assert seen["command"][seen["command"].index("-c:v") + 1] == "libx264"
+    assert seen["plan"].audio_enabled is False
+    # only the finished piece stays: no job, no log, nothing from an earlier run
+    assert [path.name for path in preview.path.parent.iterdir()] == [preview.path.name]
+
+
+def test_a_stopped_motionade_piece_leaves_nothing(tmp_path, monkeypatch):
+    started = threading.Event()
+
+    def make(_plan, output, check, _progress, _ffmpeg, *, final_command):
+        output.write_bytes(b"part")
+        started.set()
+        while True:
+            check()
+            time.sleep(0.01)
+
+    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    previews = ComparePreviews(lambda: tmp_path)
+    outcome = []
+
+    def run():
+        try:
+            previews.make(_motionade_plan(), 2.0)
+        except EncodeCancelled:
+            outcome.append("stopped")
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert started.wait(5)
+    assert previews.cancel() is True
+    thread.join(5)
+
+    assert outcome == ["stopped"]
+    assert list((tmp_path / "compare-previews").iterdir()) == []

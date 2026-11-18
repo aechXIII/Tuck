@@ -250,3 +250,44 @@ def test_a_real_motionade_export_keeps_its_length_rate_range_and_sound(tmp_path)
     # 1 s, a quarter second of black, then half a second
     assert out.duration == pytest.approx(1.75, abs=0.05)
     assert out.fps == pytest.approx(60) and out.has_audio and out.color_range == "pc"
+
+
+@pytest.mark.skipif(not ENGINE or os.name != "nt", reason="needs Motionade's engine on Windows")
+@pytest.mark.usefixtures("skip_if_no_ffmpeg")
+def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
+    import subprocess
+
+    from tuck.compare_preview import ComparePreviews
+    from tuck.media_tools import find_ffmpeg
+    from tuck.planner import plan
+    from tuck.probe import probe
+
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg
+    source = tmp_path / "moving.mp4"
+    command = [
+        ffmpeg,
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x360:rate=60:d=5",
+    ]
+    subprocess.run([*command, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)], check=True)
+    export = plan(
+        source,
+        Profile(name="Smooth", two_pass=False, target_size_bytes=2 * 1024 * 1024),
+        output_dir=str(tmp_path),
+        request=PlanRequest(
+            source=str(source), motionade=MotionadeSettings(interpolation=Interpolation(fps=600))
+        ),
+        source_info=probe(str(source)),
+    )
+
+    piece = ComparePreviews(lambda: tmp_path).make(export, 1.0)
+
+    made = probe(str(piece.path))
+    assert made.video_codec == "h264" and made.fps == pytest.approx(60)
+    assert made.duration == pytest.approx(3, abs=0.05) and not made.has_audio

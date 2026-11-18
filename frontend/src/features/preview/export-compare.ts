@@ -38,6 +38,32 @@ export function pieceTimeAt(piece: { start: number; seconds: number }, exportTim
   return local >= 0 && local < piece.seconds ? local : null;
 }
 
+// what changes Motionade's picture. Its piece skips the export's encoder, so the size, encoder and
+// sound settings don't need a new one
+const MOTIONADE_PICTURE_FIELDS = [
+  "source",
+  "profile_id",
+  "segments",
+  "transform",
+  "resolution_mode",
+  "custom_width",
+  "custom_height",
+  "short_side",
+  "scaler",
+  "lut",
+  "motionade",
+] as const;
+
+/** Tells two export requests apart by what Compare would show for them. */
+export function compareKey(request: PlanRequest): string {
+  const fields = request as Record<string, unknown>;
+  if (fields["motionade"]) {
+    return JSON.stringify(MOTIONADE_PICTURE_FIELDS.map((field) => fields[field] ?? null));
+  }
+  const { _request_id: _ignored, ...rest } = fields;
+  return JSON.stringify(rest);
+}
+
 export interface ExportCompareHost {
   readonly document: Document;
   /** the preview's video element, whose picture the piece covers */
@@ -93,7 +119,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     if (now - readAt > 300) {
       readAt = now;
       const request = host.request();
-      current = request ? { request, key: requestKey(request) } : null;
+      current = request ? { request, key: compareKey(request) } : null;
     }
     return current;
   }
@@ -123,14 +149,22 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     stage.hidden = !text;
   }
 
-  function label(): string {
+  function isMotionade(request: PlanRequest | null): boolean {
+    return Boolean((request as Record<string, unknown> | null)?.["motionade"]);
+  }
+
+  function label(request = host.request()): string {
+    if (isMotionade(request)) return "Motionade";
     const aim = host.aim();
     return aim ? `Export · ${aim}` : "Export";
   }
 
-  function requestKey(request: PlanRequest): string {
-    const { _request_id: _ignored, ...rest } = request as PlanRequest & { _request_id?: number };
-    return JSON.stringify(rest);
+  function nameButton(request: PlanRequest | null): void {
+    if (!button) return;
+    const text = isMotionade(request) ? "Compare with Motionade" : "Compare with the export";
+    if (button.getAttribute("aria-label") === text) return;
+    button.setAttribute("aria-label", text);
+    button.dataset.tip = text;
   }
 
   function dropPiece(): void {
@@ -259,12 +293,13 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     readAt = -Infinity;
     const request = host.request();
     if (button) button.disabled = !request;
+    nameButton(request);
     if (!request && shown) {
       toggle(false);
       return;
     }
     if (shown) {
-      const text = label();
+      const text = label(request);
       if (name && name.textContent !== text) name.textContent = text;
     }
   }

@@ -4,18 +4,25 @@ It is shown beside the source, so how a size or a quality level looks can be jud
 whole export is made. Only the picture is encoded. A Size export's piece is encoded once at the
 bitrate the whole export starts with: the piece is far smaller than the size, so the retries that
 fill it would only spend more bits than the real export does.
+
+Motionade's piece is for judging its frames, so they go straight to a quick, high quality encode
+as they are made. The export's own encoder and size would only add a wait.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import os
+import shutil
 import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from .encoding.runner import EncodeCancelled, FFmpegEngine
+from .media_tools import find_ffmpeg
 from .models import (
     MIN_SEGMENT_DURATION,
     RC_EXPLICIT_BITRATE,
@@ -92,6 +99,52 @@ def piece_plan(plan: EncodePlan, window: list[Segment], output: Path) -> EncodeP
     )
 
 
+class _PieceMaker(Protocol):
+    def encode(self, plan: EncodePlan) -> Path: ...
+
+    def cancel(self) -> None: ...
+
+
+class _MotionadePiece:
+    """Motionade's frames for `plan`, encoded as they are made."""
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+    def _check(self) -> None:
+        if self._stop.is_set():
+            raise EncodeCancelled("A newer preview started")
+
+    def encode(self, plan: EncodePlan) -> Path:
+        from .encoding.command import motionade_preview_command
+        from .motionade.chain import motionade_chain
+        from .motionade.job import prepare_motionade
+
+        ffmpeg = find_ffmpeg()
+        if ffmpeg is None:
+            raise ValueError("FFmpeg wasn't found")
+        if plan.motionade is None or plan.source_info is None:
+            raise ValueError("A Motionade preview needs its settings")
+        rate = motionade_chain(plan.motionade, plan.source_info).output_rate
+        final = Path(plan.output)
+        # the engine's job and logs sit next to what it writes
+        workspace = final.with_name(f".{final.stem}")
+        workspace.mkdir()
+        try:
+            output = workspace / final.name
+            command = motionade_preview_command(plan, ffmpeg, rate, output)
+            prepare_motionade(
+                plan, output, self._check, lambda _done: None, ffmpeg, final_command=command
+            )
+            os.replace(output, final)
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+        return final
+
+
 class ComparePreviews:
     """Makes one piece at a time: a new one, or cancel(), stops the one before it."""
 
@@ -103,7 +156,7 @@ class ComparePreviews:
         self._cache_dir = cache_dir
         self._engine_factory = engine_factory
         self._lock = threading.Lock()
-        self._engine: FFmpegEngine | None = None
+        self._engine: _PieceMaker | None = None
         self._generation = 0
         self._swept = False
 
@@ -114,6 +167,8 @@ class ComparePreviews:
             # pieces left by an earlier run of Tuck are never shown again
             for stale in root.glob("compare-*.mp4"):
                 stale.unlink(missing_ok=True)
+            for folder in root.glob(".*"):
+                shutil.rmtree(folder, ignore_errors=True)
             self._swept = True
         return root
 
@@ -123,7 +178,9 @@ class ComparePreviews:
         window = export_window(plan.effective_segments, start, length)
         if not window:
             raise ValueError("The export has no video here to compare.")
-        engine = self._engine_factory()
+        engine: _PieceMaker = (
+            _MotionadePiece() if plan.motionade is not None else self._engine_factory()
+        )
         with self._lock:
             older, self._engine = self._engine, engine
             self._generation += 1

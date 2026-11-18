@@ -4,12 +4,13 @@ import { healthyBackendFixture, installFakeBackend } from "../fixtures/fake-back
 
 const VIDEO = "C:\\videos\\Replay.mp4";
 
-async function open(page: Page, available = true): Promise<void> {
+async function open(page: Page, available = true, compare?: unknown): Promise<void> {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];
   fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: available };
   fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  if (compare !== undefined) fixture.responses.makeComparePreview = compare;
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   await page.goto("/");
@@ -125,6 +126,25 @@ test("a setting's help closes on Esc, a second click or a scroll, never by movin
     box?.dispatchEvent(new Event("scroll"));
   });
   await expect(help).toBeHidden();
+});
+
+test("Compare shows Motionade's frames and ignores what only the export's encoder uses", async ({ page }) => {
+  await open(page, true, { ok: true, url: "https://media.test/piece.mp4", start: 0, seconds: 3, width: 1920, height: 1080 });
+  await chooseMotionade(page);
+  const compare = page.locator("#btn-compare");
+  await expect(compare).toHaveAttribute("aria-label", "Compare with Motionade");
+  await compare.click();
+  await expect(page.locator("#export-compare-name")).toHaveText("Motionade");
+  const pieces = () =>
+    page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === "makeComparePreview").length);
+  await expect.poll(pieces).toBe(1);
+
+  await page.locator("#sz-slider").fill("25");
+  await page.waitForTimeout(900);
+  expect(await pieces()).toBe(1);
+
+  await page.locator("#m-preblend-act").click();
+  await expect.poll(pieces).toBe(2);
 });
 
 test("opening straight into Motionade with no profile of its own exports with Compress's encoding", async ({ page }) => {

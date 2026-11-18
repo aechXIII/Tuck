@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { exportTimeAt, pieceTimeAt } from "../../src/features/preview/export-compare.ts";
+import { compareKey, exportTimeAt, pieceTimeAt } from "../../src/features/preview/export-compare.ts";
+
+test("Motionade's piece depends on its picture, not on how the export is encoded", () => {
+  const motionade = { source: "a.mp4", motionade: { blend: { amount: 1 } }, target_size_bytes: 10, video_encoder: "libx264" };
+  const key = compareKey(motionade);
+  assert.equal(compareKey({ ...motionade, target_size_bytes: 20, video_encoder: "h264_nvenc", _request_id: 4 }), key);
+  assert.notEqual(compareKey({ ...motionade, motionade: { blend: { amount: 2 } } }), key);
+  // every other task's piece is encoded like its export
+  const compress = { source: "a.mp4", target_size_bytes: 10 };
+  assert.equal(compareKey({ ...compress, _request_id: 9 }), compareKey(compress));
+  assert.notEqual(compareKey({ ...compress, target_size_bytes: 20 }), compareKey(compress));
+});
 
 test("segments never moved play back to back, so the playhead's source time maps across the cuts", () => {
   const segments = [{ start: 0, end: 10 }, { start: 12, end: 20 }];
