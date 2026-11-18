@@ -153,9 +153,9 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     making = "";
     if (!result.ok) {
       const code = result.error.code;
-      if (code === "cancelled") return;
+      if (code === "CANCELLED") return;
       dropPiece();
-      if (code === "export_running") setStage("After export");
+      if (code === "EXPORT_RUNNING") setStage("After export");
       else setStage("Couldn’t make the preview", result.error.message);
       return;
     }

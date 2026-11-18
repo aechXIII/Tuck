@@ -112,7 +112,7 @@ test("it waits while an export runs and starts once the exports finish", async (
 });
 
 test("the backend's export_running answer also waits, and a failure keeps its reason", async () => {
-  const busy = harness(() => fail("export_running", "Tuck estimates the size once the exports finish."));
+  const busy = harness(() => fail("EXPORT_RUNNING", "Tuck estimates the size once the exports finish."));
   busy.estimates.update(request(23), false);
   await tick();
   await tick();

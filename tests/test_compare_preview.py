@@ -196,8 +196,8 @@ def test_the_bridge_waits_for_exports_and_reaches_the_page(tmp_path, monkeypatch
         assert method in handlers._HANDLERS
     assert "make_compare_preview" in MEDIA_METHODS
     assert "cancel_compare_preview" not in MEDIA_METHODS
-    assert handlers._domain_code("make_compare_preview", None, "export_running") == "export_running"
-    assert handlers._domain_code("make_compare_preview", None, "cancelled") == "cancelled"
+    assert handlers._domain_code("make_compare_preview", None, "export_running") == "EXPORT_RUNNING"
+    assert handlers._domain_code("make_compare_preview", None, "cancelled") == "CANCELLED"
 
 
 @pytest.mark.parametrize("at", [None, True, -1, "3"])

@@ -79,7 +79,7 @@ test("Save as GIF makes the real GIF of the timeline and saves it with the setti
 });
 
 test("the preview waits for the exports, and a failure says what happened", async ({ page }) => {
-  await open(page, { ok: false, code: "export_running", error: "Tuck makes the preview once the exports finish." });
+  await open(page, { ok: false, code: "EXPORT_RUNNING", error: "Tuck makes the preview once the exports finish." });
   await fromExportMenu(page);
   const dialog = page.getByRole("dialog", { name: "Save as GIF" });
   await expect(dialog.locator("#gif-state")).toHaveText("After export");

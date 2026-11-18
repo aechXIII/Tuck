@@ -265,8 +265,8 @@ def test_refusals_reach_the_page_with_their_codes():
     assert "make_gif_preview" in MEDIA_METHODS
     assert "cancel_gif_preview" not in MEDIA_METHODS
     for method in ("make_gif_preview", "estimate_size"):
-        assert handlers._domain_code(method, None, "export_running") == "export_running"
-        assert handlers._domain_code(method, None, "cancelled") == "cancelled"
+        assert handlers._domain_code(method, None, "export_running") == "EXPORT_RUNNING"
+        assert handlers._domain_code(method, None, "cancelled") == "CANCELLED"
 
 
 def _source(tmp_path: Path) -> Path:

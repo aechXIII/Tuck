@@ -48,7 +48,7 @@ test("Compare asks for a piece of the export at the playhead and shows the line"
 });
 
 test("Compare waits while exports run", async ({ page }) => {
-  await open(page, { ok: false, code: "export_running", error: "Tuck makes the preview once the exports finish." });
+  await open(page, { ok: false, code: "EXPORT_RUNNING", error: "Tuck makes the preview once the exports finish." });
   await page.locator("#btn-compare").click();
   await expect(page.locator("#export-compare-stage")).toHaveText("After export");
 });

@@ -236,8 +236,8 @@ export function installGifDialog(deps: GifDialogDeps): GifDialogApi {
       paintPreview(preview);
       return;
     }
-    if (result.error.code === "cancelled") return;
-    if (result.error.code === "export_running") {
+    if (result.error.code === "CANCELLED") return;
+    if (result.error.code === "EXPORT_RUNNING") {
       waiting = true;
       showState("After export");
       return;

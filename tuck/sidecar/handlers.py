@@ -152,7 +152,7 @@ def _domain_code(method: str, field: object, code: object) -> str | None:
         "export_running",
         "cancelled",
     }:
-        return code
+        return code.upper()
     # the page asks whether to export anyway or pick another folder
     if method in {"enqueue_with_options", "enqueue_batch"} and code == "low_space":
         return "LOW_SPACE"

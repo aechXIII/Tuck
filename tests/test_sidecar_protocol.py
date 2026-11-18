@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
+from tuck.bridge import BridgeAPI
+from tuck.sidecar.handlers import dispatch
 from tuck.sidecar.protocol import (
     PROTOCOL_VERSION,
     Event,
     ProtocolError,
+    Request,
     Response,
     encode_event,
     encode_response,
@@ -140,3 +145,20 @@ def test_frame_fits_counts_utf8_bytes_not_characters() -> None:
     # two bytes each, so half as many characters fill the line
     assert frame_fits("ż" * (MAX_FRAME_BYTES // 2))
     assert not frame_fits("ż" * (MAX_FRAME_BYTES // 2 + 1))
+
+
+@pytest.mark.parametrize("method", ["estimate_size", "make_gif_preview", "make_compare_preview"])
+@pytest.mark.parametrize(
+    ("refusal", "code"), [("export_running", "EXPORT_RUNNING"), ("cancelled", "CANCELLED")]
+)
+def test_a_refused_preview_still_answers_the_page(method: str, refusal: str, code: str) -> None:
+    class Refusing:
+        def __getattr__(self, _name: str) -> Callable[[object], dict[str, object]]:
+            return lambda _request: {"ok": False, "code": refusal, "error": "Not now"}
+
+    request = Request(request_id="r1", method=method, params={"request": {}})
+
+    frame = json.loads(encode_response(dispatch(cast(BridgeAPI, Refusing()), request)))
+
+    assert frame["ok"] is False
+    assert frame["error"]["code"] == code

@@ -117,11 +117,11 @@ export function createSizeEstimates(deps: SizeEstimateDeps): SizeEstimates {
       show(view);
       return;
     }
-    if (result.error.code === "export_running") {
+    if (result.error.code === "EXPORT_RUNNING") {
       show({ state: "waiting", sizeMb: 0, reason: "" });
       return;
     }
-    if (result.error.code === "cancelled") {
+    if (result.error.code === "CANCELLED") {
       show(IDLE);
       return;
     }
