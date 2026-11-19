@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { exportBarView, passFills } from "../../src/features/queue/export-bar.ts";
+import { barParts, exportBarView, passFills } from "../../src/features/queue/export-bar.ts";
 import { emptyQueueView, reduceQueueSnapshot, type QueueItem } from "../../src/features/queue/queue-view.ts";
 
 const MB = 1024 * 1024;
@@ -162,4 +162,10 @@ test("the track's halves fill in turn, one pass after the other", () => {
   assert.deepEqual(passFills(92, 2), [100, 84]);
   assert.deepEqual(passFills(140, 2), [100, 100]);
   assert.deepEqual(passFills(37, 1), [37]);
+  // Motionade's frames are one more part before the encode's passes
+  assert.deepEqual(passFills(50, 3), [100, 50, 0]);
+  assert.deepEqual(passFills(20, 3), [60, 0, 0]);
+  assert.equal(barParts(3, true), 3);
+  assert.equal(barParts(undefined, true), 2);
+  assert.equal(barParts(null, false), 1);
 });

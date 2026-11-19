@@ -43,6 +43,7 @@ export interface QueueItem {
     // pictures a second, sent only while frames are blended
     readonly fps?: number | null;
     readonly eta_seconds?: number | null;
+    readonly segments?: number | null;
     readonly indeterminate?: boolean;
     readonly stage?: string;
     // set while a size retry starts and while its result is checked

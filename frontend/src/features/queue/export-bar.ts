@@ -14,7 +14,7 @@ export type ExportBarView =
       /** The whole export's percent, or null while a step runs that has no measured amount. */
       readonly percent: number | null;
       /** Two-pass exports draw their track in two halves, the way the percent counts them. */
-      readonly passes: 1 | 2;
+      readonly passes: number;
       /** What the step is called when there is no percent to show, such as "Preparing". */
       readonly stage: string;
       /** A size retry's try, such as "Second try · adjusting bitrate". */
@@ -66,7 +66,7 @@ export type ExportBarView =
   | { readonly kind: "paused"; readonly count: number };
 
 // stages whose percent measures the export itself; the rest are named instead
-const MEASURED_STAGES = new Set(["encoding", "pass_1", "pass_2", "copying", "joining", "encoding_edges"]);
+const MEASURED_STAGES = new Set(["frames", "encoding", "pass_1", "pass_2", "copying", "joining", "encoding_edges"]);
 
 // the phase the backend names, without the numbers runningDetail would add
 function stageName(item: QueueItem): string {
@@ -89,7 +89,7 @@ function runningView(item: QueueItem, view: QueueViewState, waiting: number, fai
     sourcePath: item.source_path ?? "",
     title: itemName(item),
     percent: measured ? Math.max(0, Math.min(100, Math.round(view.progress))) : null,
-    passes: item.two_pass ? 2 : 1,
+    passes: barParts(info.segments, item.two_pass),
     stage: running ? stageName(item) : "Waiting",
     attempt: (running && attemptStatus(item, view.attempt)) || "",
     fps: running && !paused && info.fps != null && fps > 0 ? fps : null,
@@ -161,9 +161,16 @@ export function exportBarView(
   return canceled ? { kind: "canceled", count: canceled } : { kind: "hidden" };
 }
 
-/** How full each half of the track is, given the whole export's percent: the first pass is 0 to 50%. */
-export function passFills(percent: number, passes: 1 | 2): readonly number[] {
+/** How many equal parts the track has: the encode's passes, and Motionade's frames before them. */
+export function barParts(segments: unknown, twoPass: unknown): number {
+  const count = Number(segments);
+  if (Number.isInteger(count) && count >= 1 && count <= 3) return count;
+  return twoPass ? 2 : 1;
+}
+
+/** How full each part of the track is, given the whole export's percent: with two, the first is 0 to 50%. */
+export function passFills(percent: number, passes: number): readonly number[] {
   const value = Math.max(0, Math.min(100, percent));
-  if (passes === 1) return [value];
-  return [Math.min(100, value * 2), Math.max(0, (value - 50) * 2)];
+  const parts = Math.max(1, Math.round(passes));
+  return Array.from({ length: parts }, (_, index) => Math.max(0, Math.min(100, value * parts - index * 100)));
 }

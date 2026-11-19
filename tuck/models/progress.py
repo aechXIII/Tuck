@@ -6,6 +6,8 @@ from enum import Enum
 
 class EncodeStage(Enum):
     PREPARING = "preparing"
+    # Motionade's frames, made before the encode; it counts as one more pass on the bar
+    FRAMES = "frames"
     PROBING = "probing"
     ENCODING = "encoding"
     COPYING = "copying"
@@ -38,6 +40,8 @@ class EncodeProgress:
     max_retries: int | None = None
     message: str = ""
     indeterminate: bool = False
+    # how many equal parts the export bar shows: the encode's passes, and Motionade's frames
+    segments: int | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -56,6 +60,7 @@ class EncodeProgress:
             "retry_number": self.retry_number,
             "max_retries": self.max_retries,
             "message": self.message,
+            "segments": self.segments,
             "status_text": self.status_text(),
         }
 
@@ -63,6 +68,8 @@ class EncodeProgress:
         stage = self.stage
         if stage == EncodeStage.PREPARING:
             return self.message or "Preparing"
+        if stage == EncodeStage.FRAMES:
+            return "Making frames"
         if stage == EncodeStage.PROBING:
             return "Probing"
         if stage == EncodeStage.PASS_1:

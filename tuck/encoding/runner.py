@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import collections
 import contextlib
 import copy
+import dataclasses
 import errno
 import logging
 import math
@@ -152,6 +154,46 @@ class EncodeError(Exception):
 
 class EncodeCancelled(Exception):
     pass
+
+
+class FramesRate:
+    """Frames made a second, over the last two seconds of making them."""
+
+    WINDOW = 2.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._seen: collections.deque[tuple[float, float]] = collections.deque()
+
+    def note(self, made: float) -> float | None:
+        now = self._clock()
+        self._seen.append((now, made))
+        while len(self._seen) > 2 and now - self._seen[1][0] >= self.WINDOW:
+            self._seen.popleft()
+        first_time, first_made = self._seen[0]
+        if now - first_time < 0.25 or made <= first_made:
+            return None
+        return (made - first_made) / (now - first_time)
+
+
+def after_frames(on_progress: ProgressCallback | None, segments: int) -> ProgressCallback | None:
+    """The encode's progress once Motionade's frames are made: their part of the bar stays full."""
+    if on_progress is None:
+        return None
+    done = 100.0 / segments
+
+    def report(progress: EncodeProgress | float) -> None:
+        if isinstance(progress, EncodeProgress):
+            progress = dataclasses.replace(
+                progress,
+                percent=done + progress.percent * (100.0 - done) / 100.0,
+                segments=segments,
+            )
+        else:
+            progress = done + float(progress) * (100.0 - done) / 100.0
+        on_progress(progress)
+
+    return report
 
 
 def _emit(on_progress: ProgressCallback | None, progress: EncodeProgress | float) -> None:
@@ -357,6 +399,7 @@ class FFmpegEngine:
         ffmpeg: str,
         total_duration: float,
         on_progress: ProgressCallback | None,
+        segments: int,
     ) -> None:
         """Motionade's frames, made once into the workspace; every encode attempt reads them."""
         from ..motionade.chain import motionade_chain
@@ -368,15 +411,24 @@ class FFmpegEngine:
             if self._cancel_event.is_set():
                 raise EncodeCancelled("Encoding cancelled by user")
 
+        rate = (
+            motionade_chain(plan.motionade, plan.source_info).output_rate
+            if plan.motionade is not None and plan.source_info is not None
+            else None
+        )
+        frames = float(timeline_duration(plan) * rate) if rate is not None else 0.0
+        made = FramesRate()
+
         def progress(fraction: float) -> None:
             _emit(
                 on_progress,
                 EncodeProgress(
-                    percent=0.0,
-                    stage=EncodeStage.PREPARING,
+                    percent=fraction * 100.0 / segments,
+                    stage=EncodeStage.FRAMES,
                     current_time=fraction * total_duration,
                     duration=total_duration,
-                    message=f"Making frames ({int(fraction * 100)}%)",
+                    fps=made.note(fraction * frames),
+                    segments=segments,
                 ),
             )
 
@@ -392,6 +444,12 @@ class FFmpegEngine:
             raise
         except ValueError as exc:
             raise EncodeError(str(exc)) from exc
+
+    def _encode_passes(self, plan: EncodePlan, ffmpeg: str) -> int:
+        """How many passes the encode will take, as the bar counts them."""
+        if not plan.two_pass:
+            return 1
+        return 2 if plan.video_encoder != "libx265" or x265_writes_pass_stats(ffmpeg) else 1
 
     def encode(
         self,
@@ -468,9 +526,16 @@ class FFmpegEngine:
                     self._prepared_video = self.motionade_frames
                 elif plan.motionade is not None:
                     self._prepared_video = transaction.workspace / "motionade.nut"
+                    segments = 1 + self._encode_passes(plan, ffmpeg_path)
                     self._make_motionade_frames(
-                        plan, self._prepared_video, ffmpeg_path, total_duration, on_progress
+                        plan,
+                        self._prepared_video,
+                        ffmpeg_path,
+                        total_duration,
+                        on_progress,
+                        segments,
                     )
+                    on_progress = after_frames(on_progress, segments)
                 elif self._tmix is None and can_stream_blend(plan):
                     self._stream_plan = plan
                 elif plan.frame_blending.enabled and self._tmix is None:
