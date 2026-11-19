@@ -2266,6 +2266,27 @@ def estimate_size_from_bitrate(
     return int(video_bytes + audio_bytes + overhead)
 
 
+PROFILE_ID_MOTIONADE_QUALITY = "motionade-quality-18"
+
+
+def default_motionade_profiles() -> list[Profile]:
+    """Motionade's profile before any are saved: the GPU when there is one, at a quality level that
+    keeps the blur. Auto falls back to the CPU at the same level."""
+    return [
+        Profile(
+            name="Motionade - Quality 18",
+            profile_id=PROFILE_ID_MOTIONADE_QUALITY,
+            video_encoder=ENCODER_AUTO_FAST,
+            rate_control_method=RCM_CQ,
+            cq=18,
+            crf=18,
+            two_pass=False,
+            keep_audio=True,
+            motionade=MotionadeSettings(),
+        )
+    ]
+
+
 def find_profile_by_id(profiles: list[Profile], profile_id: str) -> Profile | None:
     profile_id = normalize_profile_id(profile_id)
     for p in profiles:

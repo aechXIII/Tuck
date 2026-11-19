@@ -114,10 +114,14 @@ def test_motionade_profiles_are_saved_where_an_older_tuck_never_reads(tmp_path, 
     # 0.7.2 refuses the whole file for one field it doesn't know
     older_fields = _PROFILE_KNOWN - {"motionade"}
     assert all(set(entry) <= older_fields for entry in regular["profiles"])
-    assert [entry["profile_id"] for entry in motionade["profiles"]] == ["smooth"]
+    assert [entry["profile_id"] for entry in motionade["profiles"]] == [
+        "motionade-quality-18",
+        "smooth",
+    ]
 
     again = _isolated(tmp_path, monkeypatch)
-    assert [p.profile_id for p in again.get_profiles() if p.is_motionade] == ["smooth"]
+    ids = [p.profile_id for p in again.get_profiles() if p.is_motionade]
+    assert ids == ["motionade-quality-18", "smooth"]
     assert len(again.get_profiles()) == len(manager.get_profiles())
 
 
@@ -142,7 +146,24 @@ def test_motionade_profiles_from_a_newer_tuck_stay_untouched(tmp_path, monkeypat
     assert (tmp_path / "motionade-profiles.json").read_text(encoding="utf-8") == newer
 
 
-def test_the_last_compress_profile_stays_but_the_last_motionade_one_can_go(tmp_path, monkeypatch):
+def test_motionade_starts_with_a_profile_on_the_gpu_at_quality_18(tmp_path, monkeypatch):
+    from tuck.models import ENCODER_AUTO_FAST, RCM_CQ
+
+    manager = _isolated(tmp_path, monkeypatch)
+
+    [profile] = [p for p in manager.get_profiles() if p.is_motionade]
+    assert (profile.name, profile.video_encoder) == ("Motionade - Quality 18", ENCODER_AUTO_FAST)
+    assert (profile.rate_control_method, profile.cq, profile.crf) == (RCM_CQ, 18, 18)
+    assert profile.two_pass is False and profile.keep_audio is True
+    # a file left empty by an earlier build starts from it again
+    (tmp_path / "motionade-profiles.json").write_text(
+        '{"version": 1, "profiles": []}', encoding="utf-8"
+    )
+    again = _isolated(tmp_path, monkeypatch)
+    assert [p.profile_id for p in again.get_profiles() if p.is_motionade] == [profile.profile_id]
+
+
+def test_every_task_keeps_its_last_profile(tmp_path, monkeypatch):
     from tuck.profile_service import ProfileService
 
     manager = _isolated(tmp_path, monkeypatch)
@@ -152,12 +173,12 @@ def test_the_last_compress_profile_stays_but_the_last_motionade_one_can_go(tmp_p
     manager.save()
     service = ProfileService(manager)
 
-    assert service.delete(str(keep.profile_id)) == {
-        "ok": False,
-        "error": "Cannot delete the last profile",
-    }
+    refused = {"ok": False, "error": "Cannot delete the last profile"}
+    assert service.delete(str(keep.profile_id)) == refused
+    assert service.delete("smooth") == refused
+    manager.set_profiles([keep, smooth, replace(smooth, name="Other", profile_id="other")])
     assert service.delete("smooth")["ok"] is True
-    assert [p.profile_id for p in manager.get_profiles()] == [keep.profile_id]
+    assert [p.profile_id for p in manager.get_profiles()] == [keep.profile_id, "other"]
 
 
 def _info(**overrides: object) -> VideoInfo:

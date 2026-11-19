@@ -121,9 +121,13 @@ class ProfileService:
         found = find_profile_by_id(profiles, profile_id)
         if found is None:
             return {"ok": False, "error": f"Profile not found: {profile_id}"}
-        # Compress and Upscale need a profile to start from; Motionade starts from its own settings
-        others = [p for p in profiles if not p.is_motionade and p.profile_id != profile_id]
-        if not found.is_motionade and not others:
+        # every task needs a profile to start from; Motionade's are counted on their own
+        others = [
+            p
+            for p in profiles
+            if p.is_motionade == found.is_motionade and p.profile_id != profile_id
+        ]
+        if not others:
             return {"ok": False, "error": "Cannot delete the last profile"}
 
         remaining = [profile for profile in profiles if profile.profile_id != profile_id]

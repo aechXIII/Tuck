@@ -718,8 +718,9 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const previousId = sel.value;
     sel.replaceChildren();
     if (!matching.length) {
-      // Motionade has no profiles until one is saved. Coming from Compress the form is already
-      // filled in; opening straight into Motionade it takes Compress's last encoding settings
+      // Motionade has no profiles only when its file can't be read. Coming from Compress the
+      // form is already filled in; opening straight into Motionade it takes Compress's last
+      // encoding settings
       if (task === "motionade" && !select("preset-sel").value) {
         const compress = profiles().filter((p) => profileTask(p) === "compression");
         const base = compress.find((p) => p.profile_id === lastComp) ?? compress[0];

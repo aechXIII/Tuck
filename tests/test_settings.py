@@ -65,7 +65,8 @@ class TestSettingsManager:
         monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
 
         mgr = SettingsManager()
-        profiles = mgr.get_profiles()
+        # Motionade's own default comes from its own file
+        profiles = [p for p in mgr.get_profiles() if not p.is_motionade]
         assert len(profiles) == len(DEFAULT_PROFILES)
         ids = {p.profile_id for p in profiles}
         assert PROFILE_ID_DISCORD_FREE in ids
@@ -907,7 +908,8 @@ class TestBackupRecovery:
 
         recovered = SettingsManager().get_profiles()
 
-        assert {profile.profile_id for profile in recovered} == BUILTIN_PROFILE_IDS
+        regular = {profile.profile_id for profile in recovered if not profile.is_motionade}
+        assert regular == BUILTIN_PROFILE_IDS
 
     def test_invalid_primary_does_not_replace_last_known_good_backup(self, tmp_path, monkeypatch):
         self._configure_dirs(tmp_path, monkeypatch)
@@ -1132,7 +1134,8 @@ class TestProfilesFromAnotherBuild:
             assert result["ok"] is False
             assert "different version of Tuck" in result["error"]
         assert profiles_path().read_text(encoding="utf-8") == raw
-        assert len(manager.get_profiles()) == len(DEFAULT_PROFILES)
+        regular = [profile for profile in manager.get_profiles() if not profile.is_motionade]
+        assert len(regular) == len(DEFAULT_PROFILES)
 
 
 class TestIndependentManagers:

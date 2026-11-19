@@ -53,6 +53,7 @@ from .models import (
     WORKFLOW_UPSCALE,
     AppSettings,
     Profile,
+    default_motionade_profiles,
     dicts_to_profiles,
     find_profile_by_id,
     migrate_profile_ids,
@@ -622,13 +623,14 @@ class SettingsManager:
         path = motionade_profiles_path()
         self._motionade_readable = True
         if not path.exists():
-            return []
+            return default_motionade_profiles()
         for candidate in (path, _backup_path(path)):
             # a missing backup is no stand-in for a file this version can't read
             if not candidate.exists():
                 continue
             try:
-                return read_motionade_profiles(candidate)
+                # Motionade always has a profile to start from, as the other tasks do
+                return read_motionade_profiles(candidate) or default_motionade_profiles()
             except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError):
                 continue
         # a file from a newer Tuck stays untouched; a Motionade profile change is refused instead

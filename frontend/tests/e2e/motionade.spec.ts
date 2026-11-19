@@ -4,6 +4,22 @@ import { healthyBackendFixture, installFakeBackend } from "../fixtures/fake-back
 
 const VIDEO = "C:\\videos\\Replay.mp4";
 
+// Motionade's own profile, as the backend starts it
+const QUALITY_18 = {
+  profile_id: "motionade-quality-18",
+  name: "Motionade - Quality 18",
+  workflow: "compression",
+  video_encoder: "auto_fast",
+  preset: "medium",
+  rate_control_method: "cq",
+  cq: 18,
+  crf: 18,
+  two_pass: false,
+  keep_audio: true,
+  target_size_bytes: 20 * 1024 * 1024,
+  motionade: {},
+};
+
 async function open(page: Page, available = true, compare?: unknown, progress?: unknown): Promise<void> {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];
@@ -232,7 +248,7 @@ test("Motionade's preview shows its count and can be stopped and made again", as
   await expect(stage.getByRole("button", { name: "Stop" })).toBeVisible();
 });
 
-test("opening straight into Motionade with no profile of its own exports with Compress's encoding", async ({ page }) => {
+test("Motionade starts with its own profile on the GPU at quality level 18", async ({ page }) => {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];
   fixture.responses.getSettings = {
@@ -241,6 +257,7 @@ test("opening straight into Motionade with no profile of its own exports with Co
     last_task: "motionade",
     last_compress_profile_id: "small",
     profiles: [
+      { ...QUALITY_18 },
       { profile_id: "other", name: "Other", workflow: "compression", video_encoder: "libx264", preset: "fast", target_size_bytes: 50 * 1024 * 1024 },
       { profile_id: "small", name: "Small", workflow: "compression", video_encoder: "libx264", preset: "slow", target_size_bytes: 20 * 1024 * 1024 },
     ],
@@ -253,11 +270,14 @@ test("opening straight into Motionade with no profile of its own exports with Co
   await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
 
   await expect.poll(async () => (await plans(page)).some((plan) => plan["motionade"])).toBe(true);
-  expect((await plans(page)).filter((plan) => plan["motionade"]).at(-1)).toMatchObject({
-    preset: "slow",
-    video_encoder: "libx264",
-    target_size_bytes: 20 * 1024 * 1024,
-  });
+  const last = async () => (await plans(page)).filter((plan) => plan["motionade"]).at(-1);
+  expect(await last()).toMatchObject({ video_encoder: "auto_fast", rate_control_method: "cq", cq: 18, two_pass: false });
+
+  // Compress keeps its own profile, and coming back starts Motionade the same way
+  await page.locator("#wf-c").click();
+  await expect.poll(async () => (await plans(page)).at(-1)).toMatchObject({ preset: "slow", video_encoder: "libx264" });
+  await page.locator("#wf-m").click();
+  await expect.poll(async () => (await plans(page)).at(-1)).toMatchObject({ video_encoder: "auto_fast", cq: 18 });
 });
 
 test("while Compare shows Motionade's piece, playback begun inside it repeats it", async ({ page }) => {
