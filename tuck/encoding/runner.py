@@ -85,6 +85,26 @@ _MAX_STDERR_LINES = 200
 ProgressCallback = Callable[[Any], None]
 
 
+def can_stream_motionade(plan: EncodePlan) -> bool:
+    """Motionade's frames go straight into the encoder when the export is one encode: a size
+    goal's retries and a second pass read the frames again, so those make them once on disk."""
+    one_attempt = (
+        plan.workflow == WORKFLOW_UPSCALE
+        or plan.rate_control == RC_EXPLICIT_BITRATE
+        or plan.rate_control_method in QUALITY_RC_METHODS
+    )
+    return bool(
+        plan.motionade is not None
+        and plan.source_info is not None
+        and one_attempt
+        and not plan.two_pass
+        and (
+            plan.video_encoder != ENCODER_AUTO_COMPRESSION
+            or plan.rate_control_method in QUALITY_RC_METHODS
+        )
+    )
+
+
 def _execution_plan(requested_plan: EncodePlan, encoder: str, auto: bool) -> EncodePlan:
     plan = copy.deepcopy(requested_plan)
     plan.video_encoder = encoder
@@ -253,6 +273,7 @@ class FFmpegEngine:
         self._gpu_decode_codec = ""
         self._vaapi_device: VaapiEncodeDevice | None = None
         self._stream_plan: EncodePlan | None = None
+        self._stream_motionade = False
         self._cut_runner = CutRunner()
         self._low_priority = False
         # set while exports may run; a pause clears it, and a new FFmpeg waits for it
@@ -462,6 +483,7 @@ class FFmpegEngine:
         self._gpu_decode_codec = ""
         self._vaapi_device = None
         self._stream_plan = None
+        self._stream_motionade = False
         if isinstance(plan, CutPlan):
             self._last_stderr = ""
             try:
@@ -524,6 +546,8 @@ class FFmpegEngine:
                 )
                 if plan.motionade is not None and self.motionade_frames is not None:
                     self._prepared_video = self.motionade_frames
+                elif can_stream_motionade(plan):
+                    self._stream_motionade = True
                 elif plan.motionade is not None:
                     self._prepared_video = transaction.workspace / "motionade.nut"
                     segments = 1 + self._encode_passes(plan, ffmpeg_path)
@@ -613,6 +637,7 @@ class FFmpegEngine:
             self._gpu_decode_codec = ""
             self._vaapi_device = None
             self._stream_plan = None
+            self._stream_motionade = False
 
     def make_gif(
         self,
@@ -1284,6 +1309,10 @@ class FFmpegEngine:
         retry_number: int | None = None,
         max_retries: int | None = None,
     ) -> Path:
+        if self._stream_motionade:
+            return self._encode_motionade_stream(
+                ffmpeg, plan, source, output, total_duration, on_progress
+            )
         cmd = [
             *build_base_cmd(
                 ffmpeg,
@@ -1313,6 +1342,69 @@ class FFmpegEngine:
         if self._cancel_event.is_set():
             raise EncodeCancelled("Encoding cancelled by user")
 
+        return output
+
+    def _encode_motionade_stream(
+        self,
+        ffmpeg: str,
+        plan: EncodePlan,
+        source: Path,
+        output: Path,
+        total_duration: float,
+        on_progress: ProgressCallback | None,
+    ) -> Path:
+        """Motionade's worker hands its frames to the export's own FFmpeg, with no lossless copy
+        in between; the finished file is checked against the export's clock instead."""
+        from ..motionade.chain import motionade_chain
+        from ..motionade.diagnostics import read_tail
+        from ..motionade.job import prepare_motionade
+        from ..motionade.timing import timeline_duration
+        from ..motionade.verification import verify_frames
+
+        if plan.motionade is None or plan.source_info is None:
+            raise EncodeError("A Motionade export needs its settings")
+        rate = motionade_chain(plan.motionade, plan.source_info).output_rate
+        expected = math.ceil(timeline_duration(plan) * rate)
+        cmd = [
+            *build_base_cmd(
+                ffmpeg, plan, source, streamed_motionade=rate, vaapi_device=self._vaapi_device
+            ),
+            str(output),
+        ]
+        logger.info("Motionade into the encoder: %s", " ".join(cmd))
+        made = FramesRate()
+
+        def check_cancel() -> None:
+            if self._cancel_event.is_set():
+                raise EncodeCancelled("Encoding cancelled by user")
+
+        def progress(fraction: float) -> None:
+            _emit(
+                on_progress,
+                EncodeProgress(
+                    percent=fraction * 100.0,
+                    stage=EncodeStage.FRAMES,
+                    current_time=fraction * total_duration,
+                    duration=total_duration,
+                    fps=made.note(fraction * expected),
+                    segments=1,
+                ),
+            )
+
+        # a paused export starts only once it is resumed, as a new FFmpeg would
+        self._unpaused.wait()
+        check_cancel()
+        progress(0.0)
+        try:
+            prepare_motionade(plan, output, check_cancel, progress, ffmpeg, final_command=cmd)
+            verify_frames(output, rate, expected, check_cancel)
+        except EncodeCancelled:
+            raise
+        except ValueError as exc:
+            log = output.with_suffix(".encode.log")
+            detail = read_tail(log, _MAX_STDERR_DIAG) if log.is_file() else str(exc)
+            self._last_stderr = detail
+            raise EncodeError(str(exc), stderr=detail) from exc
         return output
 
     def _consume_stderr(

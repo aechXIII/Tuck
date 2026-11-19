@@ -638,14 +638,14 @@ def _motionade_picture_filters(plan: EncodePlan) -> str:
 
 def _motionade_frames_input(plan: EncodePlan, ffmpeg: str, rate: Fraction) -> list[str]:
     """An FFmpeg reading Motionade's raw frames from its input."""
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", *_motionade_raw_input(plan, rate)]
+
+
+def _motionade_raw_input(plan: EncodePlan, rate: Fraction) -> list[str]:
     info = plan.source_info
     if info is None:
         raise ValueError("Motionade needs the recording's details")
     return [
-        ffmpeg,
-        "-hide_banner",
-        "-loglevel",
-        "error",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -1002,6 +1002,7 @@ def build_base_cmd(
     blend: TmixBlend | None = None,
     hardware_decode: HardwareDecode | None = None,
     streamed_video: bool = False,
+    streamed_motionade: Fraction | None = None,
     vaapi_device: VaapiEncodeDevice | None = None,
     cuda_blend: bool = False,
 ) -> list[str]:
@@ -1012,8 +1013,17 @@ def build_base_cmd(
         raise ValueError("An export can use only one blended video input")
     if streamed_video and (plan.source_info is None or plan.target_fps <= 0):
         raise ValueError("Streamed blending needs source dimensions and a positive output rate")
-    # explicit progress records are flushed independently of console status output
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "info", "-nostats", "-progress", "pipe:2"]
+    if streamed_motionade is not None:
+        if prepared_video is not None or blend is not None or streamed_video:
+            raise ValueError("An export can use only one blended video input")
+        if plan.motionade is None:
+            raise ValueError("Streamed Motionade frames need the export's Motionade settings")
+        prepared_video = Path("pipe:0")
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "info", "-nostats"]
+    if streamed_motionade is None:
+        # explicit progress records are flushed independently of console status output; the
+        # Motionade worker counts frames itself and keeps FFmpeg's messages for a failure
+        cmd += ["-progress", "pipe:2"]
     if vaapi_device is not None and vaapi:
         cmd += vaapi_device.init_args
 
@@ -1130,7 +1140,10 @@ def build_base_cmd(
         imported_inputs.append((len(imported_inputs) + source_inputs, track, clip))
 
     input_count = source_inputs + len(imported_inputs)
-    if prepared_video is not None:
+    if streamed_motionade is not None:
+        cmd += _motionade_raw_input(plan, streamed_motionade)
+        input_count += 1
+    elif prepared_video is not None:
         cmd += ["-i", str(prepared_video)]
         input_count += 1
     elif streamed_video:
