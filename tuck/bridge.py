@@ -797,7 +797,15 @@ class BridgeAPI:
         """How many of the piece's frames are made, and its first picture once there is one."""
         progress = self._compare_previews.progress()
         if progress is None:
-            return {"ok": True, "piece": 0, "made": 0, "total": 0, "still_url": None}
+            return {
+                "ok": True,
+                "piece": 0,
+                "start": 0.0,
+                "seconds": 0.0,
+                "made": 0,
+                "total": 0,
+                "still_url": None,
+            }
         still_url: str | None = None
         older: tuple[Path, str] | None = None
         if progress.still is not None:
@@ -810,6 +818,8 @@ class BridgeAPI:
         return {
             "ok": True,
             "piece": progress.piece,
+            "start": progress.start,
+            "seconds": progress.seconds,
             "made": progress.made,
             "total": progress.total,
             "still_url": still_url,

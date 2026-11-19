@@ -143,9 +143,12 @@ test("Compare shows Motionade's frames first, then their real encode", async ({ 
         .map((call) => Boolean((call.args[0] as { encoded?: boolean }).encoded)),
     );
   await expect.poll(pieces).toEqual([false, true]);
+  const band = page.locator("#compare-band");
+  await expect(band).toHaveAttribute("data-state", "quick");
   // the test media never loads, so say the encoded piece is ready
   await page.locator("#export-compare-video-next").dispatchEvent("canplay");
   await expect(name).toHaveText(/^Motionade · 10 MB$/);
+  await expect(band).toHaveAttribute("data-state", "encoded");
   await expect(page.locator("#export-compare-stage")).toBeHidden();
 
   // the size only changes the encode, so the frames aren't made again
@@ -159,6 +162,9 @@ test("Compare shows Motionade's frames first, then their real encode", async ({ 
   await page.locator("#m-preblend-act").click();
   await expect.poll(async () => (await pieces()).filter((encoded) => !encoded).length).toBe(2);
   await expect(name).toHaveText("Motionade");
+
+  await compare.click();
+  await expect(band).toBeHidden();
 });
 
 test("Motionade's preview shows its count and can be stopped and made again", async ({ page }) => {
@@ -168,7 +174,7 @@ test("Motionade's preview shows its count and can be stopped and made again", as
   fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
   fixture.holdMethods = ["makeComparePreview"];
-  fixture.responses.comparePreviewProgress = { piece: 1, made: 45, total: 180, still_url: null };
+  fixture.responses.comparePreviewProgress = { piece: 1, start: 3, seconds: 3, made: 45, total: 180, still_url: null };
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   await page.goto("/");
@@ -180,6 +186,14 @@ test("Motionade's preview shows its count and can be stopped and made again", as
 
   await page.locator("#btn-compare").click();
   await expect(stage).toContainText("Making preview · 45 of 180 frames");
+  // the ruler shows where the piece is and how much of it is made: 3 s of 12, a quarter filled
+  const band = page.locator("#compare-band");
+  await expect(band).toHaveAttribute("data-state", "making");
+  const span = band.locator(".compare-band-span");
+  await expect(span).toHaveCount(1);
+  expect(await span.evaluate((part) => (part as HTMLElement).style.left)).toBe("25%");
+  expect(await span.evaluate((part) => (part as HTMLElement).style.width)).toBe("25%");
+  expect(await span.locator("i").evaluate((fill) => (fill as HTMLElement).style.width)).toBe("25%");
   // with room beside the words, Stop stays on their line
   const onOneLine = await stage.evaluate((element) => {
     const words = element.querySelector("span")!.getBoundingClientRect();
@@ -190,6 +204,7 @@ test("Motionade's preview shows its count and can be stopped and made again", as
 
   await stage.getByRole("button", { name: "Stop" }).click();
   await expect(stage).toContainText("Preview stopped");
+  await expect(band).toBeHidden();
   await expect.poll(() => calls("cancelComparePreview")).toBe(1);
   await page.waitForTimeout(800);
   expect(await calls("makeComparePreview")).toBe(1);
@@ -225,6 +240,61 @@ test("opening straight into Motionade with no profile of its own exports with Co
     video_encoder: "libx264",
     target_size_bytes: 20 * 1024 * 1024,
   });
+});
+
+test("while Compare shows Motionade's piece, playback begun inside it repeats it", async ({ page }) => {
+  // the test video has no media, so its clock and play state are kept here
+  await page.addInitScript(() => {
+    type Clocked = HTMLMediaElement & { mockPlaying?: boolean; mockTime?: number };
+    HTMLMediaElement.prototype.play = function (this: Clocked) {
+      this.mockPlaying = true;
+      this.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function (this: Clocked) {
+      this.mockPlaying = false;
+      this.dispatchEvent(new Event("pause"));
+    };
+    Object.defineProperty(HTMLMediaElement.prototype, "paused", {
+      get(this: Clocked) {
+        return !this.mockPlaying;
+      },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      get(this: Clocked) {
+        return this.mockTime ?? 0;
+      },
+      set(this: Clocked, value: number) {
+        this.mockTime = value;
+      },
+    });
+  });
+  await open(page, true, { ok: true, url: "https://media.test/piece.mp4", start: 4, seconds: 3, width: 1920, height: 1080 });
+  await chooseMotionade(page);
+  const clock = (time?: number) =>
+    page.evaluate((value) => {
+      const video = document.getElementById("vid") as HTMLVideoElement;
+      if (value !== undefined) video.currentTime = value;
+      return video.currentTime;
+    }, time);
+  await clock(4);
+  await page.locator("#btn-compare").click();
+  await expect(page.locator("#compare-band")).toHaveAttribute("data-state", "quick");
+  await expect(page.locator("#compare-band .compare-band-span")).toHaveCount(1);
+
+  await page.locator("#btn-play").click();
+  await expect(page.locator("#btn-play")).toHaveClass(/playing/);
+  await clock(5);
+  await clock(6.99);
+  await expect.poll(() => clock()).toBe(4);
+  await expect(page.locator("#btn-play")).toHaveClass(/playing/);
+
+  // moving away ends the loop, so reaching the end again plays on
+  await clock(10);
+  await page.waitForTimeout(300);
+  await clock(6.99);
+  await page.waitForTimeout(300);
+  expect(await clock()).toBe(6.99);
 });
 
 test("the 4 key chooses Motionade", async ({ page }) => {

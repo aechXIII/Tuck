@@ -198,6 +198,8 @@ def test_the_bridge_waits_for_exports_and_reaches_the_page(tmp_path, monkeypatch
     assert api.compare_preview_progress() == {
         "ok": True,
         "piece": 0,
+        "start": 0.0,
+        "seconds": 0.0,
         "made": 0,
         "total": 0,
         "still_url": None,
@@ -267,6 +269,7 @@ def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
     assert preview.path.read_bytes() == b"picture"
     # 3 s at 60 fps, and the picture at the playhead, which is where this piece starts
     assert (seen["halfway"].piece, seen["halfway"].made, seen["halfway"].total) == (7, 90, 180)
+    assert (seen["halfway"].start, seen["halfway"].seconds) == (2.0, 3.0)
     assert seen["still"].index == 0
     assert seen["with_still"].still.read_bytes() == b"first"
     assert seen["command"][-1] == str(seen["output"])

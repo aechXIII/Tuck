@@ -106,6 +106,9 @@ class ComparePreviewProgress:
     """How far the piece being made has come. Only Motionade's piece reports frames."""
 
     piece: int
+    # where the piece sits in the export
+    start: float = 0.0
+    seconds: float = 0.0
     made: int = 0
     total: int = 0
     # the made frame at the playhead, saved while the rest are still being made
@@ -298,7 +301,7 @@ class ComparePreviews:
             older, self._engine = self._engine, engine
             self._generation += 1
             generation = self._generation
-            self._start_progress(ComparePreviewProgress(piece))
+            self._start_progress(ComparePreviewProgress(piece, start, min(length, total - start)))
             output = self._folder() / f"compare-{uuid.uuid4().hex}.mp4"
         if older is not None:
             older.cancel()

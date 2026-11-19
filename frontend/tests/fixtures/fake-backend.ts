@@ -57,7 +57,7 @@ export function healthyBackendFixture(): FakeBackendFixture {
       estimateSize: { size_bytes: 0, video_bytes: 0, audio_bytes: 0, sampled_seconds: 0, encoder: "libx264" },
       cancelSizeEstimate: { cancelled: false },
       cancelGifPreview: { cancelled: false },
-      comparePreviewProgress: { piece: 0, made: 0, total: 0, still_url: null },
+      comparePreviewProgress: { piece: 0, start: 0, seconds: 0, made: 0, total: 0, still_url: null },
       cancelComparePreview: { cancelled: false },
     },
     startup: { files: [], sendto: null },

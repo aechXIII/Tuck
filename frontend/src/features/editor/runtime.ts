@@ -835,6 +835,8 @@ export function installEditorRuntime(
     aim: () => encoding?.compareAim() ?? "",
     playhead: () => player?.timelineTime() ?? 0,
     playing: () => player?.isPlaying() ?? false,
+    continueAt: (time) => player?.continuePlaybackAt(time),
+    duration: () => timeline.videoDuration(),
     onChange: (on) => {
       if (on && lutCompareToggle?.checked) {
         lutCompareToggle.checked = false;

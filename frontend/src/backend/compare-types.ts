@@ -25,6 +25,9 @@ export interface ComparePreviewPayload extends JsonObject {
 /** How far Motionade's piece has come while it is made. */
 export interface ComparePreviewProgress extends JsonObject {
   readonly piece: number;
+  /** where the piece sits in the export */
+  readonly start: number;
+  readonly seconds: number;
   readonly made: number;
   readonly total: number;
   /** the made frame at the playhead, once it exists */
@@ -51,7 +54,8 @@ export function isComparePreviewPayload(value: unknown): value is ComparePreview
 
 export function isComparePreviewProgress(value: unknown): value is ComparePreviewProgress {
   return record(value)
-    && count(value.piece) && count(value.made) && count(value.total)
+    && count(value.piece) && count(value.start) && count(value.seconds)
+    && count(value.made) && count(value.total)
     && (value.still_url === null || typeof value.still_url === "string");
 }
 

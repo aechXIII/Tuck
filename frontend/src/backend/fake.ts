@@ -241,7 +241,7 @@ class DeterministicFakeBackend implements BackendClient {
     return this.#record(
       "comparePreviewProgress",
       [],
-      this.#responses.comparePreviewProgress ?? success({ piece: 0, made: 0, total: 0, still_url: null }),
+      this.#responses.comparePreviewProgress ?? success({ piece: 0, start: 0, seconds: 0, made: 0, total: 0, still_url: null }),
     );
   }
 
