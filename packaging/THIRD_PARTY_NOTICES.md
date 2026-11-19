@@ -68,6 +68,15 @@ They are separate from the command-line tools above and are built by
 `pyav-ffmpeg` release `8.0.1-3`, whose sources, patches and build scripts are at
 <https://github.com/PyAV-Org/pyav-ffmpeg/tree/8.0.1-3>.
 
+## Motionade engine
+
+`open_svpflow.dll`, `svpflow1_vs.dll` and `svpflow2_vs.dll` in `motionade-engine/`
+make Motionade's in-between frames. They are open-svpflow (Apache-2.0)
+built from Tuck's fork at <https://github.com/aechXIII/open-svpflow>,
+at the commit `packaging/motionade-engine.lock.json` names. Its exposure sharpening follows
+FFmpeg's cas filter (LGPL-2.1-or-later) and AMD FidelityFX Contrast Adaptive Sharpening (MIT).
+The license texts are in `motionade-engine/`.
+
 ## Source code
 
 Tuck's source is at <https://github.com/aechXIII/Tuck>. For any GPL, LGPL or

@@ -28,6 +28,7 @@ import uuid
 from pathlib import Path
 from urllib.request import urlopen
 
+import motionade_engine
 import player_package
 import windows_ffmpeg
 
@@ -56,7 +57,9 @@ STAGING_FFMPEG = STAGING / "ffmpeg"
 STAGING_GSTREAMER = STAGING / "gstreamer"
 STAGING_PLUGIN_LICENSES = STAGING / "licenses"
 STAGING_PLAYER = STAGING / "player"
+STAGING_ENGINE = STAGING / "motionade-engine"
 PLAYER_LIBRARY_ROOT = player_package.LIBRARY_ROOT
+ENGINE_ROOT = motionade_engine.BUILD_ROOT
 SOURCE_BUNDLE_NAME = "ffmpeg-source.tar.xz"
 # zimg keeps its own permissive license inside the GPL build
 SOURCE_LICENSES = {
@@ -724,6 +727,8 @@ def assemble_app(
     player = player_package.stage_player(
         "linux", STAGING_APP, PLAYER_LIBRARY_ROOT, library_folder=STAGING_PLAYER
     )
+    # Motionade's engine too: its libraries must keep the bytes its manifest names
+    engine = motionade_engine.stage_engine("linux", STAGING_APP, ENGINE_ROOT, folder=STAGING_ENGINE)
     sidecar = STAGING_APP / "tuck-sidecar"
     _require(sidecar.is_file() and os.access(sidecar, os.X_OK), "Staged sidecar is not executable")
     for name in ("ffmpeg", "ffprobe"):
@@ -740,6 +745,7 @@ def assemble_app(
         "ffmpeg_provenance": provenance,
         "gstreamer_plugins": [staged_plugin],
         "native_player": player.record(),
+        "motionade_engine": engine.record(),
         "expected_present": [
             "tuck-sidecar",
             "_internal",
@@ -755,6 +761,7 @@ def assemble_app(
             "_internal/licenses/av/LICENSE.txt",
             "_internal/licenses/numpy/LICENSE.txt",
             *player.expected_present(),
+            *engine.expected_present(),
         ],
         "denied_substrings": [
             "pythoncom",

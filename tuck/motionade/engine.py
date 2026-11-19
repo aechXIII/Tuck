@@ -1,6 +1,7 @@
 """Where Motionade's engine is, and whether its files are the ones its manifest names.
 
-The engine is open-svpflow's three libraries and a manifest with their SHA-256. A packaged Tuck
+The engine is open-svpflow's three libraries, built from Tuck's fork by
+`scripts/motionade_engine.py`, and a manifest with their SHA-256. A packaged Tuck
 keeps them in `motionade-engine` beside its executable; a source run looks in the repository, and
 `TUCK_MOTIONADE_ENGINE` points either at another folder. Nothing loads unless every hash matches.
 """
@@ -18,9 +19,9 @@ from ..packaged import executable_dir, is_frozen
 
 WINDOWS_LIBRARIES = ("open_svpflow.dll", "svpflow1_vs.dll", "svpflow2_vs.dll")
 LINUX_LIBRARIES = ("libopen_svpflow.so", "libsvpflow1_vs.so", "libsvpflow2_vs.so")
-# Windows builds have the general exposure renderer (2); Linux builds are 4
-WINDOWS_RUNTIME_ABI = 2
-LINUX_RUNTIME_ABI = 4
+# the fork's C API, the same on Windows and Linux
+RUNTIME_ABI = 5
+ENGINE_NAME = "open-svpflow"
 
 
 def engine_folder() -> Path:
@@ -50,11 +51,10 @@ def check_engine(root: Path, *, linux: bool = False) -> tuple[Path | None, str]:
     if (
         not isinstance(manifest, dict)
         or manifest.get("schema") != 1
-        or manifest.get("engine") != "svp_match"
+        or manifest.get("engine") != ENGINE_NAME
     ):
         return None, missing
-    abi = manifest.get("abi")
-    if abi != (LINUX_RUNTIME_ABI if linux else WINDOWS_RUNTIME_ABI):
+    if manifest.get("abi") != RUNTIME_ABI:
         return None, "Motionade's engine is from another version of Tuck. Reinstall Tuck."
     libraries = LINUX_LIBRARIES if linux else WINDOWS_LIBRARIES
     hashes = manifest.get("sha256")
@@ -71,11 +71,6 @@ def check_engine(root: Path, *, linux: bool = False) -> tuple[Path | None, str]:
         if hashes[name] != digest.hexdigest():
             return None, "Motionade's engine files are damaged. Reinstall Tuck."
     return root, ""
-
-
-def engine_abi(root: Path) -> int:
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    return int(manifest["abi"])
 
 
 @functools.cache

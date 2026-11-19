@@ -414,6 +414,31 @@ def _validate_native_player(app_root: Path, manifest: dict) -> None:
     )
 
 
+def _validate_motionade_engine(app_root: Path, manifest: dict) -> None:
+    engine = manifest.get("motionade_engine")
+    _require_provenance(isinstance(engine, dict), "Packages must include Motionade's engine")
+    folder = app_root / engine["folder"]
+    bundled = folder / "manifest.json"
+    _require_provenance(bundled.is_file(), "Motionade's engine manifest is missing")
+    recorded = {key: value for key, value in engine.items() if key != "folder"}
+    _require_provenance(
+        json.loads(bundled.read_text(encoding="utf-8")) == recorded,
+        "Motionade's engine manifest does not match the staging manifest",
+    )
+    for name, digest in engine["sha256"].items():
+        path = folder / name
+        _require_provenance(path.is_file(), f"bundled {engine['folder']}/{name} is missing")
+        _require_provenance(
+            _sha256(path) == digest,
+            f"bundled {engine['folder']}/{name} does not match its manifest",
+        )
+    _require_provenance(
+        engine["licenses"]
+        and all(_sha256(folder / entry["file"]) == entry["sha256"] for entry in engine["licenses"]),
+        "Motionade's engine license texts are missing or changed",
+    )
+
+
 def inspect_tree(app_root: Path, manifest: dict, lock_path: Path) -> None:
     print(f"  inspecting {app_root}")
     for rel in manifest["expected_present"]:
@@ -474,6 +499,8 @@ def inspect_tree(app_root: Path, manifest: dict, lock_path: Path) -> None:
 
     _validate_native_player(app_root, manifest)
     print("  ok: native player library, its license texts and source archive")
+    _validate_motionade_engine(app_root, manifest)
+    print("  ok: Motionade's engine, its manifest and license texts")
 
     if manifest.get("platform") != "linux":
         webview2 = json.loads(WEBVIEW2_LOCK.read_text(encoding="utf-8"))

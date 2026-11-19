@@ -1,0 +1,47 @@
+name: Motionade engine
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Motionade's engine (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          # a Windows build needs MSVC, and the Linux one the AppImage's Ubuntu 22.04 baseline
+          - target: windows
+            os: windows-latest
+            python: python
+          - target: linux
+            os: ubuntu-22.04
+            python: python3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the locked Rust toolchain
+        run: |
+          toolchain="$(${{ matrix.python }} -c "import json; print(json.load(open('packaging/motionade-engine.lock.json'))['rust_toolchain'])")"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Cache the engine's Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/motionade-engine-work/target
+          key: motionade-engine-${{ matrix.target }}-${{ hashFiles('packaging/motionade-engine.lock.json') }}
+      - name: Build the engine from the locked commit
+        run: ${{ matrix.python }} scripts/motionade_engine.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motionade-engine-${{ matrix.target }}
+          path: build/motionade-engine/${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 7

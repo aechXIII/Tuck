@@ -54,9 +54,14 @@ jobs:
     needs: release-version
     uses: ./.github/workflows/native-player.yml
 
+  # Motionade's engine, built from the locked open-svpflow commit; the packages refuse to build without it
+  motionade-engine:
+    needs: release-version
+    uses: ./.github/workflows/motionade-engine.yml
+
   build-windows:
     name: Build Windows (native)
-    needs: [release-version, windows-ffmpeg, native-player]
+    needs: [release-version, windows-ffmpeg, native-player, motionade-engine]
     runs-on: windows-latest
     # only a version tag signs, and signing needs the key kept in the protected environment
     environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
@@ -121,6 +126,12 @@ jobs:
         with:
           name: native-player-windows
           path: build/player-library/windows
+
+      - name: Download Motionade's engine
+        uses: actions/download-artifact@v4
+        with:
+          name: motionade-engine-windows
+          path: build/motionade-engine/windows
 
       - name: Build the Python sidecar and bundled media tools
         run: python scripts/build_sidecar.py --python python
@@ -189,7 +200,7 @@ jobs:
 
   build-linux:
     name: Build Linux (frozen Ubuntu 22.04 baseline)
-    needs: [release-version, native-player]
+    needs: [release-version, native-player, motionade-engine]
     runs-on: ubuntu-22.04
     # only a version tag signs, and signing needs the key kept in the protected environment
     environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
@@ -255,6 +266,12 @@ jobs:
         with:
           name: native-player-linux
           path: build/player-library/linux
+
+      - name: Download Motionade's engine
+        uses: actions/download-artifact@v4
+        with:
+          name: motionade-engine-linux
+          path: build/motionade-engine/linux
 
       - name: Build the AppImage
         # The key reaches a build only for a version tag, from the release environment;

@@ -11,6 +11,8 @@ Steps, in order, each failing the build on any mismatch:
 2. Stage ``ffmpeg.exe`` / ``ffprobe.exe`` and their notices.
    The native player library comes from ``scripts/player_library.py windows``, also run on
    Ubuntu 22.04 first, and is staged with its license texts and source archive in step 5.
+   Motionade's engine comes from ``scripts/motionade_engine.py windows`` and goes beside the
+   sidecar in ``motionade-engine/``, also in step 5.
 3. Create an isolated build environment from the hash-pinned
    ``packaging/sidecar-constraints.txt`` plus ``packaging/build-requirements.txt``.
 4. Run PyInstaller with ``scripts/tuck-sidecar.spec`` -> ``dist/sidecar/``.
@@ -30,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import motionade_engine
 import player_package
 import windows_ffmpeg
 
@@ -48,6 +51,7 @@ STAGING = ROOT / "packaging" / "staging"
 STAGING_APP = STAGING / "app"
 STAGING_FFMPEG = STAGING / "ffmpeg"
 PLAYER_LIBRARY_ROOT = player_package.LIBRARY_ROOT
+ENGINE_ROOT = motionade_engine.BUILD_ROOT
 
 
 class BuildError(RuntimeError):
@@ -190,12 +194,14 @@ def assemble_app(dist: Path, staged_ffmpeg: list[dict]) -> dict:
         ROOT / "packaging" / "THIRD_PARTY_NOTICES.md", STAGING_APP / "THIRD_PARTY_NOTICES.md"
     )
     player = player_package.stage_player("windows", STAGING_APP, PLAYER_LIBRARY_ROOT)
+    engine = motionade_engine.stage_engine("windows", STAGING_APP, ENGINE_ROOT)
 
     manifest = {
         "sidecar_executable": "tuck-sidecar.exe",
         "cli_executable": "TuckCli.exe",
         "ffmpeg": staged_ffmpeg,
         "native_player": player.record(),
+        "motionade_engine": engine.record(),
         "expected_present": [
             "tuck-sidecar.exe",
             "TuckCli.exe",
@@ -213,6 +219,7 @@ def assemble_app(dist: Path, staged_ffmpeg: list[dict]) -> dict:
             "THIRD_PARTY_NOTICES.md",
             webview2["filename"],
             *player.expected_present(),
+            *engine.expected_present(),
         ],
         "denied_substrings": [
             "webview/",

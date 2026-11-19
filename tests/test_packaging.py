@@ -70,6 +70,71 @@ def _player_build(root: Path, target: str) -> Path:
     return folder
 
 
+def _engine_build(root: Path, target: str) -> Path:
+    """A finished engine build as scripts/motionade_engine.py leaves it"""
+    import motionade_engine
+
+    folder = root / target
+    folder.mkdir(parents=True)
+    lock = motionade_engine.load_lock()
+    hashes = {}
+    for name in motionade_engine.LIBRARIES[target]:
+        (folder / name).write_bytes(name.encode())
+        hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+    licenses = []
+    for entry in lock["licenses"]:
+        (folder / entry["file"]).write_bytes(b"terms")
+        licenses.append({**entry, "sha256": hashlib.sha256(b"terms").hexdigest()})
+    manifest = {
+        "schema": 1,
+        "engine": motionade_engine.ENGINE_NAME,
+        "abi": motionade_engine.ABI,
+        "sha256": hashes,
+        "source": {"repository": lock["repository"], "commit": lock["commit"]},
+        "rustc": "rustc 1.98.1",
+        "licenses": licenses,
+    }
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return folder
+
+
+def test_motionade_engine_is_staged_beside_the_sidecar_and_accepted_by_tuck(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    import motionade_engine
+
+    from tuck.motionade.engine import check_engine
+
+    _engine_build(tmp_path / "builds", "windows")
+    app = tmp_path / "app"
+    staged = motionade_engine.stage_engine("windows", app, tmp_path / "builds")
+
+    # the staged folder is the one a packaged Tuck checks before loading anything
+    assert check_engine(app / "motionade-engine") == (app / "motionade-engine", "")
+    assert "motionade-engine/manifest.json" in staged.expected_present()
+    assert "motionade-engine/LICENSE-LGPL-2.1" in staged.expected_present()
+    held = tmp_path / "held"
+    motionade_engine.stage_engine("linux", app, _engine_build(tmp_path / "l", "linux").parent, held)
+    assert (held / "libopen_svpflow.so").is_file()
+
+
+def test_an_engine_build_that_does_not_match_is_refused(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    import motionade_engine
+
+    builds = tmp_path / "builds"
+    with pytest.raises(motionade_engine.BuildError, match=r"run scripts/motionade_engine\.py"):
+        motionade_engine.stage_engine("windows", tmp_path / "app", builds)
+    folder = _engine_build(builds, "windows")
+    (folder / "svpflow2_vs.dll").write_bytes(b"changed after the build")
+    with pytest.raises(motionade_engine.BuildError, match="does not match"):
+        motionade_engine.stage_engine("windows", tmp_path / "app", builds)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest["source"]["commit"] = "0" * 40
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(motionade_engine.BuildError, match="locked commit"):
+        motionade_engine.stage_engine("windows", tmp_path / "app", builds)
+
+
 def test_the_player_library_is_staged_with_its_licenses_and_sources(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(_REPO / "scripts"))
     import player_package
@@ -140,7 +205,11 @@ def test_windows_staging_puts_only_the_cli_wrapper_in_bin(tmp_path, monkeypatch)
     monkeypatch.setattr(build_sidecar, "WEBVIEW2_LOCK", lock)
     _player_build(tmp_path / "player", "windows")
     monkeypatch.setattr(build_sidecar, "PLAYER_LIBRARY_ROOT", tmp_path / "player")
+    _engine_build(tmp_path / "engine", "windows")
+    monkeypatch.setattr(build_sidecar, "ENGINE_ROOT", tmp_path / "engine")
     manifest = build_sidecar.assemble_app(dist, [{"file": "ffmpeg/ffmpeg.exe"}])
+    assert (staging / "app/motionade-engine/open_svpflow.dll").is_file()
+    assert manifest["motionade_engine"]["folder"] == "motionade-engine"
     assert (staging / "app/bin/tuck.cmd").read_bytes() == build_sidecar.TUCK_CMD.read_bytes()
     assert (staging / "app/tuck_player.dll").read_bytes() == b"player library"
     assert "tuck_player.dll" in manifest["expected_present"]
@@ -859,6 +928,24 @@ def test_linux_sidecar_starts_without_the_modules_its_package_leaves_out() -> No
         check=True,
     )
     assert result.stdout.strip() == "[]"
+
+
+def test_the_package_check_refuses_a_missing_or_changed_engine(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    import motionade_engine
+
+    verify_package = _verify_package_module()
+    _engine_build(tmp_path / "builds", "windows")
+    app = tmp_path / "app"
+    staged = motionade_engine.stage_engine("windows", app, tmp_path / "builds")
+    manifest = {"motionade_engine": staged.record()}
+
+    verify_package._validate_motionade_engine(app, manifest)
+    with pytest.raises(verify_package.VerifyError, match="must include Motionade's engine"):
+        verify_package._validate_motionade_engine(app, {})
+    (app / "motionade-engine/svpflow1_vs.dll").write_bytes(b"another library")
+    with pytest.raises(verify_package.VerifyError, match="does not match"):
+        verify_package._validate_motionade_engine(app, manifest)
 
 
 def test_the_package_check_refuses_a_missing_or_changed_player(tmp_path, monkeypatch):

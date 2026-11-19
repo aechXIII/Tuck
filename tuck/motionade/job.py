@@ -27,7 +27,7 @@ from ..packaged import is_frozen
 from .chain import Chain, motionade_chain, source_frame_bounds
 from .diagnostics import read_tail, save_failure
 from .direct_decode import HARDWARE_DECODERS, INTEL_DECODERS, DirectDecode
-from .engine import LINUX_RUNTIME_ABI, engine_abi, find_engine
+from .engine import RUNTIME_ABI, find_engine
 from .resources import MemorySnapshot, ResourceBudget, plan_resources, read_memory_snapshot
 from .sections import render_sections
 from .source_origin import source_origin_tick
@@ -506,8 +506,7 @@ def _make_stretch(
     runtime, reason = find_engine()
     if runtime is None:
         raise ValueError(reason)
-    abi = engine_abi(runtime)
-    linux = abi == LINUX_RUNTIME_ABI
+    linux = sys.platform == "linux"
     chain = motionade_chain(settings, info)
     start, end, output_count = _selection(plan, chain)
     pad = _source_padding(chain, end - start, output_count)
@@ -568,7 +567,7 @@ def _make_stretch(
     payload: dict[str, object] = {
         "output": str(output),
         "runtime": str(runtime),
-        "runtime_abi": abi,
+        "runtime_abi": RUNTIME_ABI,
         "ffmpeg": ffmpeg,
         "width": info.width,
         "height": info.height,

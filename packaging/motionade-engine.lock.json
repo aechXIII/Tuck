@@ -1,0 +1,23 @@
+{
+  "lockfile_version": 1,
+  "repository": "https://github.com/aechXIII/open-svpflow.git",
+  "commit": "aa1f85c61e068e43a7c57080364af331a9672b40",
+  "rust_toolchain": "1.98.1",
+  "licenses": [
+    {
+      "name": "open-svpflow",
+      "spdx": "Apache-2.0",
+      "file": "LICENSE"
+    },
+    {
+      "name": "FidelityFX-CAS",
+      "spdx": "MIT",
+      "file": "LICENSE-FidelityFX-CAS"
+    },
+    {
+      "name": "FFmpeg-cas",
+      "spdx": "LGPL-2.1-or-later",
+      "file": "LICENSE-LGPL-2.1"
+    }
+  ]
+}

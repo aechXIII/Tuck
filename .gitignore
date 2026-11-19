@@ -57,6 +57,8 @@ scripts/Output/
 *.tar.gz
 *.whl
 packaging/staging/
+# Motionade's engine for source runs, from scripts/motionade_engine.py --install
+/motionade-engine/
 
 # Node / frontend build outputs
 node_modules/

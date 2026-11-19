@@ -226,8 +226,8 @@ def test_an_engine_whose_files_changed_is_refused(tmp_path):
     digest = hashlib.sha256(b"engine").hexdigest()
     manifest = {
         "schema": 1,
-        "engine": "svp_match",
-        "abi": 2,
+        "engine": "open-svpflow",
+        "abi": 5,
         "sha256": dict.fromkeys(("open_svpflow.dll", "svpflow1_vs.dll", "svpflow2_vs.dll"), digest),
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -236,6 +236,13 @@ def test_an_engine_whose_files_changed_is_refused(tmp_path):
     (tmp_path / "svpflow2_vs.dll").write_bytes(b"changed")
     assert check_engine(tmp_path)[1] == "Motionade's engine files are damaged. Reinstall Tuck."
     assert "isn't in this build" in check_engine(tmp_path / "missing")[1]
+    # an engine with an older interface is refused before anything loads
+    older = {**manifest, "abi": 2}
+    (tmp_path / "manifest.json").write_text(json.dumps(older), encoding="utf-8")
+    assert (
+        check_engine(tmp_path)[1]
+        == "Motionade's engine is from another version of Tuck. Reinstall Tuck."
+    )
 
 
 ENGINE = os.environ.get("TUCK_MOTIONADE_ENGINE", "")

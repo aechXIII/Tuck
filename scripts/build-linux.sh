@@ -118,6 +118,14 @@ if [[ ! -f "$player_library" ]]; then
   exit 1
 fi
 install -Dm755 "$player_library" "$appimage_work/squashfs-root/usr/lib/Tuck/libtuck_player.so"
+# and Motionade's engine, whose libraries Tuck checks against its manifest byte for byte
+motionade_engine="packaging/staging/linux/motionade-engine"
+if [[ ! -f "$motionade_engine/manifest.json" ]]; then
+  echo "$motionade_engine is missing." >&2
+  exit 1
+fi
+rm -rf "$appimage_work/squashfs-root/usr/lib/Tuck/motionade-engine"
+cp -a "$motionade_engine" "$appimage_work/squashfs-root/usr/lib/Tuck/motionade-engine"
 appimage_offset="$("$root/$appimage" --appimage-offset)"
 rebuilt_appimage="$appimage_work/Tuck.AppImage"
 head -c "$appimage_offset" "$appimage" > "$rebuilt_appimage"

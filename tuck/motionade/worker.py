@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, TypeAlias
 
 from tuck.media_libraries import load_media_libraries
 from tuck.motionade.direct_decode import DirectDecode, Planes, open_direct, packed_planes
-from tuck.motionade.engine import LINUX_RUNTIME_ABI
+from tuck.motionade.engine import RUNTIME_ABI
 from tuck.motionade.resources import MemoryGuard
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ ReleaseFrame = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 Picture: TypeAlias = "bytes | Planes"
 
 
-def _library(runtime: Path, *, abi: int = 2) -> ctypes.CDLL:
+def _library(runtime: Path) -> ctypes.CDLL:
     if os.name == "nt":
         dll_directory = os.add_dll_directory(str(runtime))
         _DLL_DIRECTORIES.append(dll_directory)
@@ -98,32 +98,29 @@ def _library(runtime: Path, *, abi: int = 2) -> ctypes.CDLL:
         "osvp_frame_stride": ([pointer, ctypes.c_int32], ctypes.c_ssize_t),
         "osvp_frame_free": ([pointer], None),
     }
-    if abi == LINUX_RUNTIME_ABI:
-        signatures.update(
-            osvp_clip_set_end=([pointer, ctypes.c_int32], None),
-            osvp_lab_set_cache=([ctypes.c_int32], None),
-        )
-    if hasattr(library, "osvp_smooth_fps_exposure"):
-        # runtimes with the generalized GPU exposure renderer
-        signatures["osvp_smooth_fps_exposure"] = (
-            [
-                pointer,
-                pointer,
-                ctypes.c_char_p,
-                ctypes.c_char_p,
-                ctypes.c_char_p,
-                ctypes.c_int32,
-                ctypes.POINTER(ctypes.c_double),
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.POINTER(ctypes.c_double),
-                ctypes.c_int32,
-                ctypes.c_int64,
-                ctypes.c_int64,
-                ctypes.c_double,
-            ],
+    signatures.update(
+        osvp_clip_set_end=([pointer, ctypes.c_int32], None),
+        osvp_set_cache_mb=([ctypes.c_int32], ctypes.c_int32),
+    )
+    signatures["osvp_smooth_fps_exposure"] = (
+        [
             pointer,
-        )
+            pointer,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int32,
+            ctypes.c_int64,
+            ctypes.c_int64,
+            ctypes.c_double,
+        ],
+        pointer,
+    )
     for name, (arguments, result) in signatures.items():
         function = getattr(library, name)
         function.argtypes = arguments
@@ -598,14 +595,13 @@ def render(payload: dict[str, object]) -> None:
         _whole(payload, "threads") if "threads" in payload else max(2, min(16, os.cpu_count() or 4))
     )
     frame_bytes = width * height * 3 // 2
-    abi = payload.get("runtime_abi", 2)
-    if type(abi) is not int or abi not in (2, LINUX_RUNTIME_ABI):
+    if payload.get("runtime_abi") != RUNTIME_ABI:
         raise ValueError("SVP runtime has an unsupported ABI")
-    linux = abi == LINUX_RUNTIME_ABI
+    linux = sys.platform == "linux"
     cpu_only = linux and payload.get("cpu_only") is True
     if not (1 if cpu_only else 2) <= threads <= 64:
         raise ValueError("SVP received an invalid thread count")
-    library = _library(runtime, abi=abi) if linux else _library(runtime)
+    library = _library(runtime)
     gpu = not cpu_only and (not linux or _linux_gpu_available())
     if linux:
         print(
@@ -695,7 +691,8 @@ def render(payload: dict[str, object]) -> None:
         cache_bytes = budget_fields.get("cache_bytes") if isinstance(budget_fields, dict) else None
         if type(cache_bytes) is not int:
             raise ValueError("SVP runtime received an invalid Linux cache budget")
-        library.osvp_lab_set_cache(min(1024, cache_bytes // 1024**2))
+        if library.osvp_set_cache_mb(min(1024, cache_bytes // 1024**2)) != 0:
+            raise ValueError("SVP runtime refused the Linux cache budget")
     context = require(_create_context(library, runtime, threads))
     source = None
     clip = None
@@ -713,8 +710,6 @@ def render(payload: dict[str, object]) -> None:
         if not gpu:
             options = _without_gpu(options)
         if exposure is not None:
-            if not hasattr(library, "osvp_smooth_fps_exposure"):
-                raise RuntimeError("This SVP runtime cannot render these exposure settings")
             native_shares = (ctypes.c_double * len(shares))(*shares)
             render_exposure = library.osvp_smooth_fps_exposure
             clip = require(
