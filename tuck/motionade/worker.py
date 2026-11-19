@@ -755,8 +755,7 @@ def render(payload: dict[str, object]) -> None:
                 f"expected {width}x{height}, {stage_rate} FPS and at least "
                 f"{stage_frames + offset} frames"
             )
-        if linux:
-            library.osvp_clip_set_end(clip, stage_frames + offset - 1)
+        library.osvp_clip_set_end(clip, stage_frames + offset - 1)
         encoder_log = output.with_suffix(".encode.log")
         with encoder_log.open("wb") as diagnostics:
             encoder = subprocess.Popen(
