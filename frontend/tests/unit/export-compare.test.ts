@@ -5,12 +5,15 @@ import { isComparePreviewProgress } from "../../src/backend/compare-types.ts";
 import { compareKey, exportTimeAt, pieceSpans, pieceTimeAt, reachedPieceEnd } from "../../src/features/preview/export-compare.ts";
 
 test("a piece's progress has its counts, and a picture only once there is one", () => {
-  const progress = { piece: 2, start: 4, seconds: 3, made: 15, total: 180, still_url: null };
+  const chunk = { index: 0, start: 4, seconds: 3, url: "http://x/0" };
+  const progress = { piece: 2, start: 4, seconds: 15, chunk_seconds: 3, made: 15, total: 900, still_url: null, chunks: [chunk], rendering: true };
   assert.equal(isComparePreviewProgress(progress), true);
   assert.equal(isComparePreviewProgress({ ...progress, still_url: "http://x/y" }), true);
   assert.equal(isComparePreviewProgress({ ...progress, made: -1 }), false);
   assert.equal(isComparePreviewProgress({ ...progress, start: undefined }), false);
   assert.equal(isComparePreviewProgress({ ...progress, still_url: undefined }), false);
+  assert.equal(isComparePreviewProgress({ ...progress, chunks: [{ ...chunk, url: 1 }] }), false);
+  assert.equal(isComparePreviewProgress({ ...progress, rendering: "yes" }), false);
 });
 
 test("Motionade's piece depends on its picture, not on how the export is encoded", () => {

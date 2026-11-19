@@ -7,8 +7,9 @@ export interface ComparePreviewRequest extends JsonObject {
   readonly at: number;
   /** names this piece, so its progress can be told from an earlier one's */
   readonly piece?: number;
-  /** Motionade's second step: its frames encoded with the export's real settings */
+  /** Motionade's second step: a ready chunk encoded with the export's real settings */
   readonly encoded?: boolean;
+  readonly chunk?: number;
   readonly _request_id?: number;
 }
 
@@ -22,16 +23,27 @@ export interface ComparePreviewPayload extends JsonObject {
   readonly height: number;
 }
 
-/** How far Motionade's piece has come while it is made. */
-export interface ComparePreviewProgress extends JsonObject {
-  readonly piece: number;
-  /** where the piece sits in the export */
+/** A stretch of Motionade's preview that is ready to play. */
+export interface ComparePreviewChunk extends JsonObject {
+  readonly index: number;
   readonly start: number;
   readonly seconds: number;
+  readonly url: string;
+}
+
+/** How far Motionade's preview has come while it is made. */
+export interface ComparePreviewProgress extends JsonObject {
+  readonly piece: number;
+  /** where the whole preview sits in the export, and how long each chunk of it is */
+  readonly start: number;
+  readonly seconds: number;
+  readonly chunk_seconds: number;
   readonly made: number;
   readonly total: number;
   /** the made frame at the playhead, once it exists */
   readonly still_url: string | null;
+  readonly chunks: readonly ComparePreviewChunk[];
+  readonly rendering: boolean;
 }
 
 export interface ComparePreviewCancellation extends JsonObject {
@@ -52,11 +64,19 @@ export function isComparePreviewPayload(value: unknown): value is ComparePreview
     && count(value.start) && count(value.seconds) && count(value.width) && count(value.height);
 }
 
+function isChunk(value: unknown): value is ComparePreviewChunk {
+  return record(value)
+    && count(value.index) && count(value.start) && count(value.seconds)
+    && typeof value.url === "string";
+}
+
 export function isComparePreviewProgress(value: unknown): value is ComparePreviewProgress {
   return record(value)
-    && count(value.piece) && count(value.start) && count(value.seconds)
+    && count(value.piece) && count(value.start) && count(value.seconds) && count(value.chunk_seconds)
     && count(value.made) && count(value.total)
-    && (value.still_url === null || typeof value.still_url === "string");
+    && (value.still_url === null || typeof value.still_url === "string")
+    && Array.isArray(value.chunks) && value.chunks.every(isChunk)
+    && typeof value.rendering === "boolean";
 }
 
 export function isComparePreviewCancellation(value: unknown): value is ComparePreviewCancellation {

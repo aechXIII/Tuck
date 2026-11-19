@@ -1825,8 +1825,8 @@ body.task-cut #timeline-audio-tools {
 #seq-snap-guide[hidden] {
   display: none;
 }
-/* where Compare's piece is, along the bottom of the ruler. Lightness and thickness tell how far
-   it has come, so it reads without its color */
+/* where Motionade's preview is, along the bottom of the ruler, chunk by chunk. Lightness and
+   thickness tell how far each has come, so it reads without its color */
 #compare-band {
   position: absolute;
   inset: 0;
@@ -1844,15 +1844,15 @@ body.task-cut #timeline-audio-tools {
   height: 100%;
   background: var(--dim);
 }
-#compare-band[data-state="quick"] i {
+.compare-band-span[data-state="quick"] i {
   width: 100%;
   background: var(--text);
 }
-#compare-band[data-state="encoded"] .compare-band-span {
+.compare-band-span[data-state="encoded"] {
   top: 23px;
   height: 4px;
 }
-#compare-band[data-state="encoded"] i {
+.compare-band-span[data-state="encoded"] i {
   width: 100%;
   background: var(--accent-light);
 }

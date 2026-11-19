@@ -159,7 +159,8 @@ class BridgeAPI:
         self._compare_previews = ComparePreviews(lambda: self._settings.cache_dir)
         # Compare's piece the page shows, dropped like the GIF preview's
         self._compare_shown: tuple[Path, str] | None = None
-        self._compare_still: tuple[Path, str] | None = None
+        # Motionade's preview files with their tokens, which go together with the preview
+        self._compare_files: dict[Path, str] = {}
         # the piece on screen while the next one loads over it
         self._compare_outgoing: tuple[Path, str] | None = None
         self._audio_probe_cache = ProbeCache(lambda path: probe_audio(path))
@@ -206,10 +207,13 @@ class BridgeAPI:
     def stop_background_services(self) -> None:
         """Stop process-owned services using the GUI cleanup order."""
         self._size_estimates.cancel()
+        self._compare_previews.cancel()
         self._cut_analysis.close()
         self._joins.close()
         self._queue.stop()
         self._media_server.stop()
+        # after the media server, which may still hold a preview file open
+        self._compare_previews.shut_down()
         cleanup_cache(self._settings.cache_dir)
 
     def add_ipc_files(self, paths: list[str]) -> None:
@@ -752,6 +756,7 @@ class BridgeAPI:
         raw_plan = request.get("plan")
         piece = request.get("piece", 0)
         encoded = request.get("encoded", False)
+        chunk = request.get("chunk", 0)
         try:
             if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e7:
                 raise ValueError("Expected where in the export to start")
@@ -759,6 +764,8 @@ class BridgeAPI:
                 raise ValueError("Expected a number for the piece")
             if not isinstance(encoded, bool):
                 raise ValueError("Expected encoded to be true or false")
+            if type(chunk) is not int or chunk < 0:
+                raise ValueError("Expected a number for the chunk")
             if not isinstance(raw_plan, dict):
                 raise ValueError("Expected the export to compare")
             req = self._parse_plan_request(raw_plan)
@@ -767,8 +774,14 @@ class BridgeAPI:
             profile = self._resolve_profile(req.profile_id)
             if profile is None:
                 raise ValueError(f"Profile not found: {req.profile_id}")
+            if not encoded:
+                self._forget_compare_files()
             preview = self._compare_previews.make(
-                self._build_plan(req, profile), float(at), piece=piece, encoded=encoded
+                self._build_plan(req, profile),
+                float(at),
+                piece=piece,
+                encoded=encoded,
+                chunk=chunk,
             )
         except EncodeCancelled:
             return {"ok": False, "code": "cancelled", "error": "Stopped", "_request_id": req_id}
@@ -777,24 +790,47 @@ class BridgeAPI:
         except Exception as e:
             logger.warning("Compare preview failed", exc_info=True)
             return {"ok": False, "code": "failed", "error": str(e), "_request_id": req_id}
-        token = self._media_server.register_file(str(preview.path))
-        with self._gif_lock:
-            older = self._compare_outgoing
-            self._compare_outgoing = self._compare_shown
-            self._compare_shown = (preview.path, token)
-        self._drop_gif_preview(older)
+        if preview.kept_with_render:
+            url = self._compare_url(preview.path)
+        else:
+            token = self._media_server.register_file(str(preview.path))
+            with self._gif_lock:
+                older = self._compare_outgoing
+                self._compare_outgoing = self._compare_shown
+                self._compare_shown = (preview.path, token)
+            self._drop_gif_preview(older)
+            url = self._media_server.get_url(token)
         return {
             "ok": True,
             "_request_id": req_id,
-            "url": self._media_server.get_url(token),
+            "url": url,
             "start": preview.start,
             "seconds": preview.seconds,
             "width": preview.width,
             "height": preview.height,
         }
 
+    def _compare_url(self, path: Path) -> str:
+        with self._gif_lock:
+            token = self._compare_files.get(path)
+            if token is None:
+                token = self._media_server.register_file(str(path))
+                self._compare_files[path] = token
+        return self._media_server.get_url(token)
+
+    def _forget_compare_files(self) -> None:
+        # the files themselves go with the preview's folder
+        with self._gif_lock:
+            tokens = list(self._compare_files.values())
+            self._compare_files.clear()
+        for token in tokens:
+            self._media_server.unregister_token(token)
+
     def compare_preview_progress(self) -> BridgeResult:
-        """How many of the piece's frames are made, and its first picture once there is one."""
+        """How much of Motionade's preview is made, and what of it is ready to show."""
+        _, current, pending = self._queue.snapshot()
+        if current is not None or pending:
+            self._compare_previews.stop_rendering()
         progress = self._compare_previews.progress()
         if progress is None:
             return {
@@ -802,28 +838,37 @@ class BridgeAPI:
                 "piece": 0,
                 "start": 0.0,
                 "seconds": 0.0,
+                "chunk_seconds": 0.0,
                 "made": 0,
                 "total": 0,
                 "still_url": None,
+                "chunks": [],
+                "rendering": False,
             }
-        still_url: str | None = None
-        older: tuple[Path, str] | None = None
-        if progress.still is not None:
-            with self._gif_lock:
-                if self._compare_still is None or self._compare_still[0] != progress.still:
-                    token = self._media_server.register_file(str(progress.still))
-                    older, self._compare_still = self._compare_still, (progress.still, token)
-                still_url = self._media_server.get_url(self._compare_still[1])
-        self._drop_gif_preview(older)
         return {
             "ok": True,
             "piece": progress.piece,
             "start": progress.start,
             "seconds": progress.seconds,
+            "chunk_seconds": progress.chunk_seconds,
             "made": progress.made,
             "total": progress.total,
-            "still_url": still_url,
+            "still_url": self._compare_url(progress.still) if progress.still else None,
+            "chunks": [
+                {
+                    "index": chunk.index,
+                    "start": chunk.start,
+                    "seconds": chunk.seconds,
+                    "url": self._compare_url(chunk.path),
+                }
+                for chunk in progress.chunks
+            ],
+            "rendering": progress.rendering,
         }
+
+    def stop_compare_preview(self) -> BridgeResult:
+        """Stops making more of Motionade's preview and keeps what is ready."""
+        return {"ok": True, "cancelled": self._compare_previews.stop_rendering()}
 
     def cancel_compare_preview(self) -> BridgeResult:
         """Stops the piece being made and removes the one shown: Compare is off."""
@@ -831,10 +876,9 @@ class BridgeAPI:
         with self._gif_lock:
             shown, self._compare_shown = self._compare_shown, None
             outgoing, self._compare_outgoing = self._compare_outgoing, None
-            still, self._compare_still = self._compare_still, None
         self._drop_gif_preview(shown)
         self._drop_gif_preview(outgoing)
-        self._drop_gif_preview(still)
+        self._forget_compare_files()
         return {"ok": True, "cancelled": cancelled}
 
     def enqueue_gif(self, request: object) -> BridgeResult:

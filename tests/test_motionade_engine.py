@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import replace
 from fractions import Fraction
 
@@ -294,8 +295,15 @@ def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
     made = probe(str(piece.path))
     assert made.video_codec == "h264" and made.fps == pytest.approx(60)
     assert made.duration == pytest.approx(3, abs=0.05) and not made.has_audio
+    # the run goes on to the end of the video: 4 s from 1 s in, a chunk of 3 and one of 1
+    deadline = time.monotonic() + 60
+    while previews.progress().rendering and time.monotonic() < deadline:
+        time.sleep(0.05)
+    progress = previews.progress()
+    assert [chunk.seconds for chunk in progress.chunks] == pytest.approx([3, 1])
+    assert probe(str(progress.chunks[1].path)).duration == pytest.approx(1, abs=0.05)
     # the picture shown first is the piece's own frame at the playhead, in the same colors
-    still = previews.progress().still
+    still = progress.still
     assert still is not None
     # through FFmpeg, which reads the piece's color tags as a player does
     frame = tmp_path / "frame.png"
@@ -307,8 +315,9 @@ def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
     assert picture.shape == first.shape
     assert abs(picture - first).mean() < 6
 
-    # the second step is the export's own encode of the same frames, at its small size
-    encoded = previews.make(export, piece.start, encoded=True)
+    # a chunk's second step is the export's own encode of the same frames, at its small size
+    encoded = previews.make(export, 0, encoded=True, chunk=0)
     out = probe(str(encoded.path))
     assert out.fps == pytest.approx(60) and out.duration == pytest.approx(3, abs=0.05)
     assert encoded.path.stat().st_size < piece.path.stat().st_size
+    previews.cancel()

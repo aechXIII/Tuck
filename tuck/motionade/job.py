@@ -433,7 +433,9 @@ def _run_worker(
                 decode_detail = read_tail(decode_log, 600)
                 detail = f"{detail} {decode_detail}".strip()
             raise ValueError(f"{exc} {detail}".strip()) from exc
-        if not finished or not output.is_file() or output.stat().st_size == 0:
+        # a numbered output is written in pieces; its first stands for them all
+        written = output.with_name(output.name % 0) if "%" in output.name else output
+        if not finished or not written.is_file() or written.stat().st_size == 0:
             raise ValueError("Motionade didn't finish the video")
         on_progress(1.0)
     finally:

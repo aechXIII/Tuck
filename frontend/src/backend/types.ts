@@ -252,8 +252,10 @@ export interface DomainBackendClient {
   cancelGifPreview(): Promise<BackendResult<GifPreviewCancellation>>;
   /** Compare: a few seconds of the export from `at`; a newer piece or a cancel stops it */
   makeComparePreview(request: ComparePreviewRequest): Promise<BackendResult<ComparePreviewPayload>>;
-  /** how many frames of Motionade's piece are made, and its first picture */
+  /** how much of Motionade's preview is made, and what of it is ready to show */
   comparePreviewProgress(): Promise<BackendResult<ComparePreviewProgress>>;
+  /** stops making more of Motionade's preview and keeps what is ready */
+  stopComparePreview(): Promise<BackendResult<ComparePreviewCancellation>>;
   /** stops the piece being made and removes the one shown, as Compare turns off */
   cancelComparePreview(): Promise<BackendResult<ComparePreviewCancellation>>;
   enqueueGif(request: GifRequest): Promise<BackendResult<JsonObject>>;

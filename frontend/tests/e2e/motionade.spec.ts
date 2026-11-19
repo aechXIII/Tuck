@@ -4,13 +4,14 @@ import { healthyBackendFixture, installFakeBackend } from "../fixtures/fake-back
 
 const VIDEO = "C:\\videos\\Replay.mp4";
 
-async function open(page: Page, available = true, compare?: unknown): Promise<void> {
+async function open(page: Page, available = true, compare?: unknown, progress?: unknown): Promise<void> {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];
   fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: available };
   fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
   if (compare !== undefined) fixture.responses.makeComparePreview = compare;
+  if (progress !== undefined) fixture.responses.comparePreviewProgress = progress;
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   await page.goto("/");
@@ -128,14 +129,18 @@ test("a setting's help closes on Esc, a second click or a scroll, never by movin
   await expect(help).toBeHidden();
 });
 
-test("Compare shows Motionade's frames first, then their real encode", async ({ page }) => {
+test("the preview offers the motion alone or the export's real encode", async ({ page }) => {
   await open(page, true, { ok: true, url: "https://media.test/piece.mp4", start: 0, seconds: 3, width: 1920, height: 1080 });
   await chooseMotionade(page);
   const compare = page.locator("#btn-compare");
   await expect(compare).toHaveAttribute("aria-label", "Compare with Motionade");
   await compare.click();
-  const name = page.locator("#export-compare-name");
-  await expect(name).toHaveText("Motionade");
+  const motion = page.getByRole("button", { name: "Motion", exact: true });
+  const size = page.locator('#export-compare-view [data-view="size"]');
+  const status = page.locator("#export-compare-stage");
+  await expect(page.locator("#export-compare-name")).toBeHidden();
+  await expect(size).toHaveText("10 MB");
+  await expect(size).toHaveAttribute("aria-pressed", "true");
   const pieces = () =>
     page.evaluate(() =>
       (window.__tuckFakeBackendCalls ?? [])
@@ -143,28 +148,41 @@ test("Compare shows Motionade's frames first, then their real encode", async ({ 
         .map((call) => Boolean((call.args[0] as { encoded?: boolean }).encoded)),
     );
   await expect.poll(pieces).toEqual([false, true]);
-  const band = page.locator("#compare-band");
-  await expect(band).toHaveAttribute("data-state", "quick");
-  // the test media never loads, so say the encoded piece is ready
-  await page.locator("#export-compare-video-next").dispatchEvent("canplay");
-  await expect(name).toHaveText(/^Motionade · 10 MB$/);
-  await expect(band).toHaveAttribute("data-state", "encoded");
-  await expect(page.locator("#export-compare-stage")).toBeHidden();
+  const span = page.locator("#compare-band .compare-band-span");
+  // the test media never loads, so say the waiting picture is ready
+  const loaded = async () => {
+    await expect.poll(async () => {
+      for (const id of ["#export-compare-video", "#export-compare-video-next"]) await page.locator(id).dispatchEvent("canplay");
+      return status.isHidden();
+    }).toBe(true);
+  };
+  await loaded();
+  await expect(span).toHaveAttribute("data-state", "encoded");
 
   // the size only changes the encode, so the frames aren't made again
   await page.locator("#sz-slider").fill("25");
+  await expect(size).toHaveText("25 MB");
   await expect.poll(pieces).toEqual([false, true, true]);
-  await expect(page.locator("#export-compare-stage")).toHaveText("Encoding at 25 MB");
-  await expect(name).toHaveText("Motionade · 10 MB");
-  await page.locator("#export-compare-video").dispatchEvent("canplay");
-  await expect(name).toHaveText("Motionade · 25 MB");
+  await expect(status).toHaveText("Encoding at 25 MB");
+  await loaded();
+
+  // the motion alone needs no encoding, so a new size waits until it is asked for
+  const box = await size.boundingBox();
+  await motion.click();
+  await expect(motion).toHaveAttribute("aria-pressed", "true");
+  expect(await size.boundingBox()).toEqual(box);
+  await page.locator("#sz-slider").fill("50");
+  await page.waitForTimeout(800);
+  expect(await pieces()).toEqual([false, true, true]);
+  await size.click();
+  await expect.poll(pieces).toEqual([false, true, true, true]);
 
   await page.locator("#m-preblend-act").click();
   await expect.poll(async () => (await pieces()).filter((encoded) => !encoded).length).toBe(2);
-  await expect(name).toHaveText("Motionade");
 
   await compare.click();
-  await expect(band).toBeHidden();
+  await expect(page.locator("#compare-band")).toBeHidden();
+  await expect(page.locator("#export-compare-view")).toBeHidden();
 });
 
 test("Motionade's preview shows its count and can be stopped and made again", async ({ page }) => {
@@ -174,7 +192,7 @@ test("Motionade's preview shows its count and can be stopped and made again", as
   fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
   fixture.holdMethods = ["makeComparePreview"];
-  fixture.responses.comparePreviewProgress = { piece: 1, start: 3, seconds: 3, made: 45, total: 180, still_url: null };
+  fixture.responses.comparePreviewProgress = { piece: 1, start: 3, seconds: 3, chunk_seconds: 3, made: 45, total: 180, still_url: null, chunks: [], rendering: true };
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   await page.goto("/");
@@ -188,9 +206,9 @@ test("Motionade's preview shows its count and can be stopped and made again", as
   await expect(stage).toContainText("Making preview · 45 of 180 frames");
   // the ruler shows where the piece is and how much of it is made: 3 s of 12, a quarter filled
   const band = page.locator("#compare-band");
-  await expect(band).toHaveAttribute("data-state", "making");
   const span = band.locator(".compare-band-span");
   await expect(span).toHaveCount(1);
+  await expect(span).toHaveAttribute("data-state", "making");
   expect(await span.evaluate((part) => (part as HTMLElement).style.left)).toBe("25%");
   expect(await span.evaluate((part) => (part as HTMLElement).style.width)).toBe("25%");
   expect(await span.locator("i").evaluate((fill) => (fill as HTMLElement).style.width)).toBe("25%");
@@ -279,8 +297,8 @@ test("while Compare shows Motionade's piece, playback begun inside it repeats it
     }, time);
   await clock(4);
   await page.locator("#btn-compare").click();
-  await expect(page.locator("#compare-band")).toHaveAttribute("data-state", "quick");
   await expect(page.locator("#compare-band .compare-band-span")).toHaveCount(1);
+  await expect(page.locator("#compare-band .compare-band-span")).toHaveAttribute("data-state", /quick|encoded/);
 
   await page.locator("#btn-play").click();
   await expect(page.locator("#btn-play")).toHaveClass(/playing/);
@@ -295,6 +313,30 @@ test("while Compare shows Motionade's piece, playback begun inside it repeats it
   await clock(6.99);
   await page.waitForTimeout(300);
   expect(await clock()).toBe(6.99);
+});
+
+test("the preview goes on past its first chunk, and Stop keeps what is made", async ({ page }) => {
+  const chunk = (index: number) => ({ index, start: 3 + index * 3, seconds: 3, url: `https://media.test/${index}.mp4` });
+  await open(
+    page,
+    true,
+    { ok: true, url: "https://media.test/0.mp4", start: 3, seconds: 3, width: 1920, height: 1080 },
+    { piece: 1, start: 3, seconds: 9, chunk_seconds: 3, made: 450, total: 540, still_url: null, chunks: [chunk(0), chunk(1)], rendering: true },
+  );
+  await chooseMotionade(page);
+  await page.locator("#btn-compare").click();
+  const stage = page.locator("#export-compare-stage");
+  await expect(stage).toContainText("Making more · 6 of 9 s");
+  // two chunks are ready and the third is half made
+  const spans = page.locator("#compare-band .compare-band-span");
+  await expect(spans).toHaveCount(3);
+  await expect(spans.nth(2)).toHaveAttribute("data-state", "making");
+  expect(await spans.nth(2).locator("i").evaluate((fill) => (fill as HTMLElement).style.width)).toBe("50%");
+
+  await stage.getByRole("button", { name: "Stop" }).click();
+  await expect.poll(() => page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === "stopComparePreview").length)).toBe(1);
+  await expect(spans).toHaveCount(2);
+  await expect(page.locator("#btn-compare")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("the 4 key chooses Motionade", async ({ page }) => {

@@ -690,16 +690,64 @@ def motionade_still_command(
 
 
 def motionade_preview_command(
-    plan: EncodePlan, ffmpeg: str, rate: Fraction, frames: Path, output: Path
+    plan: EncodePlan,
+    ffmpeg: str,
+    rate: Fraction,
+    chunk_frames: int,
+    total_frames: int,
+    quick: Path,
+    frames: Path,
 ) -> list[str]:
-    """An FFmpeg that takes Motionade's frames as they are made and writes two files: `output`,
-    which a player can show right away, and `frames`, the lossless copy an export encodes, so
-    the preview can then be encoded exactly as the export will be."""
+    """An FFmpeg that takes Motionade's frames as they are made and cuts them into chunks of two
+    kinds: `quick`, which a player can show right away, and `frames`, the lossless copy an export
+    encodes. Both are numbered file patterns, and the chunks end on the same frames."""
     frame_rate = f"{rate.numerator}/{rate.denominator}"
+    cuts = ",".join(str(at) for at in range(chunk_frames, total_frames, chunk_frames))
+    # the segment muxer needs a list, and a cut past the end never happens
+    cuts = cuts or str(total_frames + 1)
     return [
         *_motionade_frames_input(plan, ffmpeg, rate),
         "-filter_complex",
         f"[0:v]split=2[kept][shown];[shown]{_motionade_picture_filters(plan)}[out]",
+        "-map",
+        "[out]",
+        "-an",
+        "-r",
+        frame_rate,
+        "-fps_mode",
+        "cfr",
+        "-c:v",
+        "libx264",
+        "-preset",
+        MOTIONADE_PREVIEW_PRESET,
+        "-crf",
+        str(MOTIONADE_PREVIEW_CRF),
+        # a chunk can only be shown once the encoder has let go of its last frames
+        "-tune",
+        "zerolatency",
+        "-pix_fmt",
+        "yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        # every chunk has to start on a picture that needs no earlier one
+        "-force_key_frames",
+        f"expr:eq(mod(n,{chunk_frames}),0)",
+        "-f",
+        "segment",
+        "-segment_frames",
+        cuts,
+        "-segment_format",
+        "mp4",
+        "-segment_format_options",
+        "movflags=+faststart",
+        "-reset_timestamps",
+        "1",
+        "-y",
+        str(quick),
         "-map",
         "[kept]",
         "-an",
@@ -719,33 +767,15 @@ def motionade_preview_command(
         "-color_range",
         "pc",
         "-f",
+        "segment",
+        "-segment_frames",
+        cuts,
+        "-segment_format",
         "nut",
-        str(frames),
-        "-map",
-        "[out]",
-        "-an",
-        "-r",
-        frame_rate,
-        "-fps_mode",
-        "cfr",
-        "-c:v",
-        "libx264",
-        "-preset",
-        MOTIONADE_PREVIEW_PRESET,
-        "-crf",
-        str(MOTIONADE_PREVIEW_CRF),
-        "-pix_fmt",
-        "yuv420p",
-        "-colorspace",
-        "bt709",
-        "-color_primaries",
-        "bt709",
-        "-color_trc",
-        "bt709",
-        "-movflags",
-        "+faststart",
+        "-reset_timestamps",
+        "1",
         "-y",
-        str(output),
+        str(frames),
     ]
 
 

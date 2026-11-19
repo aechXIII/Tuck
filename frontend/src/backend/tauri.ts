@@ -112,6 +112,7 @@ type TauriBackendCommand =
   | { command: "cancel_gif_preview" }
   | { command: "make_compare_preview"; payload: { request: ComparePreviewRequest } }
   | { command: "compare_preview_progress" }
+  | { command: "stop_compare_preview" }
   | { command: "cancel_compare_preview" }
   | { command: "enqueue_gif"; payload: { request: GifRequest } }
   | { command: "compile_preview_mix"; payload: { request: PlanRequest } }
@@ -632,6 +633,14 @@ class TauriTransport implements TauriBackendClient {
       "comparePreviewProgress",
       { command: "compare_preview_progress" },
       isComparePreviewProgress,
+    );
+  }
+
+  stopComparePreview(): Promise<BackendResult<ComparePreviewCancellation>> {
+    return this.#request(
+      "stopComparePreview",
+      { command: "stop_compare_preview" },
+      isComparePreviewCancellation,
     );
   }
 

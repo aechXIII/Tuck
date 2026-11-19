@@ -14,6 +14,7 @@ from tuck.compare_preview import (
     ComparePreviews,
     compare_start,
     export_window,
+    motionade_preview_seconds,
     piece_plan,
 )
 from tuck.encoding.runner import EncodeCancelled, FFmpegEngine
@@ -26,7 +27,7 @@ from tuck.models import (
     Segment,
     VideoInfo,
 )
-from tuck.models.motionade import Interpolation, MotionadeSettings
+from tuck.models.motionade import Blend, Interpolation, MotionadeSettings, OutputRate
 from tuck.planner import plan as make_plan
 
 
@@ -200,11 +201,20 @@ def test_the_bridge_waits_for_exports_and_reaches_the_page(tmp_path, monkeypatch
         "piece": 0,
         "start": 0.0,
         "seconds": 0.0,
+        "chunk_seconds": 0.0,
         "made": 0,
         "total": 0,
         "still_url": None,
+        "chunks": [],
+        "rendering": False,
     }
-    for method in ("make_compare_preview", "compare_preview_progress", "cancel_compare_preview"):
+    assert api.stop_compare_preview() == {"ok": True, "cancelled": False}
+    for method in (
+        "make_compare_preview",
+        "compare_preview_progress",
+        "stop_compare_preview",
+        "cancel_compare_preview",
+    ):
         assert method in handlers._HANDLERS
     assert "make_compare_preview" in MEDIA_METHODS
     assert "cancel_compare_preview" not in MEDIA_METHODS
@@ -245,122 +255,204 @@ def _motionade_plan() -> EncodePlan:
     return dataclasses.replace(_plan(), motionade=MotionadeSettings(), source_info=info)
 
 
-def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
-    seen = {}
+def _write_chunk(output: Path, index: int) -> None:
+    (output.parent / f"quick-{index:03d}.mp4").write_bytes(b"picture")
+    (output.parent / f"frames-{index:03d}.nut").write_bytes(b"lossless")
 
-    def make(plan, output, _check, progress, ffmpeg, *, final_command, still):
-        seen.update(plan=plan, output=output, ffmpeg=ffmpeg, command=final_command, still=still)
-        progress(0.5)
-        seen["halfway"] = previews.progress()
-        (output.parent / "still.png").write_bytes(b"first")
-        still.ready()
-        seen["with_still"] = previews.progress()
-        output.write_bytes(b"picture")
-        (output.parent / "frames.nut").write_bytes(b"lossless")
 
+def _fake_engine(monkeypatch, make) -> None:
     monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+
+
+def _finished(previews: ComparePreviews) -> None:
+    wait_until(lambda: not previews.progress().rendering)
+
+
+def test_motionade_previews_go_on_past_the_first_chunk(tmp_path, monkeypatch):
+    seen = {}
+    first_shown = threading.Event()
+
+    def make(plan, output, _check, progress, ffmpeg, *, final_command, still):
+        seen.update(plan=plan, output=output, command=final_command, still=still)
+        (output.parent / "made-still.png").write_bytes(b"first")
+        still.ready()
+        _write_chunk(output, 0)
+        _write_chunk(output, 1)
+        progress(0.25)
+        assert first_shown.wait(5)
+        for index in range(2, 5):
+            _write_chunk(output, index)
+        progress(1.0)
+
+    _fake_engine(monkeypatch, make)
     (tmp_path / "compare-previews" / ".compare-old").mkdir(parents=True)
-    engines = []
+    previews = ComparePreviews(lambda: tmp_path)
 
-    previews = ComparePreviews(lambda: tmp_path, engine_factory=engines.pop)
-    preview = previews.make(_motionade_plan(), 2.0, piece=7)
+    first = previews.make(_motionade_plan(), 2.0, piece=7)
 
-    assert preview.path.read_bytes() == b"picture"
-    # 3 s at 60 fps, and the picture at the playhead, which is where this piece starts
-    assert (seen["halfway"].piece, seen["halfway"].made, seen["halfway"].total) == (7, 90, 180)
-    assert (seen["halfway"].start, seen["halfway"].seconds) == (2.0, 3.0)
-    assert seen["still"].index == 0
-    assert seen["with_still"].still.read_bytes() == b"first"
-    assert seen["command"][-1] == str(seen["output"])
+    assert first.path.name == "quick-000.mp4" and (first.start, first.seconds) == (2.0, 3.0)
+    running = previews.progress()
+    assert (running.piece, running.made, running.total) == (7, 225, 900)
+    assert (running.start, running.seconds, running.chunk_seconds) == (2.0, 15.0, 3.0)
+    assert running.rendering and [chunk.index for chunk in running.chunks] == [0]
+    assert running.still is not None and running.still.read_bytes() == b"first"
+    assert seen["still"].index == 0 and seen["plan"].audio_enabled is False
+    assert "-segment_frames" in seen["command"] and seen["command"][-1] == str(seen["output"])
     assert seen["command"].count("pipe:0") == 1
     assert "libx264" in seen["command"] and "ffv1" in seen["command"]
-    assert seen["plan"].audio_enabled is False
-    # the piece, its picture and the frames for the next step; nothing from an earlier run
-    assert sorted(path.suffix for path in preview.path.parent.iterdir()) == ["", ".mp4", ".png"]
-    assert (seen["output"].parent / "frames.nut").read_bytes() == b"lossless"
     assert not (tmp_path / "compare-previews" / ".compare-old").exists()
 
+    first_shown.set()
+    _finished(previews)
+    done = previews.progress()
+    assert [(chunk.index, chunk.start) for chunk in done.chunks] == [
+        (0, 2.0),
+        (1, 5.0),
+        (2, 8.0),
+        (3, 11.0),
+        (4, 14.0),
+    ]
 
-def test_a_stopped_motionade_piece_leaves_nothing(tmp_path, monkeypatch):
-    started = threading.Event()
 
-    def make(_plan, output, check, _progress, _ffmpeg, *, final_command, still):
-        output.write_bytes(b"part")
-        started.set()
+def test_stopping_keeps_what_is_ready_and_cancel_removes_it(tmp_path, monkeypatch):
+    def make(_plan, output, check, progress, _ffmpeg, *, final_command, still):
+        _write_chunk(output, 0)
+        _write_chunk(output, 1)
+        progress(0.25)
         while True:
             check()
             time.sleep(0.01)
 
-    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    _fake_engine(monkeypatch, make)
     previews = ComparePreviews(lambda: tmp_path)
-    outcome = []
+    first = previews.make(_motionade_plan(), 2.0)
 
-    def run():
-        try:
-            previews.make(_motionade_plan(), 2.0)
-        except EncodeCancelled:
-            outcome.append("stopped")
+    assert previews.stop_rendering() is True
+    _finished(previews)
+    assert first.path.exists() and len(previews.progress().chunks) == 1
 
-    thread = threading.Thread(target=run)
-    thread.start()
-    assert started.wait(5)
-    assert previews.cancel() is True
-    thread.join(5)
-
-    assert outcome == ["stopped"]
+    previews.cancel()
     assert list((tmp_path / "compare-previews").iterdir()) == []
+
+
+def test_a_preview_nobody_is_watching_stops_by_itself(tmp_path, monkeypatch):
+    def make(_plan, output, check, progress, _ffmpeg, *, final_command, still):
+        _write_chunk(output, 0)
+        _write_chunk(output, 1)
+        progress(0.25)
+        while True:
+            check()
+            time.sleep(0.01)
+
+    _fake_engine(monkeypatch, make)
+    monkeypatch.setattr("tuck.compare_preview.ABANDONED_SECONDS", 0.05)
+    previews = ComparePreviews(lambda: tmp_path)
+    previews.make(_motionade_plan(), 2.0)
+    render = previews._render
+    assert render is not None
+
+    render._thread.join(5)
+
+    assert not render._thread.is_alive()
+
+
+def test_a_failure_before_the_first_chunk_reaches_the_page(tmp_path, monkeypatch):
+    def make(*_args, **_kwargs):
+        raise ValueError("The engine stopped")
+
+    _fake_engine(monkeypatch, make)
+
+    with pytest.raises(ValueError, match="The engine stopped"):
+        ComparePreviews(lambda: tmp_path).make(_motionade_plan(), 2.0)
 
 
 def test_the_picture_near_the_end_is_the_one_at_the_playhead(tmp_path, monkeypatch):
     seen = {}
 
-    def make(_plan, output, _check, _progress, _ffmpeg, *, final_command, still):
-        seen["index"] = still.index
-        output.write_bytes(b"picture")
+    def make(plan, output, _check, _progress, _ffmpeg, *, final_command, still):
+        seen.update(index=still.index, seconds=plan.effective_duration)
+        _write_chunk(output, 0)
 
-    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    _fake_engine(monkeypatch, make)
 
-    # the piece starts at 27 to run its 3 s, so 29 is 2 s into it
+    # the preview starts at 27 to run its 3 s, so 29 is 2 s into it
     ComparePreviews(lambda: tmp_path).make(_motionade_plan(), 29.0)
 
-    assert seen["index"] == 120
+    assert seen == {"index": 120, "seconds": 3.0}
 
 
-def test_the_second_step_encodes_the_kept_frames_until_the_motion_changes(tmp_path, monkeypatch):
+def test_encoding_a_chunk_uses_its_frames_until_the_motion_changes(tmp_path, monkeypatch):
     made = []
 
     class Encoder(FFmpegEngine):
         def encode(self, plan, on_progress=None):  # type: ignore[override]
-            made.append(self.motionade_frames)
+            made.append((self.motionade_frames, plan.effective_segments))
             Path(plan.output).write_bytes(b"encoded")
             return Path(plan.output)
 
     def make(_plan, output, _check, _progress, _ffmpeg, *, final_command, still):
-        output.write_bytes(b"picture")
-        (output.parent / "frames.nut").write_bytes(b"lossless")
+        for index in range(5):
+            _write_chunk(output, index)
 
-    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    _fake_engine(monkeypatch, make)
     previews = ComparePreviews(lambda: tmp_path, engine_factory=Encoder)
     plan = _motionade_plan()
+    previews.make(plan, 2.0)
+    _finished(previews)
 
-    quick = previews.make(plan, 2.0)
-    encoded = previews.make(plan, quick.start, encoded=True)
+    encoded = previews.make(plan, 0, encoded=True, chunk=2)
 
-    assert encoded.path.read_bytes() == b"encoded"
-    assert made[0] is not None and made[0].read_bytes() == b"lossless"
+    assert encoded.path.read_bytes() == b"encoded" and encoded.kept_with_render
+    assert (encoded.start, encoded.seconds) == (8.0, 3.0)
+    assert made[0][0].name == "frames-002.nut" and made[0][1] == [Segment(8.0, 11.0)]
     # a smaller size is the same frames
-    previews.make(dataclasses.replace(plan, video_bitrate=500_000), quick.start, encoded=True)
-    assert made[1] == made[0]
-    # other motion settings aren't, so the encode has to make its own
+    previews.make(dataclasses.replace(plan, video_bitrate=500_000), 0, encoded=True, chunk=0)
+    assert made[1][0].name == "frames-000.nut"
+    # other motion settings aren't, and a chunk that isn't made can't be encoded
     other = dataclasses.replace(
         plan, motionade=MotionadeSettings(interpolation=Interpolation(fps=600))
     )
-    previews.make(other, quick.start, encoded=True)
-    assert made[2] is None
+    with pytest.raises(EncodeCancelled):
+        previews.make(other, 0, encoded=True, chunk=0)
+    with pytest.raises(EncodeCancelled):
+        previews.make(plan, 0, encoded=True, chunk=9)
 
-    previews.cancel()
-    assert not made[0].exists()
+
+@pytest.mark.parametrize(
+    ("fps", "free", "seconds"),
+    [
+        (60, 10**12, 15.0),  # 1080p60 fits the whole length
+        (240, 10**12, 9.0),  # 1080p240 is about 150 MB a second
+        (60, 10**9, 12.0),  # half the free space is the limit
+        (240, 10**6, 3.0),  # the first chunk is always made
+    ],
+)
+def test_the_preview_length_keeps_its_frames_to_a_sensible_size(fps, free, seconds):
+    plan = _motionade_plan()
+    settings = MotionadeSettings(blend=Blend(rate=OutputRate(fps, 1)))
+    plan = dataclasses.replace(plan, motionade=settings)
+
+    assert motionade_preview_seconds(plan, 30.0, free) == seconds
+    assert motionade_preview_seconds(plan, 2.0, free) == 2.0
+
+
+def test_closing_tuck_stops_the_render_and_removes_its_frames(tmp_path, monkeypatch):
+    def make(_plan, output, check, progress, _ffmpeg, *, final_command, still):
+        _write_chunk(output, 0)
+        _write_chunk(output, 1)
+        progress(0.25)
+        while True:
+            check()
+            time.sleep(0.01)
+
+    _fake_engine(monkeypatch, make)
+    previews = ComparePreviews(lambda: tmp_path)
+    previews.make(_motionade_plan(), 2.0)
+    render = previews._render
+    assert render is not None
+
+    previews.shut_down()
+
+    assert not render._thread.is_alive()
+    assert not (tmp_path / "compare-previews").exists()

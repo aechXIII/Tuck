@@ -17,6 +17,8 @@ const LOOP_EARLY = 0.04;
 const LOOP_LATE = 0.25;
 // a seek takes a moment to show in the playhead, so it isn't asked for again meanwhile
 const LOOP_SETTLE_MS = 150;
+// how long before a chunk ends the next one starts loading, while playing
+const PRELOAD_SECONDS = 1;
 
 interface ExportSegment {
   readonly start: number;
@@ -134,19 +136,31 @@ export interface ExportCompare {
   refresh(): void;
 }
 
-interface Piece extends ComparePreviewPayload {
+interface Piece extends Pick<ComparePreviewPayload, "url" | "start" | "seconds"> {
   readonly key: string;
-  // Motionade: the request whose real encode this is, empty for the quick first step
+  // Motionade: the request whose real encode this is, empty for the quick version
   readonly encodedFor: string;
-  readonly aim: string;
+}
+
+// a stretch of Motionade's preview that is ready, quick first and encoded once that is done
+interface PreviewChunk {
+  readonly index: number;
+  readonly start: number;
+  readonly seconds: number;
+  readonly quick: string;
+  encoded: string;
+  encodedFor: string;
 }
 
 export function installExportCompare(host: ExportCompareHost): ExportCompare {
   const doc = host.document;
   const button = doc.getElementById("btn-compare") as HTMLButtonElement | null;
   let layer = doc.getElementById("export-compare-video") as HTMLVideoElement | null;
-  // the next piece loads here, so the one on screen stays until it can take over
+  // the next picture loads here, so the one on screen stays until it can take over
   let incoming = doc.getElementById("export-compare-video-next") as HTMLVideoElement | null;
+  let incomingUrl = "";
+  let loadTicket = 0;
+  let loading = "";
   const still = doc.getElementById("export-compare-still") as HTMLImageElement | null;
   const stage = doc.getElementById("export-compare-stage");
   const stageWords = doc.createElement("span");
@@ -160,6 +174,19 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   let runStageAction: (() => void) | null = null;
   stageAction.addEventListener("click", () => runStageAction?.());
   const name = doc.getElementById("export-compare-name");
+  // Motionade's preview shows either the motion alone or the export's real encode of it
+  const versions = doc.getElementById("export-compare-view");
+  const sizeChoice = versions?.querySelector<HTMLButtonElement>('[data-view="size"]') ?? null;
+  let version: "motion" | "size" = "size";
+  versions?.addEventListener("click", (event) => {
+    const choice = (event.target as Element).closest<HTMLButtonElement>("[data-view]");
+    if (!choice) return;
+    version = choice.dataset.view === "motion" ? "motion" : "size";
+    for (const button of versions.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button === choice));
+    }
+    paintStatus();
+  });
   let shown = false;
   let split = 0.5;
   let piece: Piece | null = null;
@@ -169,15 +196,24 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   // Stop was pressed: nothing is made again until it is asked for
   let stopped = false;
   let stillUrl = "";
-  // Motionade's second step: the request being encoded, and the last one that couldn't be
-  let encoding = "";
+  // Motionade's preview: one run that goes on past its first chunk while the page plays it
+  let session = 0;
+  let sessionKey = "";
+  let sessionStart = 0;
+  let sessionSeconds = 0;
+  let chunkSeconds = 0;
+  let chunks: PreviewChunk[] = [];
+  let rendering = false;
+  let madeFrames = 0;
+  let totalFrames = 0;
+  // the chunk being encoded with the export's settings, one at a time
+  let encodingChunk: number | null = null;
+  let encodeTicket = 0;
   let encodeRefused = "";
-  // Motionade's piece on the ruler, and whether playback repeats it
+  let encodeNote: { text: string; detail: string } | null = null;
+  let lastFull = "";
+  let fullChangedAt = -Infinity;
   const band = doc.getElementById("compare-band");
-  let range: PieceRange | null = null;
-  let bandState: "making" | "quick" | "encoded" = "making";
-  let bandMade = 0;
-  let bandLayout = "";
   let looping = false;
   let wasPlaying = false;
   let loopedAt = -Infinity;
@@ -223,60 +259,129 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   function setStage(text: string, detail = "", action?: { label: string; run: () => void }, counting = false): void {
     if (!stage) return;
     if (stageWords.textContent !== text) stageWords.textContent = text;
-    stageDetail.textContent = detail;
+    if (stageDetail.textContent !== detail) stageDetail.textContent = detail;
     stageDetail.hidden = !detail;
-    stageAction.textContent = action?.label ?? "";
+    const label = action?.label ?? "";
+    if (stageAction.textContent !== label) stageAction.textContent = label;
     stageAction.hidden = !action;
     runStageAction = action?.run ?? null;
     // a count that changes several times a second isn't read out
-    stage.setAttribute("aria-live", counting ? "off" : "polite");
-    stage.hidden = !text;
+    const live = counting ? "off" : "polite";
+    if (stage.getAttribute("aria-live") !== live) stage.setAttribute("aria-live", live);
+    if (stage.hidden !== !text) stage.hidden = !text;
   }
 
-  function setRange(next: PieceRange | null, state: typeof bandState = "making", made = 0): void {
-    range = next;
-    bandState = state;
-    bandMade = made;
-    if (!next) looping = false;
-    paintBand();
+  function readySeconds(): number {
+    return chunks.reduce((sum, chunk) => sum + chunk.seconds, 0);
+  }
+
+  function readyRange(): PieceRange | null {
+    return session && chunks.length ? { start: sessionStart, seconds: readySeconds() } : null;
+  }
+
+  function chunkAt(at: number | null): PreviewChunk | null {
+    if (at === null) return null;
+    return chunks.find((chunk) => at >= chunk.start && at < chunk.start + chunk.seconds) ?? null;
+  }
+
+  // what the ruler shows: every ready chunk, and the one being made
+  function bandChunks(): { start: number; seconds: number; state: string; fill: number }[] {
+    const parts = chunks.map((chunk) => ({
+      start: chunk.start,
+      seconds: chunk.seconds,
+      state: chunk.encoded ? "encoded" : "quick",
+      fill: 1,
+    }));
+    const left = sessionSeconds - readySeconds();
+    if (session && rendering && chunkSeconds > 0 && left > 0.001) {
+      const perChunk = sessionSeconds > 0 ? (totalFrames * chunkSeconds) / sessionSeconds : 0;
+      const before = chunks.length * perChunk;
+      parts.push({
+        start: sessionStart + readySeconds(),
+        seconds: Math.min(chunkSeconds, left),
+        state: "making",
+        fill: perChunk > 0 ? Math.max(0, Math.min(1, (madeFrames - before) / perChunk)) : 0,
+      });
+    }
+    return parts;
   }
 
   function paintBand(): void {
     if (!band) return;
     const request = current?.request ?? host.request();
     const duration = host.duration();
-    if (!range || !shown || !(duration > 0) || !request) {
+    const parts = shown && session && request && duration > 0 ? bandChunks() : [];
+    if (!parts.length) {
       band.hidden = true;
-      bandLayout = "";
       return;
     }
-    const segments = (request["segments"] as ExportSegment[] | null | undefined) ?? null;
-    const layout = `${range.start}|${range.seconds}|${duration}|${JSON.stringify(segments)}`;
-    if (layout !== bandLayout) {
-      bandLayout = layout;
-      band.replaceChildren(
-        ...pieceSpans(segments, range).map((span) => {
-          const part = doc.createElement("div");
-          part.className = "compare-band-span";
-          part.style.left = `${(span.start / duration) * 100}%`;
-          part.style.width = `${((span.end - span.start) / duration) * 100}%`;
-          part.dataset.seconds = String(span.end - span.start);
-          part.append(doc.createElement("i"));
-          return part;
-        }),
-      );
+    const segments = (request?.["segments"] as ExportSegment[] | null | undefined) ?? null;
+    const spans = parts.flatMap((part) => {
+      let left = part.fill * part.seconds;
+      return pieceSpans(segments, part).map((span) => {
+        const seconds = span.end - span.start;
+        const share = seconds > 0 ? Math.min(1, left / seconds) : 0;
+        left = Math.max(0, left - seconds);
+        return { ...span, state: part.state, share };
+      });
+    });
+    while (band.children.length > spans.length) band.lastElementChild?.remove();
+    while (band.children.length < spans.length) {
+      const part = doc.createElement("div");
+      part.className = "compare-band-span";
+      part.append(doc.createElement("i"));
+      band.append(part);
     }
-    band.hidden = false;
-    band.dataset.state = bandState;
-    // the frames are made in order, so the spans fill one after the other
-    let left = bandMade * range.seconds;
-    for (const part of band.children) {
-      const seconds = Number((part as HTMLElement).dataset.seconds);
+    spans.forEach((span, index) => {
+      const part = band.children[index] as HTMLElement;
+      const left = `${(span.start / duration) * 100}%`;
+      const width = `${((span.end - span.start) / duration) * 100}%`;
+      if (part.style.left !== left) part.style.left = left;
+      if (part.style.width !== width) part.style.width = width;
+      if (part.dataset.state !== span.state) part.dataset.state = span.state;
       const fill = part.firstElementChild as HTMLElement;
-      const share = bandState === "making" && seconds > 0 ? Math.min(1, left / seconds) : -1;
-      const width = share < 0 ? "" : `${share * 100}%`;
-      if (fill.style.width !== width) fill.style.width = width;
-      left = Math.max(0, left - seconds);
+      const filled = span.state === "making" ? `${span.share * 100}%` : "";
+      if (fill.style.width !== filled) fill.style.width = filled;
+    });
+    band.hidden = false;
+  }
+
+  function endSession(): void {
+    session = 0;
+    sessionKey = "";
+    sessionStart = 0;
+    sessionSeconds = 0;
+    chunkSeconds = 0;
+    chunks = [];
+    rendering = false;
+    madeFrames = 0;
+    totalFrames = 0;
+    encodingChunk = null;
+    encodeTicket++;
+    encodeRefused = "";
+    encodeNote = null;
+    looping = false;
+    paintBand();
+  }
+
+  // what the status under the name says once the first chunk is there
+  function paintStatus(): void {
+    if (!session || making) return;
+    const here = chunkAt(exportTimeAt(currentSegments(), host.playhead()));
+    // the picture asked for isn't on screen yet: that comes first
+    const waiting = version === "size" && here !== null && encodeRefused !== lastFull
+      && (here.encodedFor !== lastFull || (loading !== "" && !loading.startsWith("|")));
+    if (waiting) {
+      const aim = host.aim();
+      setStage(aim ? `Encoding at ${aim}` : "Encoding preview");
+    } else if (encodeNote) {
+      setStage(encodeNote.text, encodeNote.detail);
+    } else if (rendering) {
+      const made = Math.round(readySeconds());
+      const whole = Math.round(sessionSeconds);
+      setStage(`Making more · ${made} of ${whole} s`, "", { label: "Stop", run: stopRendering }, true);
+    } else {
+      setStage("");
     }
   }
 
@@ -304,10 +409,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   }
 
   function label(request = host.request()): string {
-    if (isMotionade(request)) {
-      if (!piece?.encodedFor) return "Motionade";
-      return `Motionade · ${piece.aim || "Export"}`;
-    }
+    if (isMotionade(request)) return "Motionade";
     const aim = host.aim();
     return aim ? `Export · ${aim}` : "Export";
   }
@@ -329,74 +431,143 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   }
 
   function paintName(): void {
-    const text = label();
+    const request = host.request();
+    const text = label(request);
     if (name && name.textContent !== text) name.textContent = text;
+    const choosing = isMotionade(request);
+    if (name && name.hidden !== choosing) name.hidden = choosing;
+    if (versions && versions.hidden !== !choosing) versions.hidden = !choosing;
+    const target = host.aim() || "Export";
+    if (sizeChoice && sizeChoice.textContent !== target) {
+      sizeChoice.textContent = target;
+      sizeChoice.dataset.label = target;
+    }
   }
 
   function dropPiece(): void {
     piece = null;
+    loading = "";
+    incomingUrl = "";
+    loadTicket++;
     clearVideo(layer);
     clearVideo(incoming);
     paintName();
   }
 
-  // the encoded piece replaces the quick one at the same moment of the video
-  function swapIn(next: Piece, mine: number): void {
+  function loadIncoming(url: string): void {
+    if (!incoming || incomingUrl === url) return;
+    incomingUrl = url;
+    incoming.hidden = true;
+    incoming.src = url;
+  }
+
+  // a chunk's picture takes over from what is on screen, at the same moment of the video
+  function showChunk(chunk: PreviewChunk): void {
+    const encoded = version === "size" && chunk.encoded !== "";
+    const url = encoded ? chunk.encoded : chunk.quick;
+    const encodedFor = encoded ? chunk.encodedFor : "";
+    const wanted = `${encodedFor}|${url}`;
     const video = incoming;
-    if (!video || !layer) return;
+    if (!video || !layer || loading === wanted) return;
+    if (piece && piece.start === chunk.start && piece.url === url && piece.encodedFor === encodedFor) return;
+    loading = wanted;
+    paintStatus();
+    const mine = ++loadTicket;
+    const next: Piece = {
+      url,
+      start: chunk.start,
+      seconds: chunk.seconds,
+      key: sessionKey,
+      encodedFor,
+    };
     const finish = (): void => {
-      if (mine !== ticket || !shown) return;
+      if (mine !== loadTicket || !shown) return;
       const outgoing = layer;
       piece = next;
       layer = video;
       incoming = outgoing;
+      incomingUrl = "";
+      loading = "";
       video.hidden = false;
       clearVideo(outgoing);
       hideStill();
-      setStage("");
       paintName();
-      if (range) {
-        bandState = "encoded";
-        paintBand();
-      }
+      paintStatus();
     };
-    video.addEventListener(
-      "canplay",
-      () => {
-        if (mine !== ticket || !shown || !layer) return;
-        const target = layer.currentTime;
-        if (Math.abs(video.currentTime - target) <= PAUSED_DRIFT) {
-          finish();
-          return;
-        }
-        video.addEventListener("seeked", finish, { once: true });
-        video.currentTime = target;
-      },
-      { once: true },
-    );
-    video.hidden = true;
-    video.src = next.url;
+    const ready = (): void => {
+      if (mine !== loadTicket || !shown) return;
+      const at = exportTimeAt(currentSegments(), host.playhead());
+      const target = at === null ? 0 : Math.max(0, at - chunk.start);
+      if (Math.abs(video.currentTime - target) <= PAUSED_DRIFT) {
+        finish();
+        return;
+      }
+      video.addEventListener("seeked", finish, { once: true });
+      video.currentTime = target;
+    };
+    loadIncoming(url);
+    if (video.readyState >= 2) ready();
+    else video.addEventListener("canplay", ready, { once: true });
   }
 
-  async function encode(request: PlanRequest, full: string, start: number): Promise<void> {
-    const mine = ++ticket;
-    encoding = full;
-    const aim = host.aim();
-    stageFor = compareKey(request);
-    setStage(aim ? `Encoding at ${aim}` : "Encoding preview");
-    const result = await host.client().makeComparePreview({ plan: request, at: start, piece: mine, encoded: true });
-    if (mine !== ticket || !shown) return;
-    encoding = "";
-    if (!result.ok) {
-      const code = result.error.code;
-      if (code === "CANCELLED") return;
-      // the quick piece stays; asking again would only fail again
+  function currentSegments(): ExportSegment[] | null {
+    return (current?.request["segments"] as ExportSegment[] | null | undefined) ?? null;
+  }
+
+  async function encodeChunk(request: PlanRequest, full: string, chunk: PreviewChunk): Promise<void> {
+    const mine = ++encodeTicket;
+    const owner = session;
+    encodingChunk = chunk.index;
+    encodeNote = null;
+    paintStatus();
+    const result = await host.client().makeComparePreview({
+      plan: request,
+      at: chunk.start,
+      piece: owner,
+      encoded: true,
+      chunk: chunk.index,
+    });
+    if (mine !== encodeTicket || owner !== session || !shown) return;
+    encodingChunk = null;
+    if (result.ok) {
+      chunk.encoded = result.value.url;
+      chunk.encodedFor = full;
+    } else {
+      // the quick picture stays; asking again would only be refused again
       encodeRefused = full;
-      if (code === "EXPORT_RUNNING") setStage("After export");
-      else setStage("Couldn’t encode the preview", result.error.message);
-      return;
+      const code = result.error.code;
+      if (code === "EXPORT_RUNNING") encodeNote = { text: "After export", detail: "" };
+      else if (code !== "CANCELLED") encodeNote = { text: "Couldn’t encode the preview", detail: result.error.message };
     }
-    if (piece) swapIn({ ...result.value, key: piece.key, encodedFor: full, aim }, mine);
+    paintBand();
+    paintStatus();
+  }
+
+  // only what is being looked at is encoded: the chunk at the playhead and, while playing, the
+  // one after it. Encoding one takes less time than playing it, so playback stays behind
+  function encodeNext(request: PlanRequest, full: string, at: number | null): void {
+    const now = performance.now();
+    if (full !== lastFull) {
+      lastFull = full;
+      fullChangedAt = now;
+      encodeRefused = "";
+      encodeNote = null;
+    }
+    if (version !== "size" || encodingChunk !== null || making || encodeRefused === full) return;
+    // a size being dragged settles before anything is encoded for it
+    if (chunks.some((chunk) => chunk.encoded) && now - fullChangedAt < SETTLE_MS) return;
+    const here = chunkAt(at);
+    const due = (chunk: PreviewChunk): boolean => chunk.encodedFor !== full;
+    const following = here && host.playing() ? chunks[here.index + 1] : undefined;
+    const chunk = here && due(here) ? here : following && due(following) ? following : null;
+    if (chunk) void encodeChunk(request, full, chunk);
+  }
+
+  function stopRendering(): void {
+    rendering = false;
+    void host.client().stopComparePreview();
+    paintBand();
+    paintStatus();
   }
 
   function stopMaking(): void {
@@ -407,7 +578,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     clearTimeout(timer);
     timer = 0;
     dropPiece();
-    setRange(null);
+    endSession();
     void host.client().cancelComparePreview();
     setStage("Preview stopped", "", { label: "Make preview", run: makeAgain });
   }
@@ -419,34 +590,61 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     setStage("Making preview");
   }
 
-  // Motionade's piece takes seconds: its frame at the playhead comes first, then the count
+  // Motionade's preview takes seconds: its frame at the playhead comes first, then the count,
+  // and the later chunks arrive here while the first already plays
   async function followFrames(mine: number, verb: string): Promise<void> {
     const stop = { label: "Stop", run: stopMaking };
     setStage(`${verb} preview · frame at the playhead`, "", stop);
-    while (mine === ticket && shown) {
+    while (mine === session && shown) {
       const result = await host.client().comparePreviewProgress();
-      if (mine !== ticket || !shown) return;
-      if (result.ok && result.value.piece === mine && making) {
-        const { made, total, still_url: url, start, seconds } = result.value;
-        if (seconds > 0) setRange({ start, seconds }, "making", total > 0 ? made / total : 0);
-        if (url) showStill(url);
-        if (url || made > 0) setStage(`${verb} preview · ${made} of ${total} frames`, "", stop, true);
+      if (mine !== session || !shown) return;
+      const value = result.ok && result.value.piece === mine ? result.value : null;
+      if (value) {
+        sessionStart = value.start;
+        sessionSeconds = value.seconds;
+        chunkSeconds = value.chunk_seconds;
+        madeFrames = value.made;
+        totalFrames = value.total;
+        for (const chunk of value.chunks.slice(chunks.length)) {
+          chunks.push({ ...chunk, quick: chunk.url, encoded: "", encodedFor: "" });
+        }
+        if (making && value.still_url) showStill(value.still_url);
+        if (making && (value.still_url || value.made > 0)) {
+          const frames = Math.min(value.made, Math.round(value.total * (value.chunk_seconds / (value.seconds || 1))));
+          const inFirst = Math.round(value.total * (value.chunk_seconds / (value.seconds || 1)));
+          setStage(`${verb} preview · ${frames} of ${inFirst} frames`, "", stop, true);
+        }
       }
+      if (!making && (!value || !value.rendering)) {
+        rendering = false;
+        paintBand();
+        paintStatus();
+        return;
+      }
+      paintBand();
+      paintStatus();
       await new Promise((done) => window.setTimeout(done, PROGRESS_MS));
-      if (!making) return;
     }
   }
 
   async function make(request: PlanRequest, key: string, at: number): Promise<void> {
     const mine = ++ticket;
+    const motionade = isMotionade(request);
+    endSession();
     making = key;
     stageFor = key;
-    encoding = "";
-    encodeRefused = "";
     hideStill();
-    setRange(null);
-    if (isMotionade(request)) void followFrames(mine, piece ? "Updating" : "Making");
-    else setStage("Making preview");
+    if (motionade) {
+      const verb = piece ? "Updating" : "Making";
+      // the old picture is for other settings or another place
+      dropPiece();
+      session = mine;
+      sessionKey = key;
+      rendering = true;
+      void followFrames(mine, verb);
+    } else {
+      setStage("Making preview");
+    }
     const result = await host.client().makeComparePreview({ plan: request, at, piece: mine });
     if (mine !== ticket || !shown) return;
     making = "";
@@ -455,35 +653,33 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       if (code === "CANCELLED") return;
       dropPiece();
       hideStill();
-      setRange(null);
+      endSession();
       if (code === "EXPORT_RUNNING") setStage("After export");
       else setStage("Couldn’t make the preview", result.error.message);
       return;
     }
-    piece = { ...result.value, key, encodedFor: "", aim: "" };
+    if (motionade) {
+      const { start, seconds, url } = result.value;
+      if (!chunks.length) {
+        chunks.push({ index: 0, start, seconds, quick: url, encoded: "", encodedFor: "" });
+      }
+      if (!chunkSeconds) {
+        sessionStart = start;
+        sessionSeconds = seconds;
+        chunkSeconds = seconds;
+      }
+      paintBand();
+      paintStatus();
+      return;
+    }
+    piece = { ...result.value, key, encodedFor: "" };
     clearVideo(incoming);
     if (layer) {
       layer.src = piece.url;
       layer.hidden = true;
     }
     paintName();
-    if (isMotionade(request)) {
-      setRange({ start: piece.start, seconds: piece.seconds }, "quick");
-      void encode(request, fullKey(request), piece.start);
-    }
-    else setStage("Making preview");
-  }
-
-  // a settings change that only the encode uses keeps the frames
-  function scheduleEncode(request: PlanRequest, full: string, start: number): void {
-    const wanted = `encode:${full}`;
-    if (wanted === waitingFor) return;
-    waitingFor = wanted;
-    clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      timer = 0;
-      if (shown) void encode(request, full, start);
-    }, SETTLE_MS);
+    setStage("Making preview");
   }
 
   // a piece for these settings at the playhead, once they have stayed put; nothing while one is
@@ -499,8 +695,9 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     }, SETTLE_MS);
   }
 
-  // while Compare shows Motionade's piece, playback begun inside it stays inside it
+  // while Compare shows Motionade's preview, playback begun inside it stays inside it
   function followLoop(segments: readonly ExportSegment[] | null, at: number | null): void {
+    const range = readyRange();
     const playing = host.playing();
     const inside = range && at !== null && at >= range.start - LOOP_EARLY && at < range.start + range.seconds;
     if (playing && !wasPlaying) looping = Boolean(inside);
@@ -518,6 +715,57 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     }
   }
 
+  function keepInStep(video: HTMLVideoElement, local: number): void {
+    if (host.playing()) {
+      if (video.paused) void video.play().catch(() => {});
+      if (Math.abs(video.currentTime - local) > PLAYING_DRIFT) video.currentTime = local;
+    } else {
+      if (!video.paused) video.pause();
+      if (!video.seeking && Math.abs(video.currentTime - local) > PAUSED_DRIFT) video.currentTime = local;
+    }
+  }
+
+  function hideLayer(): void {
+    if (layer && !layer.hidden) {
+      layer.hidden = true;
+      layer.pause();
+    }
+  }
+
+  function followMotionade(request: PlanRequest, key: string, full: string, at: number | null): void {
+    const ours = session !== 0 && sessionKey === key;
+    if (ours) {
+      encodeNext(request, full, at);
+      if (!making) paintStatus();
+    }
+    const chunk = ours ? chunkAt(at) : null;
+    if (chunk && at !== null) {
+      waitingFor = "";
+      clearTimeout(timer);
+      timer = 0;
+      showChunk(chunk);
+      const onScreen = piece && piece.start === chunk.start ? layer : null;
+      if (onScreen) {
+        keepInStep(onScreen, at - chunk.start);
+      } else {
+        hideLayer();
+      }
+      // the next chunk loads ahead, so playing across the join shows no gap
+      const following = chunks[chunk.index + 1];
+      if (following && !loading && host.playing() && chunk.start + chunk.seconds - at < PRELOAD_SECONDS) {
+        loadIncoming(version === "size" && following.encoded ? following.encoded : following.quick);
+      }
+      return;
+    }
+    hideLayer();
+    if (at === null || making === key || stopped) return;
+    // still on its way: the run reaches this part by itself
+    if (ours && rendering && at >= sessionStart && at < sessionStart + sessionSeconds) return;
+    if (stageFor !== key) setStage("");
+    // a playing preview carries on, and the piece is made where it stops
+    if (!host.playing()) schedule(request, key, at);
+  }
+
   function follow(): void {
     frame = 0;
     if (!shown) return;
@@ -531,40 +779,29 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     const { request, key, full } = read;
     const segments = (request["segments"] as ExportSegment[] | null | undefined) ?? null;
     const at = exportTimeAt(segments, host.playhead());
-    if (range && !isMotionade(request)) setRange(null);
+    const motionade = isMotionade(request);
+    if (session && !motionade) endSession();
     paintBand();
     followLoop(segments, at);
+    if (motionade) {
+      followMotionade(request, key, full, at);
+      return;
+    }
     const local = piece && piece.key === key ? pieceTimeAt(piece, at) : null;
     if (piece && local !== null && layer) {
-      const encodeDue =
-        isMotionade(request) && !stopped && !making
-        && piece.encodedFor !== full && encoding !== full && encodeRefused !== full;
-      if (encodeDue) {
-        scheduleEncode(request, full, piece.start);
-      } else if (!waitingFor.startsWith("encode:") || piece.encodedFor === full || encoding === full) {
-        waitingFor = "";
-        clearTimeout(timer);
-        timer = 0;
-      }
+      waitingFor = "";
+      clearTimeout(timer);
+      timer = 0;
       if (layer.hidden && layer.readyState >= 2) {
         layer.hidden = false;
         hideStill();
-        if (!encoding) setStage("");
+        setStage("");
       }
-      if (host.playing()) {
-        if (layer.paused) void layer.play().catch(() => {});
-        if (Math.abs(layer.currentTime - local) > PLAYING_DRIFT) layer.currentTime = local;
-      } else {
-        if (!layer.paused) layer.pause();
-        if (!layer.seeking && Math.abs(layer.currentTime - local) > PAUSED_DRIFT) layer.currentTime = local;
-      }
+      keepInStep(layer, local);
       return;
     }
     // outside the piece, or the settings changed: the export side waits for a new one
-    if (layer && !layer.hidden) {
-      layer.hidden = true;
-      layer.pause();
-    }
+    hideLayer();
     if (at === null || making === key || stopped) return;
     if (stageFor !== key) setStage("");
     // a playing preview carries on, and the piece is made where it stops
@@ -575,8 +812,8 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     shown = true;
     stopped = false;
     waitingFor = "";
-    if (name) name.textContent = label();
     divider.show(split, label());
+    paintName();
     placeClip();
     if (!frame) frame = requestAnimationFrame(follow);
   }
@@ -586,10 +823,8 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     stopped = false;
     ticket++;
     making = "";
-    encoding = "";
-    encodeRefused = "";
     wasPlaying = false;
-    setRange(null);
+    endSession();
     waitingFor = "";
     clearTimeout(timer);
     timer = 0;

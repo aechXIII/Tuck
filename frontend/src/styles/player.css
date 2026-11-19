@@ -222,6 +222,45 @@
   color: var(--muted);
   font-weight: 500;
 }
+/* which version of Motionade's preview shows: the chosen one is raised and bold */
+.compare-view {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-chip);
+  background: rgba(17, 17, 19, 0.78);
+  pointer-events: auto;
+}
+.compare-view[hidden] { display: none; }
+.compare-view button {
+  display: inline-grid;
+  justify-items: center;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: calc(var(--r-chip) - 1px);
+  background: none;
+  color: var(--muted);
+  font: 500 calc(11.5px * var(--text-scale)) var(--font);
+  cursor: pointer;
+}
+/* the bold word's width is kept, so choosing moves nothing */
+.compare-view button::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
+}
+.compare-view button:hover { color: var(--text); }
+.compare-view button[aria-pressed="true"] {
+  background: var(--raised-2);
+  color: var(--text);
+  font-weight: 700;
+}
+.compare-view button:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 1px;
+}
 /* a key that stays pressed while Compare shows: a raised surface, not a color */
 #btn-compare[aria-pressed="true"] {
   background: var(--raised-2);
