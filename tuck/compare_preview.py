@@ -5,8 +5,10 @@ whole export is made. Only the picture is encoded. A Size export's piece is enco
 bitrate the whole export starts with: the piece is far smaller than the size, so the retries that
 fill it would only spend more bits than the real export does.
 
-Motionade's piece is for judging its frames, so they go straight to a quick, high quality encode
-as they are made. The export's own encoder and size would only add a wait.
+Motionade's piece comes in two steps. Its frames go straight to a quick, high quality encode as
+they are made, which shows the motion soon, and into a lossless copy. The copy is then encoded
+with the export's real settings, which shows what the size does to the picture, and a change to
+only those settings doesn't need the frames again.
 """
 
 from __future__ import annotations
@@ -111,6 +113,15 @@ class ComparePreviewProgress:
     still_read: bool = False
 
 
+@dataclass(frozen=True)
+class _KeptFrames:
+    """Motionade's lossless frames for a window, kept for the piece's second step."""
+
+    key: tuple[str, list[Segment], object]
+    video: Path
+    folder: Path
+
+
 class _PieceMaker(Protocol):
     def encode(self, plan: EncodePlan) -> Path: ...
 
@@ -125,11 +136,13 @@ class _MotionadePiece:
         into_piece: float,
         on_frames: Callable[[int, int], None],
         on_still: Callable[[Path], None],
+        on_kept: Callable[[Path, Path], None],
     ) -> None:
         self._stop = threading.Event()
         self._into_piece = into_piece
         self._on_frames = on_frames
         self._on_still = on_still
+        self._on_kept = on_kept
 
     def cancel(self) -> None:
         self._stop.set()
@@ -152,12 +165,13 @@ class _MotionadePiece:
         total = max(1, round(plan.effective_duration * rate))
         self._on_frames(0, total)
         final = Path(plan.output)
-        # the engine's job and logs sit next to what it writes
+        # the engine's job and logs sit next to what it writes; the frames stay for the next step
         workspace = final.with_name(f".{final.stem}")
         workspace.mkdir()
         try:
             output = workspace / final.name
-            command = motionade_preview_command(plan, ffmpeg, rate, output)
+            frames = workspace / "frames.nut"
+            command = motionade_preview_command(plan, ffmpeg, rate, frames, output)
             made_still = workspace / "still.png"
 
             def still_ready() -> None:
@@ -180,8 +194,10 @@ class _MotionadePiece:
                 ),
             )
             os.replace(output, final)
-        finally:
+        except BaseException:
             shutil.rmtree(workspace, ignore_errors=True)
+            raise
+        self._on_kept(frames, workspace)
         return final
 
 
@@ -198,6 +214,7 @@ class ComparePreviews:
         self._lock = threading.Lock()
         self._engine: _PieceMaker | None = None
         self._progress: ComparePreviewProgress | None = None
+        self._frames: _KeptFrames | None = None
         self._generation = 0
         self._swept = False
 
@@ -228,8 +245,14 @@ class ComparePreviews:
             return dataclasses.replace(self._progress)
 
     def make(
-        self, plan: EncodePlan, at: float, length: float = COMPARE_SECONDS, piece: int = 0
+        self,
+        plan: EncodePlan,
+        at: float,
+        length: float = COMPARE_SECONDS,
+        piece: int = 0,
+        encoded: bool = False,
     ) -> ComparePreview:
+        """`encoded` asks for Motionade's second step, the export's own encode of the piece."""
         total = plan.effective_duration
         start = compare_start(total, at, length)
         window = export_window(plan.effective_segments, start, length)
@@ -249,11 +272,28 @@ class ComparePreviews:
                     return
             path.unlink(missing_ok=True)
 
-        engine: _PieceMaker = (
-            _MotionadePiece(at - start, on_frames, on_still)
-            if plan.motionade is not None
-            else self._engine_factory()
-        )
+        frames_key = (plan.source, window, plan.motionade)
+
+        def on_kept(video: Path, folder: Path) -> None:
+            kept = _KeptFrames(frames_key, video, folder)
+            with self._lock:
+                current = self._generation == generation
+                replaced = self._frames if current else kept
+                if current:
+                    self._frames = kept
+            if replaced is not None:
+                shutil.rmtree(replaced.folder, ignore_errors=True)
+
+        engine: _PieceMaker
+        if plan.motionade is not None and not encoded:
+            engine = _MotionadePiece(at - start, on_frames, on_still, on_kept)
+        else:
+            encoder = self._engine_factory()
+            with self._lock:
+                frames = self._frames
+            if encoded and frames is not None and frames.key == frames_key:
+                encoder.motionade_frames = frames.video
+            engine = encoder
         with self._lock:
             older, self._engine = self._engine, engine
             self._generation += 1
@@ -288,6 +328,9 @@ class ComparePreviews:
             self._generation += 1
             engine, self._engine = self._engine, None
             self._start_progress(None)
+            frames, self._frames = self._frames, None
         if engine is not None:
             engine.cancel()
+        if frames is not None:
+            shutil.rmtree(frames.folder, ignore_errors=True)
         return engine is not None

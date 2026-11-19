@@ -128,23 +128,37 @@ test("a setting's help closes on Esc, a second click or a scroll, never by movin
   await expect(help).toBeHidden();
 });
 
-test("Compare shows Motionade's frames and ignores what only the export's encoder uses", async ({ page }) => {
+test("Compare shows Motionade's frames first, then their real encode", async ({ page }) => {
   await open(page, true, { ok: true, url: "https://media.test/piece.mp4", start: 0, seconds: 3, width: 1920, height: 1080 });
   await chooseMotionade(page);
   const compare = page.locator("#btn-compare");
   await expect(compare).toHaveAttribute("aria-label", "Compare with Motionade");
   await compare.click();
-  await expect(page.locator("#export-compare-name")).toHaveText("Motionade");
+  const name = page.locator("#export-compare-name");
+  await expect(name).toHaveText("Motionade");
   const pieces = () =>
-    page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === "makeComparePreview").length);
-  await expect.poll(pieces).toBe(1);
+    page.evaluate(() =>
+      (window.__tuckFakeBackendCalls ?? [])
+        .filter((call) => call.method === "makeComparePreview")
+        .map((call) => Boolean((call.args[0] as { encoded?: boolean }).encoded)),
+    );
+  await expect.poll(pieces).toEqual([false, true]);
+  // the test media never loads, so say the encoded piece is ready
+  await page.locator("#export-compare-video-next").dispatchEvent("canplay");
+  await expect(name).toHaveText(/^Motionade · 10 MB$/);
+  await expect(page.locator("#export-compare-stage")).toBeHidden();
 
+  // the size only changes the encode, so the frames aren't made again
   await page.locator("#sz-slider").fill("25");
-  await page.waitForTimeout(900);
-  expect(await pieces()).toBe(1);
+  await expect.poll(pieces).toEqual([false, true, true]);
+  await expect(page.locator("#export-compare-stage")).toHaveText("Encoding at 25 MB");
+  await expect(name).toHaveText("Motionade · 10 MB");
+  await page.locator("#export-compare-video").dispatchEvent("canplay");
+  await expect(name).toHaveText("Motionade · 25 MB");
 
   await page.locator("#m-preblend-act").click();
-  await expect.poll(pieces).toBe(2);
+  await expect.poll(async () => (await pieces()).filter((encoded) => !encoded).length).toBe(2);
+  await expect(name).toHaveText("Motionade");
 });
 
 test("Motionade's preview shows its count and can be stopped and made again", async ({ page }) => {

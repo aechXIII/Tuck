@@ -306,3 +306,9 @@ def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
         first = next(video.decode(video=0)).to_ndarray(format="rgb24").astype(int)
     assert picture.shape == first.shape
     assert abs(picture - first).mean() < 6
+
+    # the second step is the export's own encode of the same frames, at its small size
+    encoded = previews.make(export, piece.start, encoded=True)
+    out = probe(str(encoded.path))
+    assert out.fps == pytest.approx(60) and out.duration == pytest.approx(3, abs=0.05)
+    assert encoded.path.stat().st_size < piece.path.stat().st_size

@@ -62,7 +62,11 @@ export function compareKey(request: PlanRequest): string {
   if (fields["motionade"]) {
     return JSON.stringify(MOTIONADE_PICTURE_FIELDS.map((field) => fields[field] ?? null));
   }
-  const { _request_id: _ignored, ...rest } = fields;
+  return fullKey(request);
+}
+
+function fullKey(request: PlanRequest): string {
+  const { _request_id: _ignored, ...rest } = request as Record<string, unknown>;
   return JSON.stringify(rest);
 }
 
@@ -91,12 +95,17 @@ export interface ExportCompare {
 
 interface Piece extends ComparePreviewPayload {
   readonly key: string;
+  // Motionade: the request whose real encode this is, empty for the quick first step
+  readonly encodedFor: string;
+  readonly aim: string;
 }
 
 export function installExportCompare(host: ExportCompareHost): ExportCompare {
   const doc = host.document;
   const button = doc.getElementById("btn-compare") as HTMLButtonElement | null;
-  const layer = doc.getElementById("export-compare-video") as HTMLVideoElement | null;
+  let layer = doc.getElementById("export-compare-video") as HTMLVideoElement | null;
+  // the next piece loads here, so the one on screen stays until it can take over
+  let incoming = doc.getElementById("export-compare-video-next") as HTMLVideoElement | null;
   const still = doc.getElementById("export-compare-still") as HTMLImageElement | null;
   const stage = doc.getElementById("export-compare-stage");
   const stageWords = doc.createElement("span");
@@ -119,6 +128,9 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   // Stop was pressed: nothing is made again until it is asked for
   let stopped = false;
   let stillUrl = "";
+  // Motionade's second step: the request being encoded, and the last one that couldn't be
+  let encoding = "";
+  let encodeRefused = "";
   let timer = 0;
   let frame = 0;
   // the request and export time a piece was last asked for while the playhead is outside it
@@ -127,15 +139,15 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   let stageFor = "";
   // the export request is read again at most this often while Compare shows, and at once when
   // the settings change; building it every frame would cost more than the preview
-  let current: { request: PlanRequest; key: string } | null = null;
+  let current: { request: PlanRequest; key: string; full: string } | null = null;
   let readAt = -Infinity;
 
-  function currentRequest(): { request: PlanRequest; key: string } | null {
+  function currentRequest(): { request: PlanRequest; key: string; full: string } | null {
     const now = performance.now();
     if (now - readAt > 300) {
       readAt = now;
       const request = host.request();
-      current = request ? { request, key: compareKey(request) } : null;
+      current = request ? { request, key: compareKey(request), full: fullKey(request) } : null;
     }
     return current;
   }
@@ -152,8 +164,9 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
 
   function placeClip(): void {
     const inset = lutInset(null, split);
-    if (layer) layer.style.clipPath = inset;
-    if (still) still.style.clipPath = inset;
+    for (const picture of [layer, incoming, still]) {
+      if (picture) picture.style.clipPath = inset;
+    }
   }
 
   // the button stays the same element while the count changes, so a press isn't lost
@@ -194,7 +207,10 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   }
 
   function label(request = host.request()): string {
-    if (isMotionade(request)) return "Motionade";
+    if (isMotionade(request)) {
+      if (!piece?.encodedFor) return "Motionade";
+      return `Motionade · ${piece.aim || "Export"}`;
+    }
     const aim = host.aim();
     return aim ? `Export · ${aim}` : "Export";
   }
@@ -207,14 +223,79 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     button.dataset.tip = text;
   }
 
+  function clearVideo(video: HTMLVideoElement | null): void {
+    if (!video) return;
+    video.hidden = true;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+
+  function paintName(): void {
+    const text = label();
+    if (name && name.textContent !== text) name.textContent = text;
+  }
+
   function dropPiece(): void {
     piece = null;
-    if (layer) {
-      layer.hidden = true;
-      layer.pause();
-      layer.removeAttribute("src");
-      layer.load();
+    clearVideo(layer);
+    clearVideo(incoming);
+    paintName();
+  }
+
+  // the encoded piece replaces the quick one at the same moment of the video
+  function swapIn(next: Piece, mine: number): void {
+    const video = incoming;
+    if (!video || !layer) return;
+    const finish = (): void => {
+      if (mine !== ticket || !shown) return;
+      const outgoing = layer;
+      piece = next;
+      layer = video;
+      incoming = outgoing;
+      video.hidden = false;
+      clearVideo(outgoing);
+      hideStill();
+      setStage("");
+      paintName();
+    };
+    video.addEventListener(
+      "canplay",
+      () => {
+        if (mine !== ticket || !shown || !layer) return;
+        const target = layer.currentTime;
+        if (Math.abs(video.currentTime - target) <= PAUSED_DRIFT) {
+          finish();
+          return;
+        }
+        video.addEventListener("seeked", finish, { once: true });
+        video.currentTime = target;
+      },
+      { once: true },
+    );
+    video.hidden = true;
+    video.src = next.url;
+  }
+
+  async function encode(request: PlanRequest, full: string, start: number): Promise<void> {
+    const mine = ++ticket;
+    encoding = full;
+    const aim = host.aim();
+    stageFor = compareKey(request);
+    setStage(aim ? `Encoding at ${aim}` : "Encoding preview");
+    const result = await host.client().makeComparePreview({ plan: request, at: start, piece: mine, encoded: true });
+    if (mine !== ticket || !shown) return;
+    encoding = "";
+    if (!result.ok) {
+      const code = result.error.code;
+      if (code === "CANCELLED") return;
+      // the quick piece stays; asking again would only fail again
+      encodeRefused = full;
+      if (code === "EXPORT_RUNNING") setStage("After export");
+      else setStage("Couldn’t encode the preview", result.error.message);
+      return;
     }
+    if (piece) swapIn({ ...result.value, key: piece.key, encodedFor: full, aim }, mine);
   }
 
   function stopMaking(): void {
@@ -257,6 +338,8 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     const mine = ++ticket;
     making = key;
     stageFor = key;
+    encoding = "";
+    encodeRefused = "";
     hideStill();
     if (isMotionade(request)) void followFrames(mine, piece ? "Updating" : "Making");
     else setStage("Making preview");
@@ -272,12 +355,27 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       else setStage("Couldn’t make the preview", result.error.message);
       return;
     }
-    piece = { ...result.value, key };
+    piece = { ...result.value, key, encodedFor: "", aim: "" };
+    clearVideo(incoming);
     if (layer) {
       layer.src = piece.url;
       layer.hidden = true;
     }
-    setStage("Making preview");
+    paintName();
+    if (isMotionade(request)) void encode(request, fullKey(request), piece.start);
+    else setStage("Making preview");
+  }
+
+  // a settings change that only the encode uses keeps the frames
+  function scheduleEncode(request: PlanRequest, full: string, start: number): void {
+    const wanted = `encode:${full}`;
+    if (wanted === waitingFor) return;
+    waitingFor = wanted;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = 0;
+      if (shown) void encode(request, full, start);
+    }, SETTLE_MS);
   }
 
   // a piece for these settings at the playhead, once they have stayed put; nothing while one is
@@ -303,18 +401,25 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       toggle(false);
       return;
     }
-    const { request, key } = read;
+    const { request, key, full } = read;
     const segments = (request["segments"] as ExportSegment[] | null | undefined) ?? null;
     const at = exportTimeAt(segments, host.playhead());
     const local = piece && piece.key === key ? pieceTimeAt(piece, at) : null;
     if (piece && local !== null && layer) {
-      waitingFor = "";
-      clearTimeout(timer);
-      timer = 0;
+      const encodeDue =
+        isMotionade(request) && !stopped && !making
+        && piece.encodedFor !== full && encoding !== full && encodeRefused !== full;
+      if (encodeDue) {
+        scheduleEncode(request, full, piece.start);
+      } else if (!waitingFor.startsWith("encode:") || piece.encodedFor === full || encoding === full) {
+        waitingFor = "";
+        clearTimeout(timer);
+        timer = 0;
+      }
       if (layer.hidden && layer.readyState >= 2) {
         layer.hidden = false;
         hideStill();
-        setStage("");
+        if (!encoding) setStage("");
       }
       if (host.playing()) {
         if (layer.paused) void layer.play().catch(() => {});
@@ -351,6 +456,8 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     stopped = false;
     ticket++;
     making = "";
+    encoding = "";
+    encodeRefused = "";
     waitingFor = "";
     clearTimeout(timer);
     timer = 0;
@@ -382,8 +489,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       return;
     }
     if (shown) {
-      const text = label(request);
-      if (name && name.textContent !== text) name.textContent = text;
+      paintName();
     }
   }
 

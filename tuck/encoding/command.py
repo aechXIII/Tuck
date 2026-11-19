@@ -628,14 +628,19 @@ def _motionade_export_filters(plan: EncodePlan, video_filters: list[str]) -> lis
     return filters
 
 
+def _motionade_picture_filters(plan: EncodePlan) -> str:
+    return join_video_filters(
+        _motionade_export_filters(
+            plan, build_plan_video_filters(replace(plan, apply_fps_filter=False))
+        )
+    )
+
+
 def _motionade_frames_input(plan: EncodePlan, ffmpeg: str, rate: Fraction) -> list[str]:
-    """An FFmpeg reading Motionade's raw frames from its input, through the export's filters."""
+    """An FFmpeg reading Motionade's raw frames from its input."""
     info = plan.source_info
     if info is None:
         raise ValueError("Motionade needs the recording's details")
-    filters = _motionade_export_filters(
-        plan, build_plan_video_filters(replace(plan, apply_fps_filter=False))
-    )
     return [
         ffmpeg,
         "-hide_banner",
@@ -655,9 +660,6 @@ def _motionade_frames_input(plan: EncodePlan, ffmpeg: str, rate: Fraction) -> li
         "left",
         "-i",
         "pipe:0",
-        "-an",
-        "-vf",
-        join_video_filters(filters),
     ]
 
 
@@ -667,6 +669,9 @@ def motionade_still_command(
     """An FFmpeg that turns one of Motionade's frames into the picture a preview shows first."""
     return [
         *_motionade_frames_input(plan, ffmpeg, rate),
+        "-an",
+        "-vf",
+        _motionade_picture_filters(plan),
         "-frames:v",
         "1",
         "-c:v",
@@ -685,13 +690,40 @@ def motionade_still_command(
 
 
 def motionade_preview_command(
-    plan: EncodePlan, ffmpeg: str, rate: Fraction, output: Path
+    plan: EncodePlan, ffmpeg: str, rate: Fraction, frames: Path, output: Path
 ) -> list[str]:
-    """An FFmpeg that takes Motionade's frames as they are made and writes a file a player can
-    show, so a preview needs no lossless copy and no separate encode afterwards."""
+    """An FFmpeg that takes Motionade's frames as they are made and writes two files: `output`,
+    which a player can show right away, and `frames`, the lossless copy an export encodes, so
+    the preview can then be encoded exactly as the export will be."""
     frame_rate = f"{rate.numerator}/{rate.denominator}"
     return [
         *_motionade_frames_input(plan, ffmpeg, rate),
+        "-filter_complex",
+        f"[0:v]split=2[kept][shown];[shown]{_motionade_picture_filters(plan)}[out]",
+        "-map",
+        "[kept]",
+        "-an",
+        "-r",
+        frame_rate,
+        "-enc_time_base",
+        f"{rate.denominator}/{rate.numerator}",
+        "-fps_mode",
+        "cfr",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "yuv420p",
+        # as in the worker's own copy: NUT keeps no range tag
+        "-color_range",
+        "pc",
+        "-f",
+        "nut",
+        str(frames),
+        "-map",
+        "[out]",
+        "-an",
         "-r",
         frame_rate,
         "-fps_mode",

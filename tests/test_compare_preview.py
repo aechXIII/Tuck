@@ -26,7 +26,7 @@ from tuck.models import (
     Segment,
     VideoInfo,
 )
-from tuck.models.motionade import MotionadeSettings
+from tuck.models.motionade import Interpolation, MotionadeSettings
 from tuck.planner import plan as make_plan
 
 
@@ -254,7 +254,7 @@ def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
         still.ready()
         seen["with_still"] = previews.progress()
         output.write_bytes(b"picture")
-        (output.parent / "job.json").write_text("{}")
+        (output.parent / "frames.nut").write_bytes(b"lossless")
 
     monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
@@ -271,12 +271,12 @@ def test_motionade_frames_go_straight_to_a_quick_encode(tmp_path, monkeypatch):
     assert seen["with_still"].still.read_bytes() == b"first"
     assert seen["command"][-1] == str(seen["output"])
     assert seen["command"].count("pipe:0") == 1
-    assert seen["command"][seen["command"].index("-c:v") + 1] == "libx264"
+    assert "libx264" in seen["command"] and "ffv1" in seen["command"]
     assert seen["plan"].audio_enabled is False
-    # only the finished piece stays: no job, no log, nothing from an earlier run
-    assert sorted(path.name for path in preview.path.parent.iterdir()) == sorted(
-        [preview.path.name, seen["with_still"].still.name]
-    )
+    # the piece, its picture and the frames for the next step; nothing from an earlier run
+    assert sorted(path.suffix for path in preview.path.parent.iterdir()) == ["", ".mp4", ".png"]
+    assert (seen["output"].parent / "frames.nut").read_bytes() == b"lossless"
+    assert not (tmp_path / "compare-previews" / ".compare-old").exists()
 
 
 def test_a_stopped_motionade_piece_leaves_nothing(tmp_path, monkeypatch):
@@ -324,3 +324,40 @@ def test_the_picture_near_the_end_is_the_one_at_the_playhead(tmp_path, monkeypat
     ComparePreviews(lambda: tmp_path).make(_motionade_plan(), 29.0)
 
     assert seen["index"] == 120
+
+
+def test_the_second_step_encodes_the_kept_frames_until_the_motion_changes(tmp_path, monkeypatch):
+    made = []
+
+    class Encoder(FFmpegEngine):
+        def encode(self, plan, on_progress=None):  # type: ignore[override]
+            made.append(self.motionade_frames)
+            Path(plan.output).write_bytes(b"encoded")
+            return Path(plan.output)
+
+    def make(_plan, output, _check, _progress, _ffmpeg, *, final_command, still):
+        output.write_bytes(b"picture")
+        (output.parent / "frames.nut").write_bytes(b"lossless")
+
+    monkeypatch.setattr("tuck.compare_preview.find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr("tuck.motionade.job.prepare_motionade", make)
+    previews = ComparePreviews(lambda: tmp_path, engine_factory=Encoder)
+    plan = _motionade_plan()
+
+    quick = previews.make(plan, 2.0)
+    encoded = previews.make(plan, quick.start, encoded=True)
+
+    assert encoded.path.read_bytes() == b"encoded"
+    assert made[0] is not None and made[0].read_bytes() == b"lossless"
+    # a smaller size is the same frames
+    previews.make(dataclasses.replace(plan, video_bitrate=500_000), quick.start, encoded=True)
+    assert made[1] == made[0]
+    # other motion settings aren't, so the encode has to make its own
+    other = dataclasses.replace(
+        plan, motionade=MotionadeSettings(interpolation=Interpolation(fps=600))
+    )
+    previews.make(other, quick.start, encoded=True)
+    assert made[2] is None
+
+    previews.cancel()
+    assert not made[0].exists()

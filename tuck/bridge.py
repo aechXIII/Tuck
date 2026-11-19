@@ -160,6 +160,8 @@ class BridgeAPI:
         # Compare's piece the page shows, dropped like the GIF preview's
         self._compare_shown: tuple[Path, str] | None = None
         self._compare_still: tuple[Path, str] | None = None
+        # the piece on screen while the next one loads over it
+        self._compare_outgoing: tuple[Path, str] | None = None
         self._audio_probe_cache = ProbeCache(lambda path: probe_audio(path))
         self._cut_analysis = CutAnalysisService()
         self._joins = JoinService()
@@ -749,11 +751,14 @@ class BridgeAPI:
         at = request.get("at")
         raw_plan = request.get("plan")
         piece = request.get("piece", 0)
+        encoded = request.get("encoded", False)
         try:
             if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e7:
                 raise ValueError("Expected where in the export to start")
             if type(piece) is not int or piece < 0:
                 raise ValueError("Expected a number for the piece")
+            if not isinstance(encoded, bool):
+                raise ValueError("Expected encoded to be true or false")
             if not isinstance(raw_plan, dict):
                 raise ValueError("Expected the export to compare")
             req = self._parse_plan_request(raw_plan)
@@ -763,7 +768,7 @@ class BridgeAPI:
             if profile is None:
                 raise ValueError(f"Profile not found: {req.profile_id}")
             preview = self._compare_previews.make(
-                self._build_plan(req, profile), float(at), piece=piece
+                self._build_plan(req, profile), float(at), piece=piece, encoded=encoded
             )
         except EncodeCancelled:
             return {"ok": False, "code": "cancelled", "error": "Stopped", "_request_id": req_id}
@@ -774,7 +779,9 @@ class BridgeAPI:
             return {"ok": False, "code": "failed", "error": str(e), "_request_id": req_id}
         token = self._media_server.register_file(str(preview.path))
         with self._gif_lock:
-            older, self._compare_shown = self._compare_shown, (preview.path, token)
+            older = self._compare_outgoing
+            self._compare_outgoing = self._compare_shown
+            self._compare_shown = (preview.path, token)
         self._drop_gif_preview(older)
         return {
             "ok": True,
@@ -813,8 +820,10 @@ class BridgeAPI:
         cancelled = self._compare_previews.cancel()
         with self._gif_lock:
             shown, self._compare_shown = self._compare_shown, None
+            outgoing, self._compare_outgoing = self._compare_outgoing, None
             still, self._compare_still = self._compare_still, None
         self._drop_gif_preview(shown)
+        self._drop_gif_preview(outgoing)
         self._drop_gif_preview(still)
         return {"ok": True, "cancelled": cancelled}
 

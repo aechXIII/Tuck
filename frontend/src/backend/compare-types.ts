@@ -7,6 +7,8 @@ export interface ComparePreviewRequest extends JsonObject {
   readonly at: number;
   /** names this piece, so its progress can be told from an earlier one's */
   readonly piece?: number;
+  /** Motionade's second step: its frames encoded with the export's real settings */
+  readonly encoded?: boolean;
   readonly _request_id?: number;
 }
 

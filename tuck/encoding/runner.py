@@ -201,6 +201,8 @@ class FFmpegEngine:
         self._resolved_encoder: str = ""
         self._encoder_fallback: str = ""
         self._prepared_video: Path | None = None
+        # Motionade's lossless frames when they are already made, as for Compare's second step
+        self.motionade_frames: Path | None = None
         self._tmix: TmixBlend | None = None
         self._hardware_decode: HardwareDecode | None = None
         # the Equal blend runs on CUDA between NVIDIA's decoder and encoder
@@ -462,7 +464,9 @@ class FFmpegEngine:
                     if plan.source_info is not None and can_hardware_decode_blend(plan, self._tmix)
                     else ""
                 )
-                if plan.motionade is not None:
+                if plan.motionade is not None and self.motionade_frames is not None:
+                    self._prepared_video = self.motionade_frames
+                elif plan.motionade is not None:
                     self._prepared_video = transaction.workspace / "motionade.nut"
                     self._make_motionade_frames(
                         plan, self._prepared_video, ffmpeg_path, total_duration, on_progress
