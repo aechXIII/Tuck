@@ -165,6 +165,8 @@ export interface EncodingControlsApi {
   compareRequest: () => PlanRequest | null;
   // what the export aims for, for Compare's label ("10 MB"), or empty
   compareAim: () => string;
+  // whether Compare's export aims for a size or holds a quality level
+  compareGoal: () => "size" | "quality";
   saveProfileChanges: () => Promise<void>;
   saveProfileAs: () => Promise<void>;
   onSize: (value: string) => void;
@@ -1873,7 +1875,12 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     return buildRequest(clip.path) as PlanRequest;
   }
 
+  function compareGoal(): "size" | "quality" {
+    return goal === "quality" ? "quality" : "size";
+  }
+
   function compareAim(): string {
+    if (wf === 3 && goal === "quality") return qualityText(select("enc-sel").value, qualityLevel());
     return sizeGoal();
   }
 
@@ -2711,6 +2718,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     exportEachSegment,
     compareRequest,
     compareAim,
+    compareGoal,
     saveProfileChanges,
     saveProfileAs,
     onSize,

@@ -359,6 +359,45 @@ test("the preview goes on past its first chunk, and Stop keeps what is made", as
   await expect(page.locator("#btn-compare")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a quality level starts on the motion alone and is encoded only when asked for", async ({ page }) => {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.responses.getSettings = {
+    ...(fixture.responses.getSettings as object),
+    motionade_available: true,
+    last_task: "motionade",
+    profiles: [{ ...QUALITY_18 }],
+  };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
+  fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  fixture.responses.makeComparePreview = { ok: true, url: "https://media.test/piece.mp4", start: 0, seconds: 3, width: 1920, height: 1080 };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  const exportTab = page.locator("#insp-tab-export");
+  if ((await exportTab.getAttribute("aria-pressed")) !== "true") await exportTab.click();
+  const pieces = () =>
+    page.evaluate(() =>
+      (window.__tuckFakeBackendCalls ?? [])
+        .filter((call) => call.method === "makeComparePreview")
+        .map((call) => Boolean((call.args[0] as { encoded?: boolean }).encoded)),
+    );
+
+  await page.locator("#btn-compare").click();
+  const motion = page.getByRole("button", { name: "Motion", exact: true });
+  const level = page.locator('#export-compare-view [data-view="size"]');
+  await expect(level).toHaveText("CQ 18");
+  await expect(motion).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(pieces).toEqual([false]);
+  await page.waitForTimeout(800);
+  expect(await pieces()).toEqual([false]);
+
+  await level.click();
+  await expect(level).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(pieces).toEqual([false, true]);
+});
+
 test("the 4 key chooses Motionade", async ({ page }) => {
   await open(page);
   await page.locator("body").click({ position: { x: 5, y: 5 } });

@@ -833,6 +833,7 @@ export function installEditorRuntime(
     client: getBackendClient,
     request: () => encoding?.compareRequest() ?? null,
     aim: () => encoding?.compareAim() ?? "",
+    goal: () => encoding?.compareGoal() ?? "size",
     playhead: () => player?.timelineTime() ?? 0,
     playing: () => player?.isPlaying() ?? false,
     continueAt: (time) => player?.continuePlaybackAt(time),

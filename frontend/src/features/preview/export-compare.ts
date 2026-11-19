@@ -118,6 +118,8 @@ export interface ExportCompareHost {
   readonly request: () => PlanRequest | null;
   /** what the export aims for, for the label ("10 MB"), or empty */
   readonly aim: () => string;
+  /** whether the export aims for a size or holds a quality level */
+  readonly goal: () => "size" | "quality";
   readonly playhead: () => number;
   readonly playing: () => boolean;
   /** moves playback to a timeline time and keeps it playing */
@@ -177,14 +179,15 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
   // Motionade's preview shows either the motion alone or the export's real encode of it
   const versions = doc.getElementById("export-compare-view");
   const sizeChoice = versions?.querySelector<HTMLButtonElement>('[data-view="size"]') ?? null;
-  let version: "motion" | "size" = "size";
+  // a size changes the picture a lot, so it is shown and encoded by itself; a quality level looks
+  // nearly like the motion alone, so it is encoded only when asked for. A choice is kept per goal
+  const chosen: Record<"size" | "quality", "motion" | "size"> = { size: "size", quality: "motion" };
+  const version = (): "motion" | "size" => chosen[host.goal()];
   versions?.addEventListener("click", (event) => {
     const choice = (event.target as Element).closest<HTMLButtonElement>("[data-view]");
     if (!choice) return;
-    version = choice.dataset.view === "motion" ? "motion" : "size";
-    for (const button of versions.querySelectorAll("button")) {
-      button.setAttribute("aria-pressed", String(button === choice));
-    }
+    chosen[host.goal()] = choice.dataset.view === "motion" ? "motion" : "size";
+    paintName();
     paintStatus();
   });
   let shown = false;
@@ -369,7 +372,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     if (!session || making) return;
     const here = chunkAt(exportTimeAt(currentSegments(), host.playhead()));
     // the picture asked for isn't on screen yet: that comes first
-    const waiting = version === "size" && here !== null && encodeRefused !== lastFull
+    const waiting = version() === "size" && here !== null && encodeRefused !== lastFull
       && (here.encodedFor !== lastFull || (loading !== "" && !loading.startsWith("|")));
     if (waiting) {
       const aim = host.aim();
@@ -437,6 +440,10 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
     const choosing = isMotionade(request);
     if (name && name.hidden !== choosing) name.hidden = choosing;
     if (versions && versions.hidden !== !choosing) versions.hidden = !choosing;
+    for (const button of versions?.querySelectorAll<HTMLButtonElement>("[data-view]") ?? []) {
+      const pressed = String(button.dataset.view === version());
+      if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+    }
     const target = host.aim() || "Export";
     if (sizeChoice && sizeChoice.textContent !== target) {
       sizeChoice.textContent = target;
@@ -463,7 +470,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
 
   // a chunk's picture takes over from what is on screen, at the same moment of the video
   function showChunk(chunk: PreviewChunk): void {
-    const encoded = version === "size" && chunk.encoded !== "";
+    const encoded = version() === "size" && chunk.encoded !== "";
     const url = encoded ? chunk.encoded : chunk.quick;
     const encodedFor = encoded ? chunk.encodedFor : "";
     const wanted = `${encodedFor}|${url}`;
@@ -553,7 +560,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       encodeRefused = "";
       encodeNote = null;
     }
-    if (version !== "size" || encodingChunk !== null || making || encodeRefused === full) return;
+    if (version() !== "size" || encodingChunk !== null || making || encodeRefused === full) return;
     // a size being dragged settles before anything is encoded for it
     if (chunks.some((chunk) => chunk.encoded) && now - fullChangedAt < SETTLE_MS) return;
     const here = chunkAt(at);
@@ -753,7 +760,7 @@ export function installExportCompare(host: ExportCompareHost): ExportCompare {
       // the next chunk loads ahead, so playing across the join shows no gap
       const following = chunks[chunk.index + 1];
       if (following && !loading && host.playing() && chunk.start + chunk.seconds - at < PRELOAD_SECONDS) {
-        loadIncoming(version === "size" && following.encoded ? following.encoded : following.quick);
+        loadIncoming(version() === "size" && following.encoded ? following.encoded : following.quick);
       }
       return;
     }
