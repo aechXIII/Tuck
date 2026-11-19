@@ -101,6 +101,73 @@ test("header words turn a stage on and off, and a change to an off stage turns i
   }).toEqual({ enabled: true, fps: 900, frames: 5, weighting: "gaussian" });
 });
 
+test("Interpolated fps takes a multiple, and its error waits until the field is left", async ({ page }) => {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.holdMethods = ["createPlan"];
+  fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: true };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 240, has_audio: true, file_size: 15_000_000 } };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator(".tl-segment")).toHaveCount(1);
+  let answered = 0;
+  const answer = async (reply: Record<string, unknown>): Promise<void> => {
+    const pending = (await plans(page)).slice(answered);
+    answered += pending.length;
+    await page.evaluate(({ count, reply }) => {
+      for (let n = 0; n < count; n += 1) window.__tuckReleaseHeld?.("createPlan", reply);
+    }, { count: pending.length, reply });
+  };
+  const fine = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  const WRONG = "Interpolated fps (1000) must be a whole multiple of the output frame rate (240 fps).";
+  await chooseMotionade(page);
+  await answer(fine);
+  await page.locator("#m-interp-panel > summary .m-stage-name").click();
+  const field = page.locator("#m-fps");
+  const equals = page.locator("#m-fps-equals");
+  const error = page.locator("#m-error");
+
+  await field.fill("20x");
+  await expect(equals).toHaveText("4800 fps");
+  await expect(page.locator("#m-rate-made")).toHaveText("4800 fps");
+  await expect(page.locator("#m-interp-sum")).toHaveText("SVP · 20x · 4800 fps");
+  await expect.poll(async () => (await plans(page)).at(-1)?.["motionade"]).toMatchObject({ interpolation: { multiple: 20 } });
+  await answer(fine);
+
+  // the reply to a value still being typed waits for Enter
+  await field.fill("1000");
+  await expect(equals).toHaveText("4.17x");
+  await expect.poll(async () => (await plans(page)).length).toBeGreaterThan(answered);
+  await answer({ ok: false, error: WRONG, details: { field: "motionade" } });
+  await expect(page.locator("#m-rate-made")).toHaveText("1000 fps");
+  await expect(error).toBeHidden();
+  await field.press("Enter");
+  await expect(error).toHaveText(WRONG);
+  // under the row it is about, not below every panel
+  const below = await page.evaluate(() => document.getElementById("m-fps")!.closest(".export-setting-line")!.nextElementSibling?.id);
+  expect(below).toBe("m-error");
+
+  // once shown, it goes as soon as the typed value works
+  await field.fill("1200");
+  await expect(equals).toHaveText("5x");
+  await expect.poll(async () => (await plans(page)).length).toBeGreaterThan(answered);
+  await answer(fine);
+  await expect(error).toBeHidden();
+  const sent = (await plans(page)).at(-1)?.["motionade"] as { interpolation: Record<string, unknown> };
+  expect(sent.interpolation).not.toHaveProperty("multiple");
+
+  // text it can't read says what to type once left; an empty field goes back to the last rate
+  await field.fill("abc");
+  await expect(error).toBeHidden();
+  await field.blur();
+  await expect(error).toHaveText("Type a frame rate, like 1200, or a multiple of the recording, like 20x.");
+  await field.fill("");
+  await field.blur();
+  await expect(field).toHaveValue("1200");
+  await expect(error).toBeHidden();
+});
+
 test("a setting's name opens its help", async ({ page }) => {
   await open(page);
   await chooseMotionade(page);

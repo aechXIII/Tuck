@@ -7,6 +7,8 @@ export interface MotionadeSettings {
   interpolation: {
     enabled: boolean;
     fps: number;
+    /** set, Interpolated fps is this many times the recording's rate and `fps` is not used */
+    multiple?: number;
     speed: string;
     tuning: string;
     gpu: boolean;
@@ -45,7 +47,7 @@ const HELP: Readonly<Record<string, readonly [string, string, string?]>> = {
   "dedup-mode": ["Mode", "Finds frames the recording repeats, like when the game stutters, and makes new ones in their place. Auto uses blur's threshold. Custom lets you set your own.", "Up to 3 repeats in a row are replaced."],
   "dedup-threshold": ["Threshold", "How different two frames can be and still count as a repeat. Higher catches more repeats, but can mistake slow movement for one.", "blur uses 0.001."],
   method: ["Method", "What makes the in-between frames. SVP follows how blocks of the picture move from one frame to the next."],
-  fps: ["Interpolated fps", "How many frames per second are made before blending. More frames give smoother blur and take longer."],
+  fps: ["Interpolated fps", "How many frames per second are made before blending. Type a rate like 1200, or a multiple like 20x to follow each recording's frame rate. More frames give smoother blur but take longer."],
   speed: ["Speed", "How carefully SVP looks for motion. Medium is the most careful and the slowest. Fastest is the quickest and the least exact."],
   tuning: ["Tuning", "Presets for different kinds of footage. Rows that read “Set by Tuning” follow it until you change them."],
   gpu: ["Use the graphics card", "Runs SVP on the graphics card, which is faster. Turn it off if your card has trouble with it."],
@@ -101,6 +103,27 @@ export function outputFps(settings: MotionadeSettings, recorded: number): number
   return rate ? rate.num / rate.den : recorded;
 }
 
+const UNREAD_RATE = "Type a frame rate, like 1200, or a multiple of the recording, like 20x.";
+
+/** What Interpolated fps reads: a rate ("1200", "1200 fps") or a multiple of the recording ("20x"). */
+export function parseInterpolatedRate(text: string): { fps: number } | { multiple: number } | null {
+  const value = text.trim().toLowerCase().replace(",", ".");
+  const times = /^(\d+(?:\.\d+)?)\s*[x\u00d7]$/.exec(value);
+  if (times) return { multiple: Number(times[1]) };
+  const rate = /^(\d+(?:\.\d+)?)(?:\s*fps)?$/.exec(value);
+  return rate ? { fps: Number(rate[1]) } : null;
+}
+
+/** The rate Interpolation makes frames at, or 0 when it is a multiple of a rate not read yet. */
+export function madeFps(interpolation: MotionadeSettings["interpolation"], recorded: number): number {
+  if (interpolation.multiple === undefined) return interpolation.fps;
+  return recorded > 0 ? interpolation.multiple * recorded : 0;
+}
+
+function multipleText(value: number): string {
+  return `${Number(value.toFixed(2))}x`;
+}
+
 function fpsText(value: number): string {
   return `${Number(value.toFixed(2))} fps`;
 }
@@ -134,6 +157,12 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
   let state = defaultMotionade();
   let preview: MotionadePreview | null = null;
   let active = false;
+  // Motionade's error shows under the row last changed, and never while that row is typed in
+  const error = byId("m-error");
+  const errorHome = error.nextElementSibling;
+  let lastLine: HTMLElement | null = null;
+  let typing = false;
+  let heldError = "";
 
   const stageOn: Record<Stage, () => boolean> = {
     dedup: () => state.deduplication.enabled,
@@ -152,7 +181,12 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
 
   function summary(stage: Stage): string {
     if (stage === "dedup") return state.deduplication.mode === "custom" ? "Custom" : "Auto";
-    if (stage === "interp") return `SVP · ${state.interpolation.fps} fps`;
+    if (stage === "interp") {
+      const i = state.interpolation;
+      const made = madeFps(i, host.recordedFps());
+      if (i.multiple === undefined) return `SVP · ${i.fps} fps`;
+      return made > 0 ? `SVP · ${multipleText(i.multiple)} · ${fpsText(made)}` : `SVP · ${multipleText(i.multiple)}`;
+    }
     if (stage === "preblend") return `${state.pre_blend.fps} fps · ${state.pre_blend.frames} per blend`;
     if (stage === "blend") return `${state.blend.amount}× blur`;
     return `${state.sharpening.strength} · before blending`;
@@ -185,7 +219,9 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     input("m-dedup-threshold").closest<HTMLElement>(".export-setting-line")!.hidden = d.mode !== "custom";
     keepValue(input("m-dedup-threshold"), d.threshold);
     const i = state.interpolation;
-    keepValue(input("m-fps"), i.fps);
+    const fps = input("m-fps");
+    if (doc.activeElement !== fps) fps.value = i.multiple === undefined ? String(i.fps) : multipleText(i.multiple);
+    paintEquals();
     select("m-speed").value = i.speed;
     select("m-tuning").value = i.tuning;
     input("m-gpu").checked = i.gpu;
@@ -219,7 +255,7 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     select("m-blend-weighting").value = b.weighting;
     const weights = input("m-blend-weights");
     if (doc.activeElement !== weights) weights.value = b.custom_weights.join(", ");
-    const made = state.pre_blend.enabled ? state.pre_blend.fps : i.enabled ? i.fps : host.recordedFps();
+    const made = state.pre_blend.enabled ? state.pre_blend.fps : i.enabled ? madeFps(i, host.recordedFps()) : host.recordedFps();
     const out = outputFps(state, host.recordedFps());
     updateWeightPreview(
       byId("m-blend-chart") as unknown as Parameters<typeof updateWeightPreview>[0],
@@ -243,7 +279,8 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     const i = state.interpolation;
     byId("m-rate-recorded").textContent = recorded > 0 ? fpsText(recorded) : "";
     const made = byId("m-rate-made");
-    made.textContent = i.enabled ? fpsText(i.fps) : "Off";
+    const rate = madeFps(i, recorded);
+    made.textContent = !i.enabled ? "Off" : rate > 0 ? fpsText(rate) : multipleText(i.multiple ?? 1);
     made.classList.toggle("off", !i.enabled);
     const pre = byId("m-rate-pre");
     pre.textContent = state.pre_blend.enabled ? fpsText(state.pre_blend.fps) : "Off";
@@ -251,12 +288,22 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     byId("m-rate-out").textContent = recorded > 0 || state.blend.rate ? fpsText(outputFps(state, recorded)) : "";
   }
 
+  // what the typed Interpolated fps works out to: the rate for a multiple, the multiple for a rate
+  function paintEquals(): void {
+    const typed = parseInterpolatedRate(input("m-fps").value);
+    const recorded = host.recordedFps();
+    let text = "";
+    if (typed && recorded > 0) text = "multiple" in typed ? fpsText(typed.multiple * recorded) : multipleText(typed.fps / recorded);
+    byId("m-fps-equals").textContent = text;
+  }
+
   // changing any setting of a stage that is off turns it on: its rows are dimmed, not locked
   function wake(stage: Stage): void {
     if (!stageOn[stage]()) setStage(stage, true);
   }
 
-  function commit(stage: Stage, change: () => void): void {
+  function commit(stage: Stage, change: () => void, line?: Element | null): void {
+    lastLine = line?.closest<HTMLElement>(".export-setting-line") ?? null;
     change();
     wake(stage);
     paint();
@@ -350,7 +397,6 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
 
   const fields: ReadonlyArray<readonly [string, Stage, () => void]> = [
     ["m-dedup-threshold", "dedup", () => { state.deduplication.threshold = number("m-dedup-threshold", state.deduplication.threshold); }],
-    ["m-fps", "interp", () => { state.interpolation.fps = Math.round(number("m-fps", state.interpolation.fps)); }],
     ["m-speed", "interp", () => { state.interpolation.speed = select("m-speed").value; }],
     ["m-tuning", "interp", () => { state.interpolation.tuning = select("m-tuning").value; }],
     ["m-gpu", "interp", () => { state.interpolation.gpu = input("m-gpu").checked; }],
@@ -405,9 +451,60 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
   for (const [id, stage, change] of fields) {
     const field = doc.getElementById(id);
     const kind = field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && field.type === "checkbox") ? "change" : "input";
-    field?.addEventListener(kind, () => commit(stage, change));
+    field?.addEventListener(kind, () => {
+      if (kind === "input") typing = true;
+      commit(stage, change, field);
+    });
     // a typed number settles to what was kept once the field is left
-    if (kind === "input") field?.addEventListener("change", () => paint());
+    if (kind === "input") field?.addEventListener("change", () => { settle(); paint(); });
+  }
+
+  // Interpolated fps changes only for a value it can read; a field left empty goes back to it
+  const fps = input("m-fps");
+  fps.addEventListener("input", () => {
+    typing = true;
+    paintEquals();
+    const typed = parseInterpolatedRate(fps.value);
+    if (!typed) return;
+    commit("interp", () => {
+      const i = state.interpolation;
+      if ("multiple" in typed) i.multiple = typed.multiple;
+      else {
+        delete i.multiple;
+        i.fps = Math.round(typed.fps);
+      }
+    }, fps);
+  });
+  fps.addEventListener("change", () => {
+    if (fps.value.trim() !== "" && !parseInterpolatedRate(fps.value)) {
+      typing = false;
+      heldError = "";
+      showError(UNREAD_RATE);
+      return;
+    }
+    // nothing typed puts the last rate back, which the page's own note was about
+    if (fps.value.trim() === "" && error.textContent === UNREAD_RATE) showError("");
+    settle();
+    paint();
+  });
+  fps.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") fps.dispatchEvent(new Event("change"));
+  });
+
+  // the field was left or confirmed, so an error held back while typing can show now
+  function settle(): void {
+    typing = false;
+    if (heldError) showError(heldError);
+    heldError = "";
+  }
+
+  function showError(message: string): void {
+    error.textContent = message;
+    error.hidden = !message;
+    if (!message) return;
+    const line = lastLine?.isConnected && lastLine.closest("details")?.open ? lastLine : null;
+    if (line) line.after(error);
+    else errorHome?.before(error);
   }
 
   return {
@@ -431,9 +528,13 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
       if (active) paint();
     },
     setBackendError(message) {
-      const error = byId("m-error");
-      error.textContent = message;
-      error.hidden = !message;
+      // a new error waits for the field to be left; one already showing follows what is typed
+      if (message && typing && error.hidden) {
+        heldError = message;
+        return;
+      }
+      heldError = "";
+      showError(message);
     },
     paintRates,
   };

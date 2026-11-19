@@ -127,12 +127,19 @@ def _motionade_preview(plan: EncodePlan) -> dict[str, Any] | None:
         return None
     from fractions import Fraction
 
+    from .motionade.chain import source_rate
     from .motionade.strings import made_strings, set_by
 
     interpolation = plan.motionade.interpolation
+    info = plan.source_info
+    rate = (
+        interpolation.made_rate(source_rate(info))
+        if info is not None
+        else Fraction(interpolation.fps)
+    )
     return {
         "set_by": set_by(interpolation),
-        "strings": made_strings(interpolation, Fraction(interpolation.fps)),
+        "strings": made_strings(interpolation, rate),
     }
 
 

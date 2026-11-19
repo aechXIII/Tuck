@@ -36,6 +36,9 @@ MOST_REPEATS = 3
 # interpolation and pre-blend rates, which run far above any output rate
 LOWEST_MOTION_FPS = 1
 HIGHEST_MOTION_FPS = 7200
+# Interpolated fps typed as a multiple of the recording ("20x")
+LOWEST_MULTIPLE = 1
+HIGHEST_MULTIPLE = 120
 LOWEST_OUTPUT_FPS = Fraction(1, 10)
 HIGHEST_OUTPUT_FPS = Fraction(480)
 MOST_AREAS = 32
@@ -135,10 +138,12 @@ class SvpStrings:
 
 @dataclass(frozen=True)
 class Interpolation:
-    """The in-between frames, made by SVP at `fps`."""
+    """The in-between frames, made by SVP at `fps`, or at `multiple` times the recording's rate
+    when one is set, so a profile follows each clip's frame rate."""
 
     enabled: bool = True
     fps: int = 1200
+    multiple: float | None = None
     speed: str = "medium"
     tuning: str = "weak"
     gpu: bool = True
@@ -154,6 +159,8 @@ class Interpolation:
     def __post_init__(self) -> None:
         _flag(self.enabled, "Interpolation")
         _whole(self.fps, "Interpolated fps", LOWEST_MOTION_FPS, HIGHEST_MOTION_FPS)
+        if self.multiple is not None:
+            _number(self.multiple, "The multiple", LOWEST_MULTIPLE, HIGHEST_MULTIPLE)
         _choice(self.speed, "speed", SPEEDS)
         _choice(self.tuning, "tuning", TUNINGS)
         _flag(self.gpu, "Use the graphics card")
@@ -173,6 +180,7 @@ class Interpolation:
         data: dict[str, object] = {
             "enabled": self.enabled,
             "fps": self.fps,
+            **({"multiple": self.multiple} if self.multiple is not None else {}),
             "speed": self.speed,
             "tuning": self.tuning,
             "gpu": self.gpu,
@@ -195,6 +203,7 @@ class Interpolation:
             {
                 "enabled",
                 "fps",
+                "multiple",
                 "speed",
                 "tuning",
                 "gpu",
@@ -209,6 +218,13 @@ class Interpolation:
         if data.get("manual") is not None:
             data["manual"] = SvpStrings.from_dict(data["manual"])
         return cls(**data)
+
+    def made_rate(self, recorded: Fraction) -> Fraction:
+        """The rate SVP makes frames at for a recording at `recorded` fps."""
+        if self.multiple is None:
+            return Fraction(self.fps)
+        # 2.5x stays 5/2 rather than the float's long binary fraction
+        return Fraction(self.multiple).limit_denominator(1000) * recorded
 
 
 @dataclass(frozen=True)
@@ -470,7 +486,13 @@ class MotionadeSettings:
             if not isinstance(getattr(self, name), kind):
                 raise ValueError(f"Motionade's {name.replace('_', ' ')} has the wrong shape")
         interpolation, pre_blend = self.interpolation, self.pre_blend
-        if interpolation.enabled and pre_blend.enabled and pre_blend.fps > interpolation.fps:
+        # a multiple's rate depends on the recording, so the chain checks that one
+        if (
+            interpolation.enabled
+            and interpolation.multiple is None
+            and pre_blend.enabled
+            and pre_blend.fps > interpolation.fps
+        ):
             raise ValueError("Pre-blend can't blend to more frames than Interpolation makes")
 
     def to_dict(self) -> dict[str, object]:

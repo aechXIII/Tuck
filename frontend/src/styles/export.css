@@ -1136,6 +1136,28 @@ body.task-motionade .video-fps-controls {
   font: 600 calc(11px * var(--text-scale)) var(--font);
 }
 /* a setting's name opens its help; the dotted line says it can */
+/* Interpolated fps takes 1200 or 20x and shows the other form at its right end */
+.m-fps-box {
+  position: relative;
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.m-fps-box input {
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 76px;
+}
+.m-fps-equals {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  color: var(--dim);
+  font-size: calc(12px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .m-term {
   padding: 0;
   border: 0;

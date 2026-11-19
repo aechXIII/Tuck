@@ -12,7 +12,7 @@ from fractions import Fraction
 
 from ..models import VideoInfo
 from ..models.frame_blending import FrameBlending
-from ..models.motionade import Blend, MotionadeSettings
+from ..models.motionade import HIGHEST_MOTION_FPS, Blend, MotionadeSettings
 from .timing import cfr_weights
 
 # the engine's limits: an odd pre-blend window of at most 31 frames, and at most 64 final weights
@@ -111,8 +111,14 @@ def motionade_chain(settings: MotionadeSettings, info: VideoInfo) -> Chain:
     interpolation = settings.interpolation
     pre_blend = settings.pre_blend
     blend = settings.blend
-    made = Fraction(interpolation.fps) if interpolation.enabled else recorded
+    made = interpolation.made_rate(recorded) if interpolation.enabled else recorded
     out = output_rate(settings, info)
+    if interpolation.multiple is not None and made > HIGHEST_MOTION_FPS:
+        raise ValueError(
+            f"{interpolation.multiple:g}x of the recording's {_label(recorded)} fps is "
+            f"{_label(made)} fps, more than Motionade can make ({HIGHEST_MOTION_FPS} fps). "
+            "Lower the multiple."
+        )
     if made < recorded:
         raise ValueError(
             f"Interpolated fps must be at least the recording's {_label(recorded)} fps. "

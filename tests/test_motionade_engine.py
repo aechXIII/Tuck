@@ -149,6 +149,41 @@ def test_the_chain_follows_the_stages_and_says_what_to_change():
             motionade_chain(settings, _info())
 
 
+def test_a_multiple_follows_each_recordings_frame_rate():
+    times_20 = MotionadeSettings(interpolation=Interpolation(multiple=20))
+
+    assert motionade_chain(times_20, _info()).interpolation_rate == 1200
+    chain = motionade_chain(times_20, _info(fps=240))
+    assert (chain.interpolation_rate, chain.output_rate) == (4800, 240)
+    # 59.94 stays exact, so 20x is a whole multiple of the recording where 1200 isn't
+    chain = motionade_chain(times_20, _info(fps=60000 / 1001))
+    assert chain.interpolation_rate == Fraction(1200000, 1001)
+    with pytest.raises(ValueError, match="whole multiple"):
+        motionade_chain(MotionadeSettings(), _info(fps=60000 / 1001))
+
+    half = MotionadeSettings(interpolation=Interpolation(multiple=2.5))
+    with pytest.raises(ValueError, match=r"Interpolated fps \(150\) must be a whole multiple"):
+        motionade_chain(half, _info())
+    with pytest.raises(ValueError, match=r"40x of the recording's 240 fps is 9600 fps"):
+        motionade_chain(MotionadeSettings(interpolation=Interpolation(multiple=40)), _info(fps=240))
+
+
+def test_a_multiple_is_saved_only_when_set():
+    times_5 = Interpolation(multiple=5)
+
+    assert Interpolation.from_dict(times_5.to_dict()) == times_5
+    assert "multiple" not in Interpolation().to_dict()
+    for wrong in (0.5, 121, True, "5x"):
+        with pytest.raises(ValueError, match="multiple"):
+            Interpolation(multiple=wrong)  # type: ignore[arg-type]
+    # Pre-blend above a multiple's rate is left to the chain, which knows the recording
+    settings = MotionadeSettings(
+        interpolation=Interpolation(fps=300, multiple=20),
+        pre_blend=PreBlend(enabled=True, fps=600, frames=3),
+    )
+    assert motionade_chain(settings, _info()).blend_rate == 600
+
+
 def test_a_placed_timeline_keeps_its_gaps_as_black():
     plan = EncodePlan(
         source="replay.mp4",
