@@ -29,6 +29,11 @@ test("H.265 starts higher, and the picks run from smaller files to a better pict
   assert.deepEqual(qualityPicks("libx265"), [32, 28, 24, 20]);
 });
 
+test("AV1 starts where it matched H.264's look, on its own scale", () => {
+  assert.equal(defaultQualityLevel("av1_nvenc"), 30);
+  assert.deepEqual(qualityPicks("av1_amf"), [43, 37, 30, 23]);
+});
+
 test("the slider's right end is the best picture, and levels round-trip through it", () => {
   assert.ok(qualitySliderValue(18) > qualitySliderValue(33));
   for (const level of [10, 18, 23, 45]) assert.equal(qualityFromSlider(qualitySliderValue(level)), level);

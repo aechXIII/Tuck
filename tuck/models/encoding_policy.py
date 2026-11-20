@@ -70,14 +70,25 @@ VALID_VIDEO_ENCODERS: frozenset[str] = frozenset(
         "hevc_amf",
         "h264_vaapi",
         "hevc_vaapi",
+        "av1_nvenc",
+        "av1_amf",
     }
 )
 VALID_VIDEO_ENCODER_CHOICES: frozenset[str] = VALID_VIDEO_ENCODERS | AUTO_ENCODERS
 CPU_ENCODERS: frozenset[str] = frozenset({"libx264", "libx265"})
-NVENC_ENCODERS: frozenset[str] = frozenset({"h264_nvenc", "hevc_nvenc"})
-AMF_ENCODERS: frozenset[str] = frozenset({"h264_amf", "hevc_amf"})
+NVENC_ENCODERS: frozenset[str] = frozenset({"h264_nvenc", "hevc_nvenc", "av1_nvenc"})
+AMF_ENCODERS: frozenset[str] = frozenset({"h264_amf", "hevc_amf", "av1_amf"})
 VAAPI_ENCODERS: frozenset[str] = frozenset({"h264_vaapi", "hevc_vaapi"})
 HEVC_ENCODERS: frozenset[str] = frozenset({"libx265", "hevc_nvenc", "hevc_amf", "hevc_vaapi"})
+# only on Windows for now: the Linux FFmpeg is built without them, and neither build has a software
+# AV1 encoder
+AV1_ENCODERS: frozenset[str] = frozenset({"av1_nvenc", "av1_amf"})
+
+
+def av1_qindex(level: int) -> int:
+    """An AV1 CQ level (0 to 63, as NVENC takes it) on AV1's 0 to 255 quantizer, which AMF and
+    constant QP take. Not measured on an AMD card."""
+    return min(255, 4 * level)
 
 
 def validate_ten_bit_for_encoder(ten_bit: bool, video_encoder: str) -> None:
@@ -101,6 +112,8 @@ def validate_bitrate_cap_for_encoder(bitrate_cap: int, video_encoder: str) -> No
 
 
 def validate_encoder_supported_on_desktop(video_encoder: str) -> None:
+    if video_encoder in AV1_ENCODERS and is_linux_desktop():
+        raise ValueError("AV1 export works only on Windows for now. Choose H.264 or H.265.")
     if video_encoder in VAAPI_ENCODERS and not is_linux_desktop():
         raise ValueError(f"Hardware encoder '{video_encoder}' is only supported on Linux.")
     if is_linux_desktop() and video_encoder in AMF_ENCODERS:

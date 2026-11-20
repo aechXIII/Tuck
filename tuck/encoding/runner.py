@@ -139,6 +139,8 @@ _ENCODER_FAMILY_NAMES = {
     "hevc_amf": "AMD",
     "h264_vaapi": "VAAPI",
     "hevc_vaapi": "VAAPI",
+    "av1_nvenc": "NVIDIA",
+    "av1_amf": "AMD",
 }
 
 

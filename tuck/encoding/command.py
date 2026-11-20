@@ -34,11 +34,13 @@ from ..models import (
 )
 from ..models.encoding_policy import (
     AMF_ENCODERS,
+    AV1_ENCODERS,
     CAPPABLE_QUALITY_ENCODERS,
     CPU_ENCODERS,
     HEVC_ENCODERS,
     NVENC_ENCODERS,
     VAAPI_ENCODERS,
+    av1_qindex,
     native_preset_for_encoder,
 )
 from . import filters as _filters
@@ -924,7 +926,9 @@ def _rate_control_args(plan: EncodePlan) -> list[str]:
             if plan.bitrate_cap:
                 # constant QP has no peak; NVENC's quality-targeted VBR keeps the level and the cap
                 return [*args, "-rc", "vbr", "-cq", str(plan.qp), *_cap_args(plan)]
-            return [*args, "-rc", "constqp", "-qp", str(plan.qp)]
+            # AV1's constant QP takes its 0 to 255 quantizer
+            qp = av1_qindex(plan.qp) if encoder in AV1_ENCODERS else plan.qp
+            return [*args, "-rc", "constqp", "-qp", str(qp)]
         if rc_method == RCM_CBR:
             return [*args, "-rc", "cbr", "-b:v", str(bitrate)]
         if rc_method == RCM_VBR:
@@ -936,6 +940,10 @@ def _rate_control_args(plan: EncodePlan) -> list[str]:
         return args
     if encoder in AMF_ENCODERS:
         args = ["-usage", "transcoding"]
+        if rc_method in (RCM_CQ, RCM_CQP) and encoder in AV1_ENCODERS:
+            # AMF's AV1 takes the 0 to 255 quantizer and has no B-frames
+            level = str(av1_qindex(plan.cq))
+            return [*args, "-rc", "cqp", "-qp_i", level, "-qp_p", level]
         if rc_method in (RCM_CQ, RCM_CQP):
             return [
                 *args,

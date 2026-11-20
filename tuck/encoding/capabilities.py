@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 _encoder_cache: frozenset[str] | None = None
 _encoder_cache_fingerprint: str | None = None
 _encoder_cache_lock = threading.Lock()
-_ENCODER_CACHE_FILE = "encoders.json"
+# renamed whenever Tuck checks more encoders, so a cache that never tried them is not reused
+_ENCODER_CACHE_FILE = "encoders-av1.json"
 
 # these name a missing or unusable GPU, driver, or runtime
 _HW_DEVICE_MARKERS = (
@@ -200,7 +201,8 @@ def _working_encoders(ffmpeg_path: str, encoders: frozenset[str]) -> frozenset[s
     same way, so the rest aren't tried after it.
     """
     working: set[str] = set()
-    for encoder in sorted(encoders):
+    # AV1 last: a card without it must not stop the family's H.264 and H.265 checks
+    for encoder in sorted(encoders, key=lambda name: (name.startswith("av1_"), name)):
         failure = _hardware_encoder_failure(ffmpeg_path, encoder)
         if failure is None:
             working.add(encoder)

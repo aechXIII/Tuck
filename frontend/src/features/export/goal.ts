@@ -22,13 +22,19 @@ function isHevc(encoder: string): boolean {
   return encoder === "libx265" || encoder.startsWith("hevc_");
 }
 
-/** Where a level starts for an encoder: H.265 reaches the same look at a higher number. */
+/**
+ * Where a level starts for an encoder: H.265 and AV1 reach the same look at a higher number.
+ * AV1's are NVENC AV1 levels that matched H.264's 33, 28, 23 and 18 on luma PSNR (two 1440p game
+ * clips, 20 Nov).
+ */
 export function defaultQualityLevel(encoder: string): number {
+  if (encoder.startsWith("av1_")) return 30;
   return isHevc(encoder) ? 28 : 23;
 }
 
 /** Quick picks in slider order: lower levels look better, and better is to the right. */
 export function qualityPicks(encoder: string): number[] {
+  if (encoder.startsWith("av1_")) return [43, 37, 30, 23];
   return isHevc(encoder) ? [32, 28, 24, 20] : [33, 28, 23, 18];
 }
 

@@ -960,7 +960,7 @@ class TestEncoderRateControlCompatibility:
         with pytest.raises(ValueError, match="not supported for h264_amf"):
             validate_rc_method_for_encoder("crf", "h264_amf")
 
-    def test_all_eight_encoders_in_allowlist(self):
+    def test_every_encoder_is_in_the_allowlist(self):
         from tuck.models.encoding_policy import VALID_VIDEO_ENCODERS
 
         expected = {
@@ -972,6 +972,8 @@ class TestEncoderRateControlCompatibility:
             "hevc_amf",
             "h264_vaapi",
             "hevc_vaapi",
+            "av1_nvenc",
+            "av1_amf",
         }
         assert expected == VALID_VIDEO_ENCODERS
 

@@ -1262,7 +1262,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const now = resolvedEncoder(current, autoChoices());
     const codec = encoderCodec(now);
     const place = encoderPlace(now);
-    const otherCodec = codec === "H.264" ? "H.265" : "H.264";
+    const nextCodec = chipEncoder(current, "codec", chipChoices(), autoChoices());
+    const otherCodec = nextCodec ? encoderCodec(nextCodec) : "another codec";
     const otherPlace = place === "CPU" ? "GPU" : "CPU";
     const paint = (id: string, chip: "codec" | "place", label: string, use: string, missing: string) => {
       const button = el<HTMLButtonElement>(id);
@@ -1272,7 +1273,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       button.title = target ? use : missing;
       button.setAttribute("aria-label", `${chip === "codec" ? "Codec" : "Runs on the"} ${label}. ${target ? use : missing}`);
     };
-    paint("enc-codec", "codec", codec, `Use ${otherCodec}`, `No ${otherCodec} encoder for the ${place} was found`);
+    paint("enc-codec", "codec", codec, `Use ${otherCodec}`, `No other codec for the ${place} was found`);
     paint("enc-place", "place", place, `Use the ${otherPlace}`, `No ${codec} encoder for the ${otherPlace} was found`);
   }
 

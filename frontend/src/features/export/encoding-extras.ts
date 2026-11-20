@@ -10,7 +10,7 @@ export const MAX_BITRATE_MAX_MBPS = 1000;
 
 const HEVC_ENCODERS = new Set(["libx265", "hevc_nvenc", "hevc_amf", "hevc_vaapi"]);
 // AMD and Intel keep a quality level with constant QP, which has no peak; Auto moves past them
-const CAPPING_ENCODERS = new Set(["libx264", "libx265", "h264_nvenc", "hevc_nvenc"]);
+const CAPPING_ENCODERS = new Set(["libx264", "libx265", "h264_nvenc", "hevc_nvenc", "av1_nvenc"]);
 
 export function keyframeLabel(seconds: number): string {
   if (!(seconds > 0)) return "Auto";

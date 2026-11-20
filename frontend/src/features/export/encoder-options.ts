@@ -14,6 +14,8 @@ const ENCODER_LABELS: Readonly<Record<string, string>> = {
   hevc_amf: "AMD H.265 · Hardware",
   h264_vaapi: "VAAPI H.264 · Hardware",
   hevc_vaapi: "VAAPI H.265 · Hardware",
+  av1_nvenc: "NVIDIA AV1 · Hardware",
+  av1_amf: "AMD AV1 · Hardware",
 };
 
 const ALL_ENCODERS: readonly string[] = [
@@ -23,8 +25,10 @@ const ALL_ENCODERS: readonly string[] = [
   "libx265",
   "h264_nvenc",
   "hevc_nvenc",
+  "av1_nvenc",
   "h264_amf",
   "hevc_amf",
+  "av1_amf",
   "h264_vaapi",
   "hevc_vaapi",
 ];
@@ -48,6 +52,8 @@ export function isSoftwareEncoder(encoder: string): boolean {
 export function encoderSupportedOnPlatform(encoder: string, platform: "windows" | "linux"): boolean {
   if (["h264_vaapi", "hevc_vaapi"].includes(encoder)) return platform === "linux";
   if (["h264_amf", "hevc_amf"].includes(encoder)) return platform === "windows";
+  // the Linux FFmpeg is built without AV1 encoders
+  if (encoder.startsWith("av1_")) return platform === "windows";
   // keep unknown backend names in diagnostics; the selection list has its own allowlist
   return true;
 }
@@ -156,13 +162,21 @@ export function encoderDisplaySummary(encoders: readonly string[]): string {
   return labels.join(" · ") || "None detected";
 }
 
-export type EncoderCodec = "H.264" | "H.265";
+export type EncoderCodec = "H.264" | "H.265" | "AV1";
 export type EncoderPlace = "CPU" | "GPU";
 export type EncoderChip = "codec" | "place";
 
-const GPU_FAMILIES: readonly (readonly [string, string])[] = [
-  ["h264_nvenc", "hevc_nvenc"],
-  ["h264_amf", "hevc_amf"],
+// the codec chip steps through these in order, skipping any this device can't encode
+const CODECS: readonly EncoderCodec[] = ["H.264", "H.265", "AV1"];
+const CPU_FOR_CODEC: Readonly<Record<EncoderCodec, string | undefined>> = {
+  "H.264": "libx264",
+  "H.265": "libx265",
+  AV1: undefined,
+};
+// one GPU maker's encoders, in CODECS order
+const GPU_FAMILIES: readonly (readonly string[])[] = [
+  ["h264_nvenc", "hevc_nvenc", "av1_nvenc"],
+  ["h264_amf", "hevc_amf", "av1_amf"],
   ["h264_vaapi", "hevc_vaapi"],
 ];
 
@@ -172,6 +186,7 @@ export function resolvedEncoder(encoder: string, autoEncoders: Readonly<Record<s
 }
 
 export function encoderCodec(encoder: string): EncoderCodec {
+  if (encoder.startsWith("av1_")) return "AV1";
   return encoder === "libx265" || encoder.startsWith("hevc_") ? "H.265" : "H.264";
 }
 
@@ -179,9 +194,21 @@ export function encoderPlace(encoder: string): EncoderPlace {
   return isSoftwareEncoder(encoder) ? "CPU" : "GPU";
 }
 
+function encoderFor(codec: EncoderCodec, gpu: boolean, now: string, available: readonly string[]): string | null {
+  if (!gpu) {
+    const cpu = CPU_FOR_CODEC[codec];
+    return cpu && available.includes(cpu) ? cpu : null;
+  }
+  const own = GPU_FAMILIES.filter(family => family.includes(now));
+  const order = [...own, ...GPU_FAMILIES.filter(family => !own.includes(family))];
+  const index = CODECS.indexOf(codec);
+  return order.map(family => family[index]).find((id): id is string => !!id && available.includes(id)) ?? null;
+}
+
 /**
- * The encoder a chip switches to: the other codec in the same place, or the same codec in the
- * other place. A GPU keeps its maker when it has that codec. Null when nothing available fits.
+ * The encoder a chip switches to: the next codec this place can encode (H.264, H.265, then AV1),
+ * or the same codec in the other place. A GPU keeps its maker when it has that codec. Null when
+ * nothing available fits.
  */
 export function chipEncoder(
   current: string,
@@ -190,15 +217,15 @@ export function chipEncoder(
   autoEncoders: Readonly<Record<string, string>>,
 ): string | null {
   const now = resolvedEncoder(current, autoEncoders);
-  const hevc = (chip === "codec") !== (encoderCodec(now) === "H.265");
-  const gpu = (chip === "place") !== (encoderPlace(now) === "GPU");
-  if (!gpu) {
-    const cpu = hevc ? "libx265" : "libx264";
-    return available.includes(cpu) ? cpu : null;
+  const codec = encoderCodec(now);
+  const gpu = encoderPlace(now) === "GPU";
+  if (chip === "place") return encoderFor(codec, !gpu, now, available);
+  const start = CODECS.indexOf(codec);
+  for (let step = 1; step < CODECS.length; step++) {
+    const target = encoderFor(CODECS[(start + step) % CODECS.length]!, gpu, now, available);
+    if (target) return target;
   }
-  const own = GPU_FAMILIES.filter(pair => pair.includes(now));
-  const order = [...own, ...GPU_FAMILIES.filter(pair => !own.includes(pair))];
-  return order.map(pair => pair[hevc ? 1 : 0]!).find(id => available.includes(id)) ?? null;
+  return null;
 }
 
 /** The backend's `auto_encoders`: which encoder each Auto choice starts with. */

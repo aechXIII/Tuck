@@ -46,3 +46,17 @@ test("Auto choices from the backend keep only names", () => {
   assert.deepEqual(autoEncoderChoices(null), {});
   assert.deepEqual(autoEncoderChoices(["libx264"]), {});
 });
+
+test("on a GPU with AV1 the codec chip goes H.264, H.265, AV1 and back", () => {
+  const rtx40 = ["libx264", "libx265", "h264_nvenc", "hevc_nvenc", "av1_nvenc"];
+  assert.equal(encoderCodec("av1_nvenc"), "AV1");
+  assert.equal(encoderPlace("av1_amf"), "GPU");
+  assert.equal(chipEncoder("h264_nvenc", "codec", rtx40, {}), "hevc_nvenc");
+  assert.equal(chipEncoder("hevc_nvenc", "codec", rtx40, {}), "av1_nvenc");
+  assert.equal(chipEncoder("av1_nvenc", "codec", rtx40, {}), "h264_nvenc");
+  // the CPU has no AV1, so it stays on H.264 and H.265, and AV1 has no CPU to move to
+  assert.equal(chipEncoder("libx265", "codec", rtx40, {}), "libx264");
+  assert.equal(chipEncoder("av1_nvenc", "place", rtx40, {}), null);
+  // a card without AV1 goes back to H.264
+  assert.equal(chipEncoder("hevc_amf", "codec", ["libx264", "h264_amf", "hevc_amf"], {}), "h264_amf");
+});

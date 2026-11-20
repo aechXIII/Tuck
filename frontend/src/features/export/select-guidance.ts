@@ -8,6 +8,8 @@ const encoder: Readonly<Record<string, string>> = {
   hevc_nvenc: "Fast H.265 encoding on an NVIDIA GPU",
   h264_amf: "Fast H.264 encoding on an AMD GPU",
   hevc_amf: "Fast H.265 encoding on an AMD GPU",
+  av1_nvenc: "Smallest files on an NVIDIA GPU; needs AV1 playback support",
+  av1_amf: "Smallest files on an AMD GPU; needs AV1 playback support",
 };
 
 const speed: Readonly<Record<string, string>> = {

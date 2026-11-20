@@ -303,6 +303,31 @@ test("the encoder chips flip the codec and where it runs", async ({ page }) => {
   await expect(page.locator("#export-summary-detail")).toHaveText("2560×1440 · 60 fps");
 });
 
+test("on a GPU with AV1 the codec chip reaches AV1 at its own level", async ({ page }) => {
+  await open(page, 1240, {
+    encoders: ["libx264", "libx265", "h264_nvenc", "hevc_nvenc", "av1_nvenc"],
+    autoEncoders: { auto_compression: "libx264", auto_fast: "h264_nvenc", auto: "h264_nvenc" },
+  });
+  const codec = page.locator("#enc-codec");
+  const place = page.locator("#enc-place");
+  await place.click();
+  await expect(page.locator("#enc-sel")).toHaveValue("h264_nvenc");
+  await codec.click();
+  await expect(codec).toHaveAttribute("title", "Use AV1");
+  await codec.click();
+  await expect(page.locator("#enc-sel")).toHaveValue("av1_nvenc");
+  await expect(codec).toHaveText("AV1");
+  await expect(codec).toHaveAttribute("title", "Use H.264");
+  await goal(page).getByRole("radio", { name: "Quality" }).click();
+  await expect(page.locator("#q-method")).toHaveText("CQ");
+  await expect(page.locator("#q-badge")).toHaveValue("30");
+  // the CPU has no AV1 encoder, so the place chip says so instead of changing the codec
+  await expect(place).toBeDisabled();
+  await expect(place).toHaveAttribute("title", "No AV1 encoder for the CPU was found");
+  await codec.click();
+  await expect(page.locator("#enc-sel")).toHaveValue("h264_nvenc");
+});
+
 test("a chip with nothing to switch to is greyed out and says why", async ({ page }) => {
   await open(page);
   await expect(page.locator("#enc-place")).toBeDisabled();
