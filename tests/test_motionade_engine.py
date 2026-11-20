@@ -34,7 +34,8 @@ def _options(**interpolation: object) -> tuple[dict, dict, dict]:
 
 
 def test_medium_weak_on_the_gpu_matches_smoothies_interframe():
-    super_options, vectors, smooth = _options()
+    # smoothie searches exactly, so its imports turn GPU search off
+    super_options, vectors, smooth = _options(gpu_search=False)
 
     assert super_options == {"gpu": 1}
     assert vectors == {

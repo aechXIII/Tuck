@@ -101,6 +101,33 @@ test("header words turn a stage on and off, and a change to an off stage turns i
   }).toEqual({ enabled: true, fps: 900, frames: 5, weighting: "gaussian" });
 });
 
+test("GPU search follows Speed until it is set, and needs the graphics card", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  await page.locator("#m-interp-panel > summary .m-stage-name").click();
+  const search = page.locator("#m-gpu-search");
+  const speed = page.getByRole("combobox", { name: "Speed", exact: true });
+  await expect(search).toBeChecked();
+  await speed.click();
+  await page.getByRole("option", { name: "Fast", exact: true }).click();
+  await expect(search).not.toBeChecked();
+  await speed.click();
+  await page.getByRole("option", { name: /^Medium/ }).click();
+  await expect(search).toBeChecked();
+  expect((await plans(page)).at(-1)?.["motionade"]).not.toHaveProperty("interpolation.gpu_search");
+
+  await search.click();
+  await expect(search).not.toBeChecked();
+  await expect.poll(async () => {
+    const last = (await plans(page)).at(-1)?.["motionade"] as { interpolation?: { gpu_search?: boolean } } | undefined;
+    return last?.interpolation?.gpu_search;
+  }).toBe(false);
+
+  await page.getByRole("switch", { name: "Use the graphics card", exact: true }).click();
+  await expect(search).toBeDisabled();
+  await expect(search).not.toBeChecked();
+});
+
 test("Interpolated fps takes a multiple, and its error waits until the field is left", async ({ page }) => {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];

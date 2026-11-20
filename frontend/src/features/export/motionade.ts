@@ -13,6 +13,7 @@ export interface MotionadeSettings {
     tuning: string;
     gpu: boolean;
     half_size: boolean;
+    gpu_search?: boolean;
     block_size?: number;
     algorithm?: number;
     mask_area?: number;
@@ -53,6 +54,7 @@ const HELP: Readonly<Record<string, readonly [string, string, string?]>> = {
   gpu: ["Use the graphics card", "Runs SVP on the graphics card, which is faster. Turn it off if your card has trouble with it."],
   block: ["Block size", "The size of the picture blocks SVP follows, in pixels. Smaller blocks catch finer motion but take longer and can be fooled by noise."],
   half: ["Half-size analysis", "Looks for motion on a half-size copy of the video. Faster, but a little less exact."],
+  "gpu-search": ["GPU search", "Lets the motion search take shortcuts on the graphics card. It's faster at Medium speed and looks the same.", "Not used on Linux yet."],
   algorithm: ["Algorithm", "How SVP builds each new frame from the real frames around it. 13 Standard moves both into place and blends them, and keeps the real picture where they disagree. 23 Complicated also looks at the frames before and after, for cleaner edges."],
   mask: ["Mask area", "Where SVP can't tell how something moved, like where one object passes in front of another, it shows a blend of the real frames instead of a guess. Mask area sets how much it does that.", "0 turns it off. Higher looks softer but warps less."],
   scene: ["Blend at scene changes", "When a frame changes too much to follow, like at a cut or a very fast turn, SVP blends the two real frames instead of guessing. Off can show the change as a short hold."],
@@ -226,6 +228,10 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     select("m-tuning").value = i.tuning;
     input("m-gpu").checked = i.gpu;
     input("m-half").checked = i.half_size;
+    const autoSearch = preview?.set_by?.["gpu_search"]?.value;
+    const search = input("m-gpu-search");
+    search.disabled = !i.gpu;
+    search.checked = i.gpu && (i.gpu_search ?? (typeof autoSearch === "boolean" ? autoSearch : i.speed === "medium" && i.tuning !== "animation"));
     const block = select("m-block");
     block.options[0]!.textContent = setBy("block_size", i.tuning === "animation" ? "Tuning" : "Speed");
     block.value = i.block_size === undefined ? "" : String(i.block_size);
@@ -401,6 +407,7 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
     ["m-tuning", "interp", () => { state.interpolation.tuning = select("m-tuning").value; }],
     ["m-gpu", "interp", () => { state.interpolation.gpu = input("m-gpu").checked; }],
     ["m-half", "interp", () => { state.interpolation.half_size = input("m-half").checked; }],
+    ["m-gpu-search", "interp", () => { state.interpolation.gpu_search = input("m-gpu-search").checked; }],
     ["m-block", "interp", () => {
       const value = select("m-block").value;
       if (value) state.interpolation.block_size = Number(value);

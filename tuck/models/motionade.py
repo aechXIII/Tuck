@@ -150,6 +150,7 @@ class Interpolation:
     # None: what Speed and Tuning set
     block_size: int | None = None
     half_size: bool = False
+    gpu_search: bool | None = None
     algorithm: int | None = None
     mask_area: int | None = None
     scene_blend: bool | None = None
@@ -165,6 +166,8 @@ class Interpolation:
         _choice(self.tuning, "tuning", TUNINGS)
         _flag(self.gpu, "Use the graphics card")
         _flag(self.half_size, "Half-size analysis")
+        if self.gpu_search is not None:
+            _flag(self.gpu_search, "GPU search")
         if self.block_size is not None and self.block_size not in BLOCK_SIZES:
             raise ValueError("Block size must be 8, 16 or 32")
         if self.algorithm is not None and self.algorithm not in ALGORITHMS:
@@ -187,7 +190,7 @@ class Interpolation:
             "half_size": self.half_size,
         }
         # what Speed and Tuning set is left out, so it follows them
-        for name in ("block_size", "algorithm", "mask_area", "scene_blend"):
+        for name in ("block_size", "gpu_search", "algorithm", "mask_area", "scene_blend"):
             value = getattr(self, name)
             if value is not None:
                 data[name] = value
@@ -209,6 +212,7 @@ class Interpolation:
                 "gpu",
                 "block_size",
                 "half_size",
+                "gpu_search",
                 "algorithm",
                 "mask_area",
                 "scene_blend",

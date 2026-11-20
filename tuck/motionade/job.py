@@ -239,8 +239,11 @@ def _resource_plan(
     padding_frames: int | None = None,
     cpu_only: bool = False,
     refined_search: bool = True,
+    gpu_search: bool = False,
+    snapshot: MemorySnapshot | None = None,
 ) -> tuple[MemorySnapshot, ResourceBudget]:
-    snapshot = read_memory_snapshot(query_vram=False) if cpu_only else read_memory_snapshot()
+    if snapshot is None:
+        snapshot = read_memory_snapshot(query_vram=False) if cpu_only else read_memory_snapshot()
     windows = len(chain.final_weights) if exposure_windows is None else exposure_windows
     budget = plan_resources(
         snapshot,
@@ -257,6 +260,7 @@ def _resource_plan(
         ),
         max_workers=_threads(info, windows),
         refined_search=refined_search,
+        gpu_search=gpu_search,
         cpu_only=cpu_only,
     )
     return snapshot, budget
@@ -534,6 +538,27 @@ def _make_stretch(
         padding_frames=pad if single_blend is not None else None,
         refined_search="refine" in vectors,
     )
+    if settings.interpolation.manual is None and vectors.get("exact") is False:
+        searched: ResourceBudget | None = None
+        # Linux searches exactly until GPU search is tested there
+        if not linux:
+            try:
+                _, searched = _resource_plan(
+                    info,
+                    chain,
+                    exposure_windows=1 if single_blend is not None else None,
+                    padding_frames=pad if single_blend is not None else None,
+                    refined_search="refine" in vectors,
+                    gpu_search=True,
+                    snapshot=snapshot,
+                )
+            except ValueError:
+                searched = None
+        # a card too small for the search's extra memory keeps its render workers instead
+        if searched is not None and searched.workers == budget.workers:
+            budget = searched
+        else:
+            del vectors["exact"]
     if "gpu_qn" in smooth:
         smooth["gpu_qn"] = budget.gpu_slots
     threads, behind = _stream_window(info, chain, budget)

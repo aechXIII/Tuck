@@ -78,6 +78,7 @@ def plan_resources(
     source_padding_frames: int = 0,
     max_workers: int | None = None,
     refined_search: bool = False,
+    gpu_search: bool = False,
     cpu_only: bool = False,
 ) -> ResourceBudget:
     """Reserve source/cache/pool memory and estimated device-backed private commit together."""
@@ -126,8 +127,11 @@ def plan_resources(
     step = max(1, math.ceil(source_rate / output_rate))
     # graphics memory that doesn't grow with the workers: textures, cached source pairs and the
     # renderer's pools. Standard search took 1.94 GiB more than the fast search estimate, so it
-    # keeps 2.5 GiB more at 1440p
-    fixed_bytes = 4 * GIB + (5 * GIB // 2 if refined_search else 0)
+    # keeps 2.5 GiB more at 1440p. Searching on the GPU peaked 0.43 GiB higher at 1440p, so it
+    # keeps half a GiB more
+    fixed_bytes = (
+        4 * GIB + (5 * GIB // 2 if refined_search else 0) + (GIB // 2 if gpu_search else 0)
+    )
     fixed_device = math.ceil(Fraction(fixed_bytes * pixels, REFERENCE_PIXELS))
     fixed_host = 3 * GIB // 2 + 16 * frame_bytes
     for workers in range(most, minimum - 1, -1):

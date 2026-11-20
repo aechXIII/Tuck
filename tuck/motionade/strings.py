@@ -111,7 +111,22 @@ def _vectors(interpolation: Interpolation) -> dict[str, object]:
     }
     if refine is not None:
         vectors["refine"] = refine
+    if gpu_search(interpolation):
+        vectors["exact"] = False
     return vectors
+
+
+def gpu_search(interpolation: Interpolation) -> bool:
+    """The motion search takes the engine's shortcuts (`exact:false`) and runs on the graphics card.
+    Speed sets it for Medium only: at 1440p on an RTX 4080 SUPER it made Medium exports 8 to 17%
+    faster and changed the pictures about as much as one more NVENC encode does, while Fast was 4%
+    slower and Faster and Fastest gained nothing. Animation has no refining search and wasn't
+    measured. smoothie and blur search exactly, so their imports turn it off."""
+    if not interpolation.gpu:
+        return False
+    if interpolation.gpu_search is not None:
+        return interpolation.gpu_search
+    return interpolation.speed == "medium" and interpolation.tuning != "animation"
 
 
 def algorithm(interpolation: Interpolation) -> int:
@@ -160,6 +175,10 @@ def set_by(interpolation: Interpolation) -> dict[str, object]:
         "block_size": {
             "value": block_size(replace(interpolation, block_size=None)),
             "by": block_from,
+        },
+        "gpu_search": {
+            "value": gpu_search(replace(interpolation, gpu_search=None)),
+            "by": "Speed",
         },
         "algorithm": {"value": algorithm(replace(interpolation, algorithm=None)), "by": "Tuning"},
         "mask_area": {"value": mask_area(replace(interpolation, mask_area=None)), "by": "Tuning"},
