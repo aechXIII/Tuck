@@ -408,6 +408,23 @@ def _check_ten_bit(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.check_ten_bit(_string(params, "encoder"))
 
 
+def _load_saved_edits(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.load_saved_edits(_string(params, "path"))
+
+
+def _save_edits(api: BridgeAPI, params: dict[str, object]) -> object:
+    if set(params) != {"path", "edits"}:
+        raise _ParameterError
+    path, edits = params["path"], params["edits"]
+    if not isinstance(path, str) or not (edits is None or isinstance(edits, dict)):
+        raise _ParameterError
+    return api.save_edits(path, edits)
+
+
+def _clear_saved_edits(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.clear_saved_edits(_string(params, "path"))
+
+
 def _export_settings_to_file(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.export_settings_to_file(_string(params, "path"))
 
@@ -659,6 +676,9 @@ _HANDLERS: dict[str, Handler] = {
     "save_settings": _save_settings,
     "refresh_encoders": _refresh_encoders,
     "check_ten_bit": _check_ten_bit,
+    "load_saved_edits": _load_saved_edits,
+    "save_edits": _save_edits,
+    "clear_saved_edits": _clear_saved_edits,
     "export_settings_to_file": _export_settings_to_file,
     "import_settings_from_file": _import_settings_from_file,
     "reset_settings": _reset_settings,

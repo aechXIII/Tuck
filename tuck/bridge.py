@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, saved_edits
 from .audio_mix import (
     compile_cut_preview_mix,
     compile_preview_mix,
@@ -1370,6 +1370,7 @@ class BridgeAPI:
             "background_exports": s.background_exports,
             "remove_after_export": s.remove_after_export,
             "reopen_last_videos": s.reopen_last_videos,
+            "remember_edits": s.remember_edits,
             # files moved or deleted since the last session are not offered again
             # checking up to 500 paths can be slow on network drives, so only when they're used
             "last_session_files": (
@@ -1593,6 +1594,28 @@ class BridgeAPI:
         if encoder not in HEVC_ENCODERS:
             return {"ok": False, "error": "10-bit color needs an H.265 encoder."}
         return {"ok": True, "ten_bit": encoder_makes_ten_bit(encoder)}
+
+    def load_saved_edits(self, path: str) -> BridgeResult:
+        """The edits this video had when it was last open, or null."""
+        if not self._settings.load().remember_edits:
+            return {"ok": True, "edits": None}
+        return {"ok": True, "edits": saved_edits.load(path)}
+
+    def save_edits(self, path: str, edits: object) -> BridgeResult:
+        if not self._settings.load().remember_edits:
+            return {"ok": True}
+        try:
+            saved_edits.save(path, edits)
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
+
+    def clear_saved_edits(self, path: str) -> BridgeResult:
+        try:
+            saved_edits.clear(path)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
     def get_profiles_json(self) -> BridgeResult:
         return self._profile_service.list_profiles()

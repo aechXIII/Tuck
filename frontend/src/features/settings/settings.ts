@@ -393,6 +393,14 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
         checked: s.reopen_last_videos === true,
         attributes: { "data-settings-change": "save" },
       }),
+      switchRow({
+        setting: "remember-edits",
+        id: "set-remember-edits",
+        label: "Remember each video’s edits",
+        description: "Cuts, markers, crop and audio come back when you add the same video again.",
+        checked: s.remember_edits !== false,
+        attributes: { "data-settings-change": "save" },
+      }),
     )), section("Playback", card(
       switchRow({
         setting: "loop",
@@ -970,6 +978,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
           start_task: select("set-start-task").value,
           inspector_start_panel: select("set-inspector-start").value,
           reopen_last_videos: checked("set-reopen"),
+          remember_edits: checked("set-remember-edits"),
           loop_playback: checked("set-loop"),
           skip_seconds: radio("set-skip", "3"),
           time_format: radio("set-time-format", "seconds"),

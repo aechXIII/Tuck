@@ -116,6 +116,7 @@ FLAG_PREFERENCES: tuple[str, ...] = (
     "timeline_preserve_source",
     "animations",
     "reopen_last_videos",
+    "remember_edits",
     "keep_file_dates",
     "notify_when_done",
     "copy_finished_export",

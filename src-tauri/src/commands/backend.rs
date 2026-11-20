@@ -67,6 +67,16 @@ pub enum BackendCommand {
     ReleaseMediaToken {
         token: String,
     },
+    LoadSavedEdits {
+        path: String,
+    },
+    SaveEdits {
+        path: String,
+        edits: Value,
+    },
+    ClearSavedEdits {
+        path: String,
+    },
     AnalyzeCut {
         path: String,
         work_id: String,
@@ -286,6 +296,11 @@ impl BackendCommand {
                 ("get_media_url", payload)
             }
             Self::ReleaseMediaToken { token } => ("release_media_token", json!({ "token": token })),
+            Self::LoadSavedEdits { path } => ("load_saved_edits", json!({ "path": path })),
+            Self::SaveEdits { path, edits } => {
+                ("save_edits", json!({ "path": path, "edits": edits }))
+            }
+            Self::ClearSavedEdits { path } => ("clear_saved_edits", json!({ "path": path })),
             Self::AnalyzeCut {
                 path,
                 work_id,
@@ -527,6 +542,44 @@ mod tests {
         let envelope = stop.to_sidecar_request("compare-4").unwrap();
         assert_eq!(envelope["method"], "stop_compare_preview");
         assert_eq!(envelope["params"], json!({}));
+    }
+
+    #[test]
+    fn saved_edits_reach_the_sidecar_unchanged() {
+        let edits = json!({ "version": 1, "markers": [2.5] });
+        let save: BackendCommand = serde_json::from_value(json!({
+            "command": "save_edits",
+            "payload": { "path": "C:/a.mp4", "edits": edits },
+        }))
+        .unwrap();
+        let envelope = save.to_sidecar_request("edits-1").unwrap();
+        assert_eq!(envelope["method"], "save_edits");
+        assert_eq!(
+            envelope["params"],
+            json!({ "path": "C:/a.mp4", "edits": edits })
+        );
+        let forget: BackendCommand = serde_json::from_value(json!({
+            "command": "save_edits",
+            "payload": { "path": "C:/a.mp4", "edits": null },
+        }))
+        .unwrap();
+        assert_eq!(
+            forget.to_sidecar_request("edits-2").unwrap()["params"]["edits"],
+            Value::Null
+        );
+        for command in ["load_saved_edits", "clear_saved_edits"] {
+            let call: BackendCommand = serde_json::from_value(
+                json!({ "command": command, "payload": { "path": "C:/a.mp4" } }),
+            )
+            .unwrap();
+            assert_eq!(
+                call.to_sidecar_request("edits-3").unwrap()["method"],
+                command
+            );
+            assert!(
+                serde_json::from_value::<BackendCommand>(json!({ "command": command })).is_err()
+            );
+        }
     }
 
     #[test]

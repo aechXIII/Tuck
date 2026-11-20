@@ -8,6 +8,7 @@ import type {
   MuteRange,
   SourceAudioTrackState,
 } from "../editor/types.ts";
+import type { SavedTrack } from "../editor/saved-edits.ts";
 import { confirmToast, toast, type ConfirmIntent } from "../editor/toast.ts";
 import { recordedCommand } from "../history/history.ts";
 import { withShortcut } from "../shortcuts/shortcuts.ts";
@@ -2040,6 +2041,38 @@ export function installAudioTimeline(host: AudioTimelineHost) {
       notify("Skipped " + rejected.length + " unsupported audio file(s).", "err");
   }
 
+  // added tracks of a video that wasn't on screen, such as restored ones, get their pictures here
+  function loadTrackWaveforms(clip: EditorClip | null | undefined) {
+    if (!clip || selectedVideo() !== clip) return;
+    const state = ensureState(clip);
+    state?.tracks.forEach((track) => {
+      if (!track.waveformUrl && track.path) void loadWaveform(clip, track, track.path);
+    });
+  }
+
+  // a restored video's added tracks: each file is opened again, and one that's gone is left out
+  async function openSavedTracks(tracks: readonly SavedTrack[]): Promise<{ kept: AudioTrack[]; missing: string[] }> {
+    const kept: AudioTrack[] = [];
+    const missing: string[] = [];
+    if (!hasBackendClient()) return { kept, missing: tracks.map((track) => track.name) };
+    for (const track of tracks) {
+      const media = track.path ? await getBackendClient().getMediaUrl(track.path) : null;
+      if (!media?.ok) {
+        missing.push(track.name || track.path);
+        continue;
+      }
+      kept.push({
+        ...track,
+        clips: track.clips.map((audioClip) => ({ ...audioClip })),
+        mediaUrl: media.value.url,
+        mediaToken: media.value.token ?? "",
+        waveformUrl: "",
+        waveformToken: "",
+      });
+    }
+    return { kept, missing };
+  }
+
   function releaseToken(token: string | null | undefined) {
     if (token && hasBackendClient()) void getBackendClient().releaseMediaToken(token);
   }
@@ -2224,9 +2257,12 @@ export function installAudioTimeline(host: AudioTimelineHost) {
         ensureState(clip);
         loadSourceWaveform(clip);
         loadSourceExtraWaveforms(clip);
+        loadTrackWaveforms(clip);
       }
       render();
     },
+    loadTrackWaveforms: loadTrackWaveforms,
+    openSavedTracks: openSavedTracks,
     onProbe: function(clip: EditorClip | null | undefined) {
       ensureState(clip);
       if (selectedVideo() === clip) {

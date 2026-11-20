@@ -27,6 +27,9 @@ export interface RowMenuHost {
   toast: (message: string, kind?: string) => void;
   // these videos' edits changed, so their rows and, when one is on screen, the editor redraw
   edited: (paths: readonly string[]) => void;
+  // back to how the video opened, with nothing kept for next time
+  clearSavedEdits?: (path: string) => void;
+  canClearSavedEdits?: (path: string) => boolean;
   // the video's own file, shown in the system's file manager
   showInFolder: (path: string) => void;
   // the videos' own files on the clipboard, ready to paste
@@ -53,7 +56,17 @@ export interface RowMenuApi {
   close: (returnFocus?: boolean) => void;
 }
 
-type MenuAction = "copy" | "paste" | "paste-all" | "show-in-folder" | "copy-file" | "save-gif" | "rename" | "remove" | "trash";
+type MenuAction =
+  | "copy"
+  | "paste"
+  | "paste-all"
+  | "clear-saved"
+  | "show-in-folder"
+  | "copy-file"
+  | "save-gif"
+  | "rename"
+  | "remove"
+  | "trash";
 
 interface MenuItem {
   action: MenuAction;
@@ -184,6 +197,9 @@ export function installRowMenu(host: RowMenuHost): RowMenuApi {
         disabled: !clipboard || !host.order().some((other) => ready(other)),
       });
     }
+    if (host.clearSavedEdits) {
+      list.push({ action: "clear-saved", label: "Clear saved edits", disabled: !host.canClearSavedEdits?.(path) });
+    }
     // the files themselves, rather than their edits
     list.push(
       { action: "show-in-folder", label: "Show in folder", disabled: false, separated: true },
@@ -256,6 +272,7 @@ export function installRowMenu(host: RowMenuHost): RowMenuApi {
     if (action === "copy") copy(path);
     else if (action === "paste") paste(pasteTargets(path));
     else if (action === "paste-all") paste(host.order());
+    else if (action === "clear-saved") host.clearSavedEdits?.(path);
     else if (action === "show-in-folder") host.showInFolder(path);
     else if (action === "save-gif") host.saveGif?.(path);
     else if (action === "rename") host.rename?.(path);

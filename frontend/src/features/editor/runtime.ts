@@ -20,6 +20,7 @@ import {
   sourceRangePointerValue,
 } from "../audio/audio-core.ts";
 import { installHistory, type HistoryApi } from "../history/history.ts";
+import { createSavedEdits, type SavedEditsApi } from "./saved-edits.ts";
 import * as ClipDetails from "../library/clip-details.ts";
 import { createLibrary, type LibraryApi } from "../library/library.ts";
 import { installAddMenu } from "../library/add-menu.ts";
@@ -124,6 +125,7 @@ export function installEditorRuntime(
   let pendingLaunch: LaunchData | null = null;
 
   let history: HistoryApi;
+  let savedEdits: SavedEditsApi | undefined;
   let library: LibraryApi;
   let panels: PanelsApi;
   let player: PlayerApi;
@@ -248,6 +250,7 @@ export function installEditorRuntime(
       getClip: (path) => session.clips[path],
       selectedPath: () => session.selPath,
       refreshUiForClip: () => refreshEditor(),
+      edited: (path) => savedEdits?.edited(path),
       undoButton: () => historyButton("btn-undo"),
       redoButton: () => historyButton("btn-redo"),
       labelButtons: (undo, redo) => {
@@ -314,6 +317,34 @@ export function installEditorRuntime(
     splitAtPlayhead: () => timeline?.splitAtPlayhead(),
     History: history,
     TuckShortcuts: shortcuts,
+  });
+
+  // each video's edits, kept between runs and brought back when the same file is added again
+  savedEdits = createSavedEdits({
+    enabled: () => session.appSettings.remember_edits !== false,
+    clip: (path) => session.clips[path],
+    load: async (path) => {
+      if (!hasBackendClient()) return null;
+      const result = await getBackendClient().loadSavedEdits(path);
+      const edits = result.ok ? result.value.edits : null;
+      return edits && typeof edits === "object" && !Array.isArray(edits) ? edits : null;
+    },
+    save: async (path, edits) => {
+      if (!hasBackendClient()) return;
+      await getBackendClient().saveEdits(path, edits);
+    },
+    openTracks: (tracks) => audio.openSavedTracks(tracks),
+    record: (path, run, label) => history.action(path, run, label),
+    restored: (path) => {
+      if (session.selPath === path) {
+        refreshEditor();
+        audio.loadTrackWaveforms(session.clips[path]);
+      } else {
+        library.renderClips();
+      }
+      void encoding?.planLibrary();
+    },
+    notify: (message) => toast(message, "err"),
   });
 
   const timeline = installTimeline({
@@ -483,6 +514,7 @@ export function installEditorRuntime(
     windowRef,
     audio,
     history,
+    savedEdits,
     libraryChanged: (paths) => {
       startScreen.sync(paths.length > 0);
       if (started) sessionFiles.track(paths);
@@ -617,6 +649,8 @@ export function installEditorRuntime(
       else library.renderClips();
       void encoding?.planLibrary();
     },
+    clearSavedEdits: (path) => savedEdits?.clear(path),
+    canClearSavedEdits: (path) => !!savedEdits?.canClear(path),
     showInFolder: (path) => {
       if (!hasBackendClient()) return;
       void getBackendClient().openOutputFolder(path).then((result) => {

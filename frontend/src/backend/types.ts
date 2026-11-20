@@ -80,6 +80,7 @@ export interface Settings extends JsonObject {
   readonly remove_after_export?: boolean;
   readonly copy_finished_export?: boolean;
   readonly reopen_last_videos?: boolean;
+  readonly remember_edits?: boolean;
   readonly last_session_files?: readonly string[];
   readonly loop_playback?: boolean;
   readonly timeline_style?: TimelineStyle;
@@ -167,6 +168,11 @@ export interface TenBitPayload extends JsonObject {
   readonly ten_bit: boolean;
 }
 
+// what a video had when it was last open; null when nothing was kept or the file has changed
+export interface SavedEditsPayload extends JsonObject {
+  readonly edits: JsonObject | null;
+}
+
 export interface DownloadProgress extends JsonObject {
   readonly done?: boolean;
   readonly downloading: boolean;
@@ -240,6 +246,10 @@ export interface DomainBackendClient {
   getTimelineFrames(path: string, start: number, step: number, count: number, mode: "center" | "whole", exact: boolean): Promise<BackendResult<TimelineFramesPayload>>;
   getMediaUrl(path: string, track?: number): Promise<BackendResult<UrlPayload>>;
   releaseMediaToken(token: string): Promise<BackendResult<EmptyPayload>>;
+  loadSavedEdits(path: string): Promise<BackendResult<SavedEditsPayload>>;
+  // null forgets them
+  saveEdits(path: string, edits: JsonObject | null): Promise<BackendResult<EmptyPayload>>;
+  clearSavedEdits(path: string): Promise<BackendResult<EmptyPayload>>;
   createPlan(request: CutPlanRequest): Promise<BackendResult<CutPlanPayload>>;
   createPlan(request: PlanRequest): Promise<BackendResult<DataPayload>>;
   /** the native player's mix for the edit an export of `request` would make */

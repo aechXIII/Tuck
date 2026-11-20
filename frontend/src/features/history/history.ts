@@ -12,6 +12,8 @@ export interface HistoryHost {
   redoButton(): { disabled: boolean } | null;
   // names the next step on each button, e.g. "Undo split"; null when there is none
   labelButtons?(undo: string | null, redo: string | null): void;
+  // the video changed through an edit, an undo or a redo
+  edited?(path: string): void;
 }
 
 export interface HistoryApi {
@@ -155,6 +157,7 @@ export function createHistory(host: HistoryHost): HistoryApi {
 
   function countEdit(path: string): void {
     editCounts.set(path, (editCounts.get(path) ?? 0) + 1);
+    host.edited?.(path);
   }
 
   // each video has its own steps, so Undo never changes a video that isn't on screen

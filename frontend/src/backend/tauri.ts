@@ -29,6 +29,7 @@ import type {
   EmptyPayload,
   EncoderPayload,
   RenamedVideo,
+  SavedEditsPayload,
   TenBitPayload,
   TrashResult,
   FileSelection,
@@ -136,6 +137,9 @@ type TauriBackendCommand =
   | { command: "save_settings"; payload: { settings: SettingsPatch } }
   | { command: "refresh_encoders" }
   | { command: "check_ten_bit"; payload: { encoder: string } }
+  | { command: "load_saved_edits"; payload: { path: string } }
+  | { command: "save_edits"; payload: { path: string; edits: JsonObject | null } }
+  | { command: "clear_saved_edits"; payload: { path: string } }
   | { command: "get_profiles_json" }
   | { command: "create_profile"; payload: { profile: ProfileInput } }
   | { command: "update_profile"; payload: { profile_id: string; profile: ProfileInput } }
@@ -298,6 +302,10 @@ function isTrashResult(value: unknown): value is TrashResult {
 
 function isTenBitPayload(value: unknown): value is TenBitPayload {
   return isJsonObject(value) && typeof value.ten_bit === "boolean";
+}
+
+function isSavedEditsPayload(value: unknown): value is SavedEditsPayload {
+  return isJsonObject(value) && (value.edits === null || isJsonObject(value.edits));
 }
 
 const SEND_TO_KINDS: readonly SendToKind[] = ["open", "compress", "upscale", "cut"];
@@ -521,6 +529,18 @@ class TauriTransport implements TauriBackendClient {
       { command: "release_media_token", payload: { token } },
       isJsonObject,
     );
+  }
+
+  loadSavedEdits(path: string): Promise<BackendResult<SavedEditsPayload>> {
+    return this.#request("loadSavedEdits", { command: "load_saved_edits", payload: { path } }, isSavedEditsPayload);
+  }
+
+  saveEdits(path: string, edits: JsonObject | null): Promise<BackendResult<EmptyPayload>> {
+    return this.#request("saveEdits", { command: "save_edits", payload: { path, edits } }, isJsonObject);
+  }
+
+  clearSavedEdits(path: string): Promise<BackendResult<EmptyPayload>> {
+    return this.#request("clearSavedEdits", { command: "clear_saved_edits", payload: { path } }, isJsonObject);
   }
 
   analyzeCut(path: string, workId: string, background = false): Promise<BackendResult<CutAnalysisPayload>> {

@@ -113,6 +113,12 @@ export interface LibraryHost extends LibraryEncodingHooks {
   windowRef?: Window & typeof globalThis;
   audio?: LibraryAudioHooks;
   history?: LibraryHistoryHooks;
+  // each video's edits kept between runs
+  savedEdits?: {
+    restore: (path: string) => Promise<void>;
+    forget: (path: string) => void;
+    renamed: (from: string, to: string) => void;
+  };
 }
 
 export interface LibraryApi {
@@ -472,6 +478,8 @@ export function createLibrary(host: LibraryHost): LibraryApi {
         );
         host.audio?.onProbe?.(clip);
         host.applySelectedProfileTransform?.(clip, false);
+        // after the profile's crop, so a crop the video had wins over it
+        void host.savedEdits?.restore(path);
         // its date, size and length are known now, so it takes its place in a chosen order
         applyLibraryOrder();
       }
@@ -1307,6 +1315,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
   function takeClip(path: string): RemovedClip | null {
     const clip = session.clips[path];
     if (!clip) return null;
+    host.savedEdits?.forget(path);
     const index = orderedClipKeys().indexOf(path);
     // the preview asks for a new media link if the video comes back
     if (clip.mediaToken && hasBackendClient()) {
@@ -1510,6 +1519,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     session.clipOrder = session.clipOrder.map((path) => (path === from ? to : path));
     picked = new Set([...picked].map((path) => (path === from ? to : path)));
     host.history?.renameClip?.(from, to);
+    host.savedEdits?.renamed(from, to);
     void probe.dispose(from);
     if (selected || !session.selPath) selectClip(to);
     else renderClips();

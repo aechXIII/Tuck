@@ -1702,6 +1702,8 @@ class AppSettings:
     background_exports: bool = False
     reopen_last_videos: bool = False
     last_session_files: list[str] = field(default_factory=list)
+    # a video added again gets the edits it had, kept per file in the data folder
+    remember_edits: bool = True
     # the Save as GIF settings last saved with, which the dialog opens with
     gif_settings: dict[str, Any] = field(default_factory=dict)
     loop_playback: bool = True

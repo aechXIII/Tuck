@@ -10,6 +10,7 @@ import type {
   DataPayload,
   HardwarePlayback,
   InterfaceSize,
+  JsonObject,
   TaskbarProgressState,
   PlanRequest,
   ProfileInput,
@@ -131,6 +132,18 @@ class DeterministicFakeBackend implements BackendClient {
       [token],
       this.#responses.releaseMediaToken ?? success({}),
     );
+  }
+
+  loadSavedEdits(path: string) {
+    return this.#record("loadSavedEdits", [path], this.#responses.loadSavedEdits ?? success({ edits: null }));
+  }
+
+  saveEdits(path: string, edits: JsonObject | null) {
+    return this.#record("saveEdits", [path, edits], this.#responses.saveEdits ?? success({}));
+  }
+
+  clearSavedEdits(path: string) {
+    return this.#record("clearSavedEdits", [path], this.#responses.clearSavedEdits ?? success({}));
   }
 
   analyzeCut(path: string, workId: string, background = false) {

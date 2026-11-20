@@ -58,6 +58,7 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
   { id: "start-task", page: "general", label: "Start with", keywords: "launch open task startup" },
   { id: "inspector-start", page: "general", label: "Inspector opens on", keywords: "tab panel launch startup" },
   { id: "reopen", page: "general", label: "Reopen last videos", keywords: "session library restore startup" },
+  { id: "remember-edits", page: "general", label: "Remember each video’s edits", keywords: "saved edits restore cuts markers crop audio" },
   { id: "loop", page: "general", label: "Loop playback", keywords: "repeat play again player" },
   { id: "skip-length", page: "general", label: "Skip length", keywords: "seek jump seconds arrow shift player" },
   { id: "hardware-playback", page: "general", label: "Hardware playback", keywords: "gpu graphics card native player preview video decode acceleration" },

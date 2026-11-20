@@ -839,6 +839,9 @@ impl BackendCommand {
             | Self::GetStoragePaths
             | Self::GetSettings
             | Self::SaveSettings { .. }
+            | Self::LoadSavedEdits { .. }
+            | Self::SaveEdits { .. }
+            | Self::ClearSavedEdits { .. }
             | Self::RefreshEncoders
             | Self::ExportSettingsToFile { .. }
             | Self::ImportSettingsFromFile { .. }
