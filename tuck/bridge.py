@@ -1340,6 +1340,8 @@ class BridgeAPI:
             "start_task": s.start_task,
             # Motionade's task shows only where its engine is present and whole
             "motionade_available": engine_status()[0],
+            # why it isn't, for Settings > Media tools
+            "motionade_note": engine_status()[1],
             "compression_suffix": getattr(s, "compression_suffix", "_tucked_{size}")
             or "_tucked_{size}",
             "upscale_suffix": getattr(s, "upscale_suffix", "_upscaled_{width}x{height}")

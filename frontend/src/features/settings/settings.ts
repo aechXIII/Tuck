@@ -790,9 +790,22 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     const chips = encoders.length
       ? h("span", { class: "set-chips" }, encoders.map((name) => h("span", { class: "set-chip" }, encoderLabel(name))))
       : h("span", {}, encoderDisplaySummary(encoders));
+    // the Motionade task is hidden where its engine can't run, so this row says why
+    const motionadeReady = s.motionade_available === true;
+    const motionade = row({
+      setting: "motionade-engine",
+      label: "Motionade’s engine",
+      descriptionExtra: motionadeReady
+        ? h("span", { class: "set-state ok" }, "Ready")
+        : [h("span", { class: "set-state warn" }, icon("warn"), "Not available"),
+          str(s.motionade_note) && h("span", { class: "set-desc-sep" }, "·"),
+          str(s.motionade_note) && h("span", {}, str(s.motionade_note))],
+      control: null,
+    });
     return [section("Tools", card(
       tool("ffmpeg", "set-ffmpeg", "FFmpeg", str(s.ffmpeg_path), str(s.detected_ffmpeg_path), !!s.ffmpeg_available, "browse-ffmpeg", "clear-ffmpeg"),
       tool("ffprobe", "set-ffprobe", "FFprobe", str(s.ffprobe_path), str(s.detected_ffprobe_path), !!s.ffprobe_available, "browse-ffprobe", "clear-ffprobe"),
+      motionade,
     )), section("Encoding", card(
       row({
         setting: "encoders",

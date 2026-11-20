@@ -54,6 +54,30 @@ test("a build without Motionade's engine has no Motionade task", async ({ page }
   await expect(page.locator("#wf-c")).toBeVisible();
 });
 
+test("where the engine can't run, Media tools says why", async ({ page }) => {
+  const fixture = healthyBackendFixture();
+  fixture.responses.getSettings = {
+    ...(fixture.responses.getSettings as object),
+    motionade_available: false,
+    motionade_note: "Motionade needs a processor with AVX2, which most Intel Core processors from 2013 on and AMD processors from 2015 on have.",
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Media tools", exact: true }).click();
+  const row = page.locator('[data-setting="motionade-engine"]');
+  await expect(row).toContainText("Not available");
+  await expect(row).toContainText("needs a processor with AVX2");
+});
+
+test("with the engine ready, Media tools says so", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Media tools", exact: true }).click();
+  await expect(page.locator('[data-setting="motionade-engine"]')).toContainText("Ready");
+});
+
 test("Motionade is a fourth task with its own stages, frame rates and words", async ({ page }) => {
   await open(page);
   await chooseMotionade(page);
