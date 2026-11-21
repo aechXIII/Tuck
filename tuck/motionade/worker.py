@@ -379,14 +379,32 @@ class StreamSource:
 
 
 def blend_weights(frames: int, curve: str) -> np.ndarray:
-    """First-blend weights, oldest to newest. Gaussian spans two deviations either side."""
+    """Pre-blend weights, oldest to newest, drawn for a whole number of frames as blur draws them.
+    Gaussian spans two deviations either side; the newest and oldest ones are its two halves."""
     load_media_libraries()
     import numpy as np
 
+    index = np.arange(frames, dtype=np.float64)
     if curve == "equal":
         return np.full(frames, 1 / frames)
-    points = np.linspace(-2, 2, frames)
-    weights = np.exp(-0.5 * points**2)
+    if curve == "vegas":
+        # Vegas only differs from Equal on an even count, and a pre-blend is always odd
+        return np.full(frames, 1 / frames)
+    if curve == "gaussian":
+        weights = np.exp(-0.5 * np.linspace(-2, 2, frames) ** 2)
+    elif curve in ("gaussian_newest", "gaussian_oldest"):
+        weights = np.exp(-0.5 * (np.linspace(0, 2, frames) - 2) ** 2)
+        if curve == "gaussian_oldest":
+            weights = weights[::-1]
+    elif curve == "triangular":
+        half = (frames - 1) / 2
+        weights = half - np.abs(index - half) + 1
+    elif curve == "ascending":
+        weights = index + 1
+    elif curve == "descending":
+        weights = frames - index
+    else:
+        raise ValueError(f"SVP received an unknown pre-blend weighting: {curve}")
     return weights / weights.sum()
 
 

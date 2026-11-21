@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { healthyBackendFixture, installFakeBackend } from "../fixtures/fake-backend";
+import { chooseSelect } from "../fixtures/select";
 
 const VIDEO = "C:\\videos\\Replay.mp4";
 
@@ -123,6 +124,23 @@ test("header words turn a stage on and off, and a change to an off stage turns i
     const last = (await plans(page)).at(-1)?.["motionade"] as { pre_blend?: { enabled: boolean; frames: number } } | undefined;
     return last?.pre_blend;
   }).toEqual({ enabled: true, fps: 900, frames: 5, weighting: "gaussian" });
+});
+
+test("Pre-blend and Frame blending offer the same weightings", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  const names = ["Equal", "Vegas", "Gaussian", "Gaussian, newest", "Gaussian, oldest", "Triangular", "Ascending", "Descending"];
+  await expect(page.locator("#m-pre-weighting option")).toHaveText(names);
+  await expect(page.locator("#m-blend-weighting option")).toHaveText(names);
+
+  await page.locator("#m-preblend-act").click();
+  await chooseSelect(page, page.locator(".export-setting-line:has(#m-pre-weighting) button:not(.m-term)"), "gaussian_oldest");
+  await page.locator("#m-blend-panel > summary .m-stage-name").click();
+  await chooseSelect(page, page.locator(".export-setting-line:has(#m-blend-weighting) button:not(.m-term)"), "gaussian_newest");
+  await expect.poll(async () => {
+    const last = (await plans(page)).at(-1)?.["motionade"] as { pre_blend: { weighting: string }; blend: { weighting: string } } | undefined;
+    return [last?.pre_blend.weighting, last?.blend.weighting];
+  }).toEqual(["gaussian_oldest", "gaussian_newest"]);
 });
 
 test("GPU search follows Speed until it is set, and needs the graphics card", async ({ page }) => {

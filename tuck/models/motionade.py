@@ -19,13 +19,14 @@ TUNINGS = ("weak", "smooth", "film", "animation")
 # SVP's own algorithm numbers
 ALGORITHMS = (1, 2, 11, 13, 21, 23)
 BLOCK_SIZES = (8, 16, 32)
-# blur's weightings, which Pre-blend and Frame blending both offer
+# the weightings Pre-blend and Frame blending both offer. Gaussian is centered (blur's
+# gaussian_sym); the newest and oldest ones are blur's gaussian and gaussian_reverse
 WEIGHTINGS = (
     "equal",
     "vegas",
     "gaussian",
-    "gaussian_reversed",
-    "gaussian_symmetric",
+    "gaussian_newest",
+    "gaussian_oldest",
     "triangular",
     "ascending",
     "descending",

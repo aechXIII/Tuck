@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import replace
@@ -10,6 +11,7 @@ import pytest
 
 from tuck.models import EncodePlan, PlanRequest, Profile, Segment, VideoInfo
 from tuck.models.motionade import (
+    WEIGHTINGS,
     Blend,
     Interpolation,
     MotionadeSettings,
@@ -375,3 +377,53 @@ def test_a_real_compare_piece_is_a_playable_video_of_the_export(tmp_path):
     assert out.fps == pytest.approx(60) and out.duration == pytest.approx(3, abs=0.05)
     assert encoded.path.stat().st_size < piece.path.stat().st_size
     previews.cancel()
+
+
+@pytest.mark.parametrize("weighting", WEIGHTINGS)
+def test_both_blends_take_every_weighting(weighting):
+    settings = MotionadeSettings(
+        pre_blend=PreBlend(enabled=True, fps=600, frames=9, weighting=weighting),
+        blend=Blend(weighting=weighting),
+    )
+    chain = motionade_chain(settings, _info())
+    assert chain.blend_curve == weighting
+    assert sum(chain.final_weights) == pytest.approx(1)
+
+
+def test_the_newest_and_oldest_gaussians_lean_to_opposite_ends():
+    def weights(weighting: str) -> tuple[float, ...]:
+        return motionade_chain(
+            MotionadeSettings(blend=Blend(weighting=weighting)), _info()
+        ).final_weights
+
+    newest, oldest, centered = (
+        weights("gaussian_newest"),
+        weights("gaussian_oldest"),
+        weights("gaussian"),
+    )
+    # rising toward the newest frame; the window's last frame counts only its half inside it
+    assert list(newest[:-1]) == sorted(newest[:-1])
+    assert newest == pytest.approx(oldest[::-1])
+    # the centered one peaks in the middle, as it always has
+    assert max(centered) == centered[len(centered) // 2]
+
+
+def test_pre_blend_weights_follow_blurs_formulas():
+    from tuck.motionade.worker import blend_weights
+
+    def check(curve: str, expected: list[float]) -> None:
+        total = sum(expected)
+        assert list(blend_weights(len(expected), curve)) == pytest.approx(
+            [v / total for v in expected]
+        )
+
+    check("ascending", [1, 2, 3, 4, 5])
+    check("descending", [5, 4, 3, 2, 1])
+    check("triangular", [1, 2, 3, 2, 1])
+    # an odd Vegas window is all ones, the same as Equal
+    check("vegas", [1, 1, 1, 1, 1])
+    newest = [math.exp(-0.5 * (x - 2) ** 2) for x in (0, 0.5, 1, 1.5, 2)]
+    check("gaussian_newest", newest)
+    check("gaussian_oldest", newest[::-1])
+    with pytest.raises(ValueError, match="unknown pre-blend weighting"):
+        blend_weights(5, "pyramid")

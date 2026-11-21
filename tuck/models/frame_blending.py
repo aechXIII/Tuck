@@ -36,6 +36,8 @@ class FrameBlending:
             "equal",
             "vegas",
             "gaussian",
+            "gaussian_newest",
+            "gaussian_oldest",
             "triangular",
             "ascending",
             "descending",
@@ -126,6 +128,12 @@ def interval_weight(
                 * math.sqrt(math.pi / 2)
                 * math.erf((x - 0.5) / (settings.sigma * math.sqrt(2)))
             )
+        if settings.curve in ("gaussian_newest", "gaussian_oldest"):
+            # blur draws these over half the range its centered one uses, so the same
+            # deviation is twice as wide, and the peak sits on the newest or oldest end
+            width = 2 * settings.sigma
+            peak = 1.0 if settings.curve == "gaussian_newest" else 0.0
+            return width * math.sqrt(math.pi / 2) * math.erf((x - peak) / (width * math.sqrt(2)))
         if settings.curve == "triangular":
             peak = settings.peak
             return x * x / (2 * peak) if x <= peak else (0.5 - (1 - x) ** 2 / (2 * (1 - peak)))

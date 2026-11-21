@@ -33,6 +33,9 @@ export function weightPreview(settings: FrameBlendingSettings, source = 0, outpu
         Math.min((i + 1) / bins, (j + 1) / weights.length) - Math.max(i / bins, j / weights.length)), 0) * bins;
     }
     if (settings.curve === "gaussian") return Math.exp(-.5 * ((x - .5) / settings.sigma) ** 2);
+    // the newest and oldest Gaussians peak at an end and are twice as wide, as blur draws them
+    if (settings.curve === "gaussian_newest") return Math.exp(-.5 * ((x - 1) / (2 * settings.sigma)) ** 2);
+    if (settings.curve === "gaussian_oldest") return Math.exp(-.5 * (x / (2 * settings.sigma)) ** 2);
     if (settings.curve === "triangular") return x < settings.peak ? x / settings.peak : (1 - x) / (1 - settings.peak);
     if (settings.curve === "ascending") return x ** settings.power;
     if (settings.curve === "descending") return (1 - x) ** settings.power;

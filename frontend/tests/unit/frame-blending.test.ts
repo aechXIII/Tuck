@@ -15,6 +15,10 @@ test("weight preview shows the selected curve and custom weights", () => {
   assert.deepEqual(weightPreview({...previewSettings,curve:"descending"}), [...rising].reverse());
   const bell = weightPreview({...previewSettings,curve:"gaussian"});
   assert.ok(bell[15]! > bell[0]!);
+  const newest = weightPreview({...previewSettings,curve:"gaussian_newest"});
+  assert.equal(newest[31], 1);
+  assert.ok(newest[0]! < newest[31]!);
+  assert.deepEqual(weightPreview({...previewSettings,curve:"gaussian_oldest"}), [...newest].reverse());
   const custom = weightPreview({...previewSettings,custom_weights:[0,1]});
   assert.deepEqual(custom.slice(0,16), Array(16).fill(0));
   assert.deepEqual(custom.slice(16), Array(16).fill(1));

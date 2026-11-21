@@ -64,7 +64,7 @@ const HELP: Readonly<Record<string, readonly [string, string, string?]>> = {
   smooth: ["Smooth", "SVP's settings for making the new frames. Tuck sets the frame rate from Interpolated fps."],
   "pre-fps": ["Blend to (fps)", "Pre-blend first mixes the made frames down to this rate, then Frame blending finishes the job."],
   "pre-frames": ["Frames per blend", "How many made frames go into each pre-blended frame. More frames give a softer blur.", "An odd number up to 31."],
-  "pre-curve": ["Weighting", "How much each frame counts in a pre-blend: all the same, or more toward the middle."],
+  "pre-curve": ["Weighting", "How much each frame counts in a pre-blend: all the same, more toward the middle, or more toward one end."],
   "blend-rate": ["Output frame rate", "The frame rate of the file you export."],
   "blend-amount": ["Blur amount", "How long each frame's blur lasts, as a share of the time between frames. 1 blends everything in between, 0.5 half of it."],
   "blend-curve": ["Weighting", "How much each frame counts in the blur: all the same, more toward the middle, or more toward one end."],

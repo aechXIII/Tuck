@@ -18,9 +18,6 @@ from .timing import cfr_weights
 # the engine's limits: an odd pre-blend window of at most 31 frames, and at most 64 final weights
 MOST_PRE_BLEND_FRAMES = 31
 MOST_FINAL_WEIGHTS = 64
-# the weightings each stage can use in this build
-PRE_BLEND_WEIGHTINGS = ("equal", "gaussian")
-BLEND_WEIGHTINGS = ("equal", "vegas", "gaussian", "triangular", "ascending", "descending")
 
 
 @dataclass(frozen=True)
@@ -135,8 +132,6 @@ def motionade_chain(settings: MotionadeSettings, info: VideoInfo) -> Chain:
             )
         if pre_blend.frames % 2 == 0 or pre_blend.frames > MOST_PRE_BLEND_FRAMES:
             raise ValueError("Frames per blend must be an odd number from 1 to 31.")
-        if pre_blend.weighting not in PRE_BLEND_WEIGHTINGS:
-            raise ValueError("Pre-blend's weighting must be Equal or Gaussian.")
     else:
         blended = made
     # a rate that doesn't divide evenly spaces the engine's windows unevenly, like blur does
@@ -147,8 +142,6 @@ def motionade_chain(settings: MotionadeSettings, info: VideoInfo) -> Chain:
             f"({_label(out)} fps)."
         )
     if blend.enabled:
-        if blend.weighting not in BLEND_WEIGHTINGS:
-            raise ValueError("This weighting isn't available in Frame blending yet.")
         if blend.gamma != 1:
             raise ValueError("Gamma other than 1 isn't available in Frame blending yet.")
         if len(blend.custom_weights) > MOST_FINAL_WEIGHTS:
