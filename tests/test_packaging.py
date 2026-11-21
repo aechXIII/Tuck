@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import stat
 import subprocess
 import sys
 import time
@@ -115,6 +116,20 @@ def test_motionade_engine_is_staged_beside_the_sidecar_and_accepted_by_tuck(tmp_
     held = tmp_path / "held"
     motionade_engine.stage_engine("linux", app, _engine_build(tmp_path / "l", "linux").parent, held)
     assert (held / "libopen_svpflow.so").is_file()
+
+
+def test_an_earlier_engine_source_clone_is_removed_even_when_read_only(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(_REPO / "scripts"))
+    import motionade_engine
+
+    clone = tmp_path / "source"
+    pack = clone / ".git" / "objects" / "pack" / "pack-1.idx"
+    pack.parent.mkdir(parents=True)
+    pack.write_bytes(b"index")
+    # git leaves its pack files like this
+    pack.chmod(stat.S_IREAD)
+    motionade_engine.remove_clone(clone)
+    assert not clone.exists()
 
 
 def test_an_engine_build_that_does_not_match_is_refused(tmp_path, monkeypatch):

@@ -62,6 +62,7 @@ from .models.encoding_policy import (
 )
 from .models.frame_blending import FrameBlending
 from .models.gif import GifSettings
+from .motionade.chain import motionade_chain
 from .output_paths import export_directory, resolve_output_collision
 from .planner_options import resolve_plan_options
 
@@ -120,6 +121,11 @@ def plan(
     motionade_fps = 0.0
     if motionade is not None:
         check_motionade_source(info, workflow)
+        # the rates and weights for this recording, so a refusal reaches the card, not the export
+        try:
+            motionade_chain(motionade, info)
+        except ValueError as exc:
+            raise PlanValidationError("motionade", str(exc)) from exc
         # Frame blending sets the file's rate, or it keeps the recording's
         rate = motionade.blend.rate
         motionade_fps = rate.fps if rate is not None else info.decision_fps

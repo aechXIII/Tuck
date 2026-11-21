@@ -132,7 +132,12 @@ def test_the_chain_follows_the_stages_and_says_what_to_change():
 
     for settings, message in [
         (MotionadeSettings(interpolation=Interpolation(fps=50)), "at least the recording"),
-        (MotionadeSettings(blend=Blend(rate=OutputRate(60000, 1001))), "whole multiple"),
+        (
+            MotionadeSettings(
+                interpolation=Interpolation(fps=300), blend=Blend(rate=OutputRate(480))
+            ),
+            "at least the output frame rate",
+        ),
         (MotionadeSettings(pre_blend=PreBlend(enabled=True, fps=600, frames=4)), "odd number"),
         (MotionadeSettings(blend=Blend(gamma=2.2)), "Gamma"),
         (
@@ -156,17 +161,23 @@ def test_a_multiple_follows_each_recordings_frame_rate():
     assert motionade_chain(times_20, _info()).interpolation_rate == 1200
     chain = motionade_chain(times_20, _info(fps=240))
     assert (chain.interpolation_rate, chain.output_rate) == (4800, 240)
-    # 59.94 stays exact, so 20x is a whole multiple of the recording where 1200 isn't
+    # 59.94 stays exact, so 20x makes exactly 20 frames for each recorded one
     chain = motionade_chain(times_20, _info(fps=60000 / 1001))
     assert chain.interpolation_rate == Fraction(1200000, 1001)
-    with pytest.raises(ValueError, match="whole multiple"):
-        motionade_chain(MotionadeSettings(), _info(fps=60000 / 1001))
 
     half = MotionadeSettings(interpolation=Interpolation(multiple=2.5))
-    with pytest.raises(ValueError, match=r"Interpolated fps \(150\) must be a whole multiple"):
-        motionade_chain(half, _info())
+    assert motionade_chain(half, _info()).interpolation_rate == 150
     with pytest.raises(ValueError, match=r"40x of the recording's 240 fps is 9600 fps"):
         motionade_chain(MotionadeSettings(interpolation=Interpolation(multiple=40)), _info(fps=240))
+
+
+@pytest.mark.parametrize("fps", [60000 / 1001, 30000 / 1001, 90, 144, 165, 180, 360])
+def test_the_default_works_at_rates_1200_doesnt_divide(fps):
+    # the engine spaces its windows unevenly there, as blur does
+    chain = motionade_chain(MotionadeSettings(), _info(fps=fps))
+    assert chain.interpolation_rate == 1200
+    assert (chain.interpolation_rate / chain.output_rate).denominator != 1
+    assert sum(chain.final_weights) == pytest.approx(1)
 
 
 def test_a_multiple_is_saved_only_when_set():

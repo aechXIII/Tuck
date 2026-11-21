@@ -171,7 +171,7 @@ test("Interpolated fps takes a multiple, and its error waits until the field is 
     }, { count: pending.length, reply });
   };
   const fine = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
-  const WRONG = "Interpolated fps (1000) must be a whole multiple of the output frame rate (240 fps).";
+  const WRONG = "Interpolated fps must be at least the recording's 240 fps. Raise Interpolated fps.";
   await chooseMotionade(page);
   await answer(fine);
   await page.locator("#m-interp-panel > summary .m-stage-name").click();
@@ -187,11 +187,11 @@ test("Interpolated fps takes a multiple, and its error waits until the field is 
   await answer(fine);
 
   // the reply to a value still being typed waits for Enter
-  await field.fill("1000");
-  await expect(equals).toHaveText("4.17x");
+  await field.fill("100");
+  await expect(equals).toHaveText("0.42x");
   await expect.poll(async () => (await plans(page)).length).toBeGreaterThan(answered);
   await answer({ ok: false, error: WRONG, details: { field: "motionade" } });
-  await expect(page.locator("#m-rate-made")).toHaveText("1000 fps");
+  await expect(page.locator("#m-rate-made")).toHaveText("100 fps");
   await expect(error).toBeHidden();
   await field.press("Enter");
   await expect(error).toHaveText(WRONG);

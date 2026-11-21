@@ -254,6 +254,14 @@ def test_motionade_refuses_what_it_cant_take_with_a_reason(tmp_path, info, messa
     assert refused.value.field == "motionade"
 
 
+def test_motionade_refuses_rates_it_cant_make_before_the_export(tmp_path):
+    # 40x of a 240 fps recording is more than the engine makes, which the chain says
+    too_many = MotionadeSettings(interpolation=Interpolation(multiple=40))
+    with pytest.raises(PlanValidationError, match="Lower the multiple") as refused:
+        _plan(tmp_path, _info(fps=240), too_many)
+    assert refused.value.field == "motionade"
+
+
 def test_the_bridge_reads_motionade_and_checks_the_mask_picture(tmp_path):
     from tuck.bridge_validation import parse_plan_request
 

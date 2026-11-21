@@ -139,10 +139,11 @@ def motionade_chain(settings: MotionadeSettings, info: VideoInfo) -> Chain:
             raise ValueError("Pre-blend's weighting must be Equal or Gaussian.")
     else:
         blended = made
-    if (blended / out).denominator != 1:
+    # a rate that doesn't divide evenly spaces the engine's windows unevenly, like blur does
+    if blended < out:
         source = "Pre-blend's fps" if pre_blend.enabled else "Interpolated fps"
         raise ValueError(
-            f"{source} ({_label(blended)}) must be a whole multiple of the output frame rate "
+            f"{source} ({_label(blended)}) must be at least the output frame rate "
             f"({_label(out)} fps)."
         )
     if blend.enabled:

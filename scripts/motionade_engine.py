@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -58,10 +59,18 @@ def _git(*args: str, cwd: Path) -> str:
     return result.stdout.strip()
 
 
+def remove_clone(folder: Path) -> None:
+    # git keeps its objects read-only, and Windows won't delete a read-only file
+    for item in folder.rglob("*"):
+        if item.is_file():
+            item.chmod(stat.S_IREAD | stat.S_IWRITE)
+    shutil.rmtree(folder)
+
+
 def fetch_source(lock: dict, work: Path, local: Path | None) -> Path:
     source = work / "source"
     if source.exists():
-        shutil.rmtree(source)
+        remove_clone(source)
     source.mkdir(parents=True)
     _git("init", "-q", cwd=source)
     remote = str(local.resolve()) if local is not None else lock["repository"]
