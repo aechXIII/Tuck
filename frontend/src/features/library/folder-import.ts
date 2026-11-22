@@ -1,6 +1,6 @@
 import type { ConfirmIntent } from "../editor/toast.ts";
 import type { BackendResult, FolderVideos } from "../../backend/types.ts";
-import { routeDroppedPaths, skippedDropMessage } from "../editor/drop-routing.ts";
+import { isSettingsPath, routeDroppedPaths, skippedDropMessage } from "../editor/drop-routing.ts";
 
 // the shell's only failure here is its worker stopping, which has no reason worth showing
 export const FOLDER_READ_ERROR = "Couldn’t read the folder. Try again.";
@@ -15,6 +15,8 @@ export interface ImportDeps {
   addAudio(paths: readonly string[]): void;
   confirm(message: string, accept: () => void, intent: ConfirmIntent): void;
   toast(message: string, kind?: string): void;
+  /** imports a smoothie recipe or blur config into Motionade; absent while Motionade can't be used */
+  importSettings?: (path: string) => void;
 }
 
 function folderName(path: string): string {
@@ -53,10 +55,19 @@ export function addFolderVideos(found: FolderVideos, deps: ImportDeps): void {
 
 /**
  * Dropped and pasted paths go to the same places: audio to the audio panel, videos to the
- * Library, folders' videos to the Library too, and anything else is left out with a word about it.
+ * Library, folders' videos to the Library too, a settings file to Motionade's import, and
+ * anything else is left out with a word about it.
  */
 export async function importPaths(paths: readonly string[], deps: ImportDeps): Promise<void> {
-  const { videoPaths, audioPaths, skippedPaths } = routeDroppedPaths(paths);
+  const routed = routeDroppedPaths(paths);
+  const { videoPaths, audioPaths } = routed;
+  let { skippedPaths } = routed;
+  // one card takes one import, so a second settings file is left out like any other file
+  const settingsPath = deps.importSettings ? skippedPaths.find(isSettingsPath) : undefined;
+  if (settingsPath !== undefined) {
+    skippedPaths = skippedPaths.filter((path) => path !== settingsPath);
+    deps.importSettings?.(settingsPath);
+  }
   if (videoPaths.length) deps.addVideos(videoPaths);
   if (audioPaths.length) deps.addAudio(audioPaths);
   let leftOut = skippedPaths;

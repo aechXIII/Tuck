@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isAudioPath, routeDroppedPaths, skippedDropMessage } from "../../src/features/editor/drop-routing.ts";
+import { isAudioPath, isSettingsDrop, isSettingsPath, routeDroppedPaths, skippedDropMessage } from "../../src/features/editor/drop-routing.ts";
 
 test("audio extensions are recognized regardless of case", () => {
   assert.equal(isAudioPath("/music/Sushi Dip.mp3"), true);
@@ -47,4 +47,17 @@ test("a drop leaves out what is neither video nor audio, as pasting does, and sa
   assert.equal(skippedDropMessage([]), null);
   assert.equal(skippedDropMessage(["C:\\notes\\plan.txt"]), "Skipped plan.txt, which isn’t a video or audio file.");
   assert.equal(skippedDropMessage(routed.skippedPaths), "Skipped 4 files that aren’t videos or audio.");
+});
+
+test("smoothie recipes and blur configs are settings files by their names", () => {
+  assert.equal(isSettingsPath("H:\\smoothie-rs\\recipes\\cs.INI"), true);
+  assert.equal(isSettingsPath("/home/me/.config/blur/.blur-config.cfg"), true);
+  assert.equal(isSettingsPath("/a/notes.txt"), false);
+  assert.equal(isSettingsPath("/a/ini"), false);
+});
+
+test("the overlay offers an import only when every dragged file is a settings file", () => {
+  assert.equal(isSettingsDrop(["/a/recipe.ini", "/a/.blur-config.cfg"]), true);
+  assert.equal(isSettingsDrop(["/a/recipe.ini", "/a/clip.mp4"]), false);
+  assert.equal(isSettingsDrop([]), false);
 });

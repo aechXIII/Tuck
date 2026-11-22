@@ -25,6 +25,7 @@ import * as ClipDetails from "../library/clip-details.ts";
 import { createLibrary, type LibraryApi } from "../library/library.ts";
 import { installAddMenu } from "../library/add-menu.ts";
 import { addFolderVideos, FOLDER_READ_ERROR, importPaths, type ImportDeps } from "../library/folder-import.ts";
+import { isSettingsDrop } from "./drop-routing.ts";
 import { installRowMenu } from "../library/row-menu.ts";
 import { installHoverPreview } from "../library/hover-preview.ts";
 import { fileBusyReason, installFileActions, renameBusyReason, type FileActionsApi, type TrashPlatform } from "../library/file-actions.ts";
@@ -1066,7 +1067,10 @@ export function installEditorRuntime(
 
   // dropped and pasted files go to the same places (the clipboard is filtered already)
   function importFiles(paths: readonly string[]): void {
-    void importPaths(paths, importDeps);
+    const deps: ImportDeps = encoding.canImportSettings()
+      ? { ...importDeps, importSettings: (path) => void encoding.importSettingsFile(path) }
+      : importDeps;
+    void importPaths(paths, deps);
   }
 
   async function addFolder(): Promise<void> {
@@ -1233,10 +1237,18 @@ export function installEditorRuntime(
     const isFileDrag = (event: DragEvent): boolean =>
       Array.from(event.dataTransfer?.types ?? []).includes("Files");
     const overlay = byId("drag-overlay");
+    const overlayTitle = overlay?.querySelector("h2");
     const dropZone = byId("drop-z");
     // armed enables the fade-out; see #drag-overlay.armed. Tuck's own drag out offers nothing to add
     const showOverlay = (): void => {
       if (!queue?.isDraggingOut()) overlay?.classList.add("show", "armed");
+    };
+    // the shell names the dragged files as they come in, so the words say what letting go does
+    const nameDrop = (paths: readonly string[]): void => {
+      if (!overlayTitle) return;
+      overlayTitle.textContent = isSettingsDrop(paths) && encoding.canImportSettings()
+        ? "Drop to import settings"
+        : "Drop videos or audio anywhere";
     };
     windowRef.document.body.addEventListener("dragenter", (event) => {
       if (!isFileDrag(event)) return;
@@ -1280,7 +1292,10 @@ export function installEditorRuntime(
           const { getCurrentWebview } = await import("@tauri-apps/api/webview");
           await getCurrentWebview().onDragDropEvent((event) => {
             const payload = event.payload;
-            if (payload.type === "enter" || payload.type === "over") {
+            if (payload.type === "enter") {
+              nameDrop(payload.paths);
+              showOverlay();
+            } else if (payload.type === "over") {
               showOverlay();
             } else if (payload.type === "leave") {
               overlay?.classList.remove("show");

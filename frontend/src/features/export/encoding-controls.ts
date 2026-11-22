@@ -170,6 +170,8 @@ export interface EncodingControlsApi {
   saveProfileChanges: () => Promise<void>;
   saveProfileAs: () => Promise<void>;
   importSettings: () => Promise<void>;
+  importSettingsFile: (path: string) => Promise<void>;
+  canImportSettings: () => boolean;
   onSize: (value: string) => void;
   onBadgeSize: (value: string) => void;
   chooseGoal: (goal: string) => void;
@@ -2182,7 +2184,19 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     closeProfileMenu(false);
     const picked = await client().pickImportFile("motionade");
     if (!picked.ok || !picked.value.path) return;
-    const result = await client().importMotionadeSettings(picked.value.path);
+    await importSettingsFile(picked.value.path);
+  }
+
+  // a task hidden in Settings, or a build without Motionade, takes no settings from a drop
+  function canImportSettings(): boolean {
+    const tab = el("wf-m");
+    return !tab.hidden && !tab.classList.contains("user-hidden");
+  }
+
+  // a recipe dropped on any task opens Motionade, so the card shows what came of it
+  async function importSettingsFile(path: string): Promise<void> {
+    setWf(3);
+    const result = await client().importMotionadeSettings(path);
     if (!result.ok) {
       importError = result.error.message;
       renderProfileCard();
@@ -2781,6 +2795,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     saveProfileChanges,
     saveProfileAs,
     importSettings,
+    importSettingsFile,
+    canImportSettings,
     onSize,
     onBadgeSize,
     chooseGoal,

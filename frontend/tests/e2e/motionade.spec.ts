@@ -607,3 +607,71 @@ test("a file that isn't smoothie's or blur's says so in the card", async ({ page
   await expect(page.locator("#prof-import-save")).toBeHidden();
   await expect(page.locator("#prof-sub")).not.toContainText("From smoothie");
 });
+
+// a shell that hands the page its drag events, the way Tauri does while files are over the window
+async function fakeDragShell(page: Page): Promise<(event: string, payload: unknown) => Promise<void>> {
+  await page.addInitScript(() => {
+    const callbacks = new Map<number, (event: unknown) => void>();
+    const listeners: Record<string, number[]> = {};
+    let next = 1;
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      transformCallback: (callback: (event: unknown) => void) => {
+        const id = next++;
+        callbacks.set(id, callback);
+        return id;
+      },
+      invoke: async (command: string, args: { event?: string; handler?: number }) => {
+        if (command === "platform_capabilities") {
+          return {
+            platform: "windows", architecture: "x86_64", customTitleBar: true, sendToIntegration: true, publicCli: true,
+            automaticUpdater: true, hardwareAcceleration: true, fileDragOut: true, packaged: false, nativePreview: "off",
+          };
+        }
+        if (command === "plugin:event|listen" && args.event && args.handler) (listeners[args.event] ??= []).push(args.handler);
+        return 1;
+      },
+    });
+    Reflect.set(window, "shellDragEvent", (event: string, payload: unknown) => {
+      for (const id of listeners[event] ?? []) callbacks.get(id)?.({ event, id: 1, payload });
+    });
+  });
+  return async (event, payload) => {
+    await page.evaluate(([name, data]) => (Reflect.get(window, "shellDragEvent") as (event: string, payload: unknown) => void)(name, data), [event, payload] as const);
+  };
+}
+
+test("a recipe dropped on Tuck opens Motionade and imports it", async ({ page }) => {
+  const shell = await fakeDragShell(page);
+  await openForImport(page, {
+    ok: true,
+    source: "smoothie",
+    file: "cs_premiere.ini",
+    settings: {
+      interpolation: { enabled: true, fps: 1200, speed: "medium", tuning: "smooth", gpu: true, half_size: false, gpu_search: false, algorithm: 13 },
+      blend: { enabled: true, amount: 1.05, weighting: "vegas", gamma: 1, custom_weights: [0.025, 0.05, 0.05, 0.025], rate: { num: 60, den: 1 } },
+      deduplication: { enabled: false, mode: "auto", threshold: 0.001, range: 2 },
+    },
+    changes: [],
+  });
+  const recipe = "H:\\smoothie-rs\\recipes\\cs_premiere.ini";
+  const position = { x: 400, y: 300 };
+  const title = page.locator("#drag-overlay h2");
+
+  // the overlay says what letting go does, from the names the shell gives as the drag comes in
+  await shell("tauri://drag-enter", { paths: [recipe], position });
+  await expect(page.locator("#drag-overlay")).toHaveClass(/\bshow\b/);
+  await expect(title).toHaveText("Drop to import settings");
+  await shell("tauri://drag-drop", { paths: [recipe], position });
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("cs_premiere.ini");
+  await expect(page.locator("#prof-sub")).toHaveText("From smoothie");
+  expect(await callsOf(page, "importMotionadeSettings")).toEqual([[recipe]]);
+  // the recipe isn't a video, and nothing says it was skipped
+  await expect(page.locator("#clips .clip")).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  await shell("tauri://drag-enter", { paths: [recipe, "C:\\videos\\Lobby.mp4"], position });
+  await expect(title).toHaveText("Drop videos or audio anywhere");
+  await shell("tauri://drag-leave", {});
+});

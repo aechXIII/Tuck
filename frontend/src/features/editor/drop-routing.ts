@@ -53,6 +53,20 @@ export function isAudioPath(path: string): boolean {
   return AUDIO_DROP_EXTENSIONS.has(extension(path));
 }
 
+/**
+ * A smoothie recipe or a blur config, as far as a name can tell: a recipe is a plain `.ini`, so
+ * the import reads the contents and refuses any other file with its own words.
+ */
+export function isSettingsPath(path: string): boolean {
+  const ext = extension(path);
+  return ext === ".ini" || ext === ".cfg";
+}
+
+/** Whether every dragged file is a settings file, so the drop overlay can say it imports them. */
+export function isSettingsDrop(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(isSettingsPath);
+}
+
 export interface RoutedDropPaths {
   readonly videoPaths: string[];
   readonly audioPaths: string[];

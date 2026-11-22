@@ -89,3 +89,22 @@ test("a folder the shell can't read is reported and nothing else is said", async
   assert.deepEqual(run.added, []);
   assert.deepEqual(run.toasts, [{ message: "Couldn’t read the folder. Try again.", kind: "err" }]);
 });
+
+test("a dropped settings file goes to Motionade's import and the rest as usual", async () => {
+  const run = recorder();
+  const imported: string[] = [];
+  await importPaths(["C:\\clip.mp4", "C:\\recipes\\cs.ini", "C:\\recipes\\aim.ini"], {
+    ...run.deps,
+    importSettings: (path) => imported.push(path),
+  });
+  assert.deepEqual(imported, ["C:\\recipes\\cs.ini"]);
+  assert.deepEqual(run.added, [["C:\\clip.mp4"]]);
+  // the card takes one import, so a second recipe is left out with a word about it
+  assert.deepEqual(run.toasts, [{ message: "Skipped aim.ini, which isn’t a video or audio file." }]);
+});
+
+test("without Motionade a settings file is left out like any other file", async () => {
+  const run = recorder();
+  await importPaths(["C:\\recipes\\cs.ini"], run.deps);
+  assert.deepEqual(run.toasts, [{ message: "Skipped cs.ini, which isn’t a video or audio file." }]);
+});
