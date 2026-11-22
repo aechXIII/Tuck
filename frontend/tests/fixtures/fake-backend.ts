@@ -236,6 +236,9 @@ export async function installFakeBackend(
         duplicateProfile: (profileId: string) => respond("duplicateProfile", [profileId]),
         importProfilesFromFile: (path: string) => respond("importProfilesFromFile", [path]),
         importMotionadeSettings: (path: string) => respond("importMotionadeSettings", [path]),
+        findMotionadeSettings: () => respond("findMotionadeSettings", []),
+        addMotionadeProfiles: (items: unknown, baseProfileId: string) =>
+          respond("addMotionadeProfiles", [items, baseProfileId]),
         exportProfileToFile: (path: string, profileId: string) =>
           respond("exportProfileToFile", [path, profileId]),
         exportSettingsToFile: (path: string) => respond("exportSettingsToFile", [path]),

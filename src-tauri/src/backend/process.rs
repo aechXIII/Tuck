@@ -853,6 +853,8 @@ impl BackendCommand {
             | Self::DuplicateProfile { .. }
             | Self::ImportProfilesFromFile { .. }
             | Self::ImportMotionadeSettings { .. }
+            | Self::FindMotionadeSettings
+            | Self::AddMotionadeProfiles { .. }
             | Self::ExportProfileToFile { .. }
             | Self::InstallGenericSendto { .. }
             | Self::RemoveGenericSendto { .. }

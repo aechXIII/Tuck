@@ -514,6 +514,22 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  findMotionadeSettings() {
+    return this.#record(
+      "findMotionadeSettings",
+      [],
+      this.#responses.findMotionadeSettings ?? success({ found: [] }),
+    );
+  }
+
+  addMotionadeProfiles(items: readonly { path: string; name: string }[], baseProfileId: string) {
+    return this.#record(
+      "addMotionadeProfiles",
+      [items, baseProfileId],
+      this.#responses.addMotionadeProfiles ?? notConfigured("No profiles to add in the test backend"),
+    );
+  }
+
   exportProfileToFile(path: string, profileId: string) {
     return this.#record(
       "exportProfileToFile",

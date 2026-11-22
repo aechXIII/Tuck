@@ -151,6 +151,27 @@ export interface MotionadeImport {
   changes: string[];
 }
 
+/** a smoothie recipe or blur config Find smoothie and blur settings… came across */
+export interface FoundSettings {
+  tool: "smoothie" | "blur";
+  /** the shortcut's name, or the file's */
+  name: string;
+  where: string;
+  file: string;
+  path: string;
+  changes: string[];
+  /** a Motionade profile has this name already */
+  imported: boolean;
+}
+
+export interface FoundSettingsList {
+  found: FoundSettings[];
+}
+
+export interface AddedProfiles {
+  profile_ids: string[];
+}
+
 export interface PathSelection extends JsonObject {
   readonly path: string;
 }
@@ -312,6 +333,10 @@ export interface DomainBackendClient {
   duplicateProfile(profileId: string): Promise<BackendResult<JsonObject>>;
   importProfilesFromFile(path: string): Promise<BackendResult<JsonObject>>;
   importMotionadeSettings(path: string): Promise<BackendResult<MotionadeImport>>;
+  /** looks on this computer only when asked: smoothie's shortcuts and folder, and blur's settings */
+  findMotionadeSettings(): Promise<BackendResult<FoundSettingsList>>;
+  /** Motionade profiles from found files, with the export settings of the profile in use */
+  addMotionadeProfiles(items: readonly { path: string; name: string }[], baseProfileId: string): Promise<BackendResult<AddedProfiles>>;
   exportSettingsToFile(path: string): Promise<BackendResult<EmptyPayload>>;
   importSettingsFromFile(path: string): Promise<BackendResult<SettingsImport>>;
   resetSettings(): Promise<BackendResult<EmptyPayload>>;

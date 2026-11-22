@@ -373,6 +373,23 @@
   outline: 2px solid var(--accent-light);
   outline-offset: -2px;
 }
+.profile-menu-cmd:disabled {
+  background: transparent;
+  color: var(--disabled-text);
+  cursor: default;
+}
+/* the command that acts on the checked rows reads as the menu's main one once it can */
+.profile-menu-go:not(:disabled) {
+  color: var(--text);
+  font-weight: 600;
+}
+/* settings already imported stay listed, so it's clear they were found */
+.profile-option[aria-disabled="true"] {
+  cursor: default;
+}
+.profile-option[aria-disabled="true"] .profile-option-name {
+  color: var(--disabled-text);
+}
 /* the target extends the profile card in Compress; Upscale uses just the header */
 #sz-grp {
   margin: 0 12px;

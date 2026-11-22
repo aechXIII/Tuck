@@ -5,7 +5,7 @@ import { installCutControls } from "./cut-controls.ts";
 import { createCutState } from "./cut-state.ts";
 import type { CutPlanPreview } from "../../backend/cutting-types.ts";
 import { isJsonObject } from "../../backend/tauri.ts";
-import type { BackendClient, PlanRequest } from "../../backend/types.ts";
+import type { BackendClient, FoundSettings, PlanRequest } from "../../backend/types.ts";
 import type { LutSettingsJSON } from "../../backend/types.ts";
 import { isProbeReady, probeSummary } from "../../state/probe.ts";
 import * as InspectorUi from "../panels/inspector-ui.ts";
@@ -2299,7 +2299,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   let profilePointerY = NaN;
   function setProfileActive(row: HTMLElement | null, byPointer: boolean): void {
     profilePointerActive = byPointer && row !== null;
-    profileActiveId = row?.dataset.profileId ?? "";
+    profileActiveId = row?.dataset.profileId ?? row?.dataset.found ?? "";
     for (const item of profileOptionRows()) item.toggleAttribute("data-active", item === row);
     if (row) profileSearch.setAttribute("aria-activedescendant", row.id);
     else profileSearch.removeAttribute("aria-activedescendant");
@@ -2336,6 +2336,15 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function renderProfileMenu(): void {
+    paintMenuFoot();
+    const options = el("prof-options");
+    if (profileView === "found") options.setAttribute("aria-multiselectable", "true");
+    else options.removeAttribute("aria-multiselectable");
+    options.setAttribute("aria-label", profileView === "found" ? "Found settings" : "Profiles");
+    if (profileView === "found") {
+      renderFoundMenu();
+      return;
+    }
     const query = profileSearch.value.trim();
     const current = select("prof-sel").value;
     const changed = isProfileChanged();
@@ -2423,6 +2432,183 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     if (!profileOptionRows().some((row) => row.hasAttribute("data-active"))) setProfileActive(null, false);
   }
 
+  // Find smoothie and blur settings… turns the menu into a list of what it found, grouped by tool
+  let profileView: "profiles" | "found" = "profiles";
+  // null while Tuck is still looking
+  let foundSettings: FoundSettings[] | null = null;
+  let foundError = "";
+  const foundPicked = new Set<string>();
+  let findRun = 0;
+  const foundKey = (item: FoundSettings): string => `${item.path}\n${item.name}`;
+
+  function foundNote(item: FoundSettings): string {
+    if (item.imported) return `Imported · ${item.file}`;
+    const count = item.changes.length;
+    const changes = count === 1 ? " · 1 setting changes" : count ? ` · ${count} settings change` : "";
+    return `${item.where} · ${item.file}${changes}`;
+  }
+
+  function renderFoundMenu(): void {
+    const query = profileSearch.value.trim();
+    const groups: HTMLElement[] = [];
+    let index = 0;
+    for (const tool of ["smoothie", "blur"] as const) {
+      const rows: HTMLElement[] = [];
+      for (const item of foundSettings ?? []) {
+        if (item.tool !== tool) continue;
+        const note = foundNote(item);
+        if (!profileMatches(item.name, note, query)) continue;
+        const key = foundKey(item);
+        const row = document.createElement("div");
+        row.className = "profile-option";
+        row.id = `prof-option-${index++}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(foundPicked.has(key)));
+        if (item.imported) row.setAttribute("aria-disabled", "true");
+        row.dataset.found = key;
+        // what Tuck would change is named in full in the tooltip, where it came from otherwise
+        row.title = item.changes.length && !item.imported ? item.changes.join(" ") : item.path;
+        row.toggleAttribute("data-active", key === profileActiveId);
+        const nameText = markedText("profile-option-name", `${row.id}-name`, item.name, query);
+        const noteText = markedText("profile-option-note", `${row.id}-note`, note, query);
+        row.setAttribute("aria-labelledby", nameText.id);
+        row.setAttribute("aria-describedby", noteText.id);
+        const line = document.createElement("span");
+        line.className = "profile-option-line";
+        line.append(nameText);
+        const copy = document.createElement("span");
+        copy.className = "profile-option-copy";
+        copy.append(line, noteText);
+        row.append(copy);
+        rows.push(row);
+      }
+      if (!rows.length) continue;
+      const box = document.createElement("div");
+      box.className = "profile-group";
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", tool);
+      const head = document.createElement("div");
+      head.className = "profile-group-head";
+      head.setAttribute("aria-hidden", "true");
+      const title = document.createElement("span");
+      title.textContent = tool;
+      head.append(title);
+      box.append(head, ...rows);
+      groups.push(box);
+    }
+    el("prof-options").replaceChildren(...groups);
+    const empty = el("prof-empty");
+    empty.classList.toggle("lead", index > 0);
+    empty.textContent = foundError
+      || (foundSettings === null ? "Looking on this computer…"
+        : index ? ""
+        : query ? `Nothing found matches “${query}”.` : "No smoothie or blur settings on this computer.");
+    empty.hidden = !empty.textContent;
+    if (!profileOptionRows().some((row) => row.hasAttribute("data-active"))) setProfileActive(null, false);
+  }
+
+  function paintMenuFoot(): void {
+    const found = profileView === "found";
+    for (const command of profileMenu.querySelectorAll<HTMLButtonElement>(".profile-menu-foot > button")) {
+      const forFound = command.hasAttribute("data-found-view");
+      // Motionade's settings can come from smoothie or blur
+      const motionadeOnly = command.id === "prof-import" || command.id === "prof-find";
+      command.hidden = forFound !== found || (motionadeOnly && wf !== 3);
+    }
+    const add = el<HTMLButtonElement>("prof-found-add");
+    const count = foundPicked.size;
+    add.disabled = !count;
+    add.textContent = count ? `Import ${count} as ${count === 1 ? "a profile" : "profiles"}` : "Choose settings to import";
+  }
+
+  function searchPlaceholder(): void {
+    if (profileView === "found") {
+      profileSearch.placeholder = "Search found settings";
+      return;
+    }
+    const count = profileGroups.reduce((total, group) => total + group.profiles.length, 0);
+    profileSearch.placeholder = count > 1 ? `Search ${count} profiles` : "Search profiles";
+  }
+
+  async function findSettings(byKeyboard: boolean): Promise<void> {
+    const run = ++findRun;
+    profileView = "found";
+    foundSettings = null;
+    foundError = "";
+    foundPicked.clear();
+    profileSearch.value = "";
+    profileActiveId = "";
+    searchPlaceholder();
+    renderProfileMenu();
+    positionProfileMenu();
+    profileSearch.focus({ preventScroll: true });
+    const result = await client().findMotionadeSettings();
+    // the menu was closed or went back meanwhile
+    if (run !== findRun || profileView !== "found" || profileMenu.hidden) return;
+    if (result.ok) foundSettings = result.value.found;
+    else {
+      foundSettings = [];
+      foundError = withReason("Couldn’t look for settings.", result.error.message);
+    }
+    renderProfileMenu();
+    positionProfileMenu();
+    if (byKeyboard) setProfileActive(profileOptionRows().find((row) => row.getAttribute("aria-disabled") !== "true") ?? null, false);
+  }
+
+  function toggleFound(row: HTMLElement): void {
+    const key = row.dataset.found;
+    if (!key || row.getAttribute("aria-disabled") === "true") return;
+    if (foundPicked.has(key)) foundPicked.delete(key);
+    else foundPicked.add(key);
+    row.setAttribute("aria-selected", String(foundPicked.has(key)));
+    paintMenuFoot();
+  }
+
+  function showProfilesView(lightId = ""): void {
+    findRun++;
+    profileView = "profiles";
+    foundSettings = null;
+    foundError = "";
+    foundPicked.clear();
+    profileSearch.value = "";
+    profileActiveId = "";
+    profileGroups = menuGroups();
+    searchPlaceholder();
+    renderProfileMenu();
+    positionProfileMenu();
+    profileSearch.focus({ preventScroll: true });
+    const lit = lightId ? profileOptionRows().find((row) => row.dataset.profileId === lightId) : undefined;
+    if (lit) setProfileActive(lit, false);
+  }
+
+  async function addFound(): Promise<void> {
+    const items = (foundSettings ?? [])
+      .filter((item) => foundPicked.has(foundKey(item)) && !item.imported)
+      .map(({ path, name }) => ({ path, name }));
+    if (!items.length) return;
+    // each new profile keeps the export settings of the Motionade profile in use
+    const result = await client().addMotionadeProfiles(items, wf === 3 ? select("prof-sel").value : "");
+    if (!result.ok) {
+      foundError = withReason("Couldn’t add the profiles.", result.error.message);
+      renderProfileMenu();
+      return;
+    }
+    await reloadProfiles();
+    if (!profileMenu.hidden) showProfilesView(result.value.profile_ids[0] ?? "");
+  }
+
+  // the new profiles join the lists; the task, the profile in use and its unsaved edits stay
+  async function reloadProfiles(): Promise<void> {
+    const s = await client().getSettings();
+    if (!s.ok || !Array.isArray(s.value.profiles)) return;
+    session.allProfiles.splice(0, session.allProfiles.length, ...toArray(s.value.profiles));
+    refilter(true);
+  }
+
+  el("prof-find").addEventListener("click", (event) => void findSettings(event.detail === 0));
+  el("prof-found-back").addEventListener("click", () => showProfilesView());
+  el("prof-found-add").addEventListener("click", () => void addFound());
+
   function positionProfileMenu(): void {
     if (!profilePick.getClientRects().length) { closeProfileMenu(false); return; }
     const card = profileHeader.getBoundingClientRect();
@@ -2440,14 +2626,16 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function openProfileMenu(byPointer = false): void {
     if (!profileMenu.hidden) return;
+    findRun++;
+    profileView = "profiles";
+    foundSettings = null;
+    foundError = "";
+    foundPicked.clear();
     profileSearch.value = "";
     profileActiveId = "";
     profileGroups = menuGroups();
     renderProfileMenu();
-    const count = profileGroups.reduce((total, group) => total + group.profiles.length, 0);
-    profileSearch.placeholder = count > 1 ? `Search ${count} profiles` : "Search profiles";
-    // Motionade's settings can come from smoothie or blur
-    el("prof-import").hidden = wf !== 3;
+    searchPlaceholder();
     profileMenu.hidden = false;
     profileMenu.showPopover();
     profilePick.setAttribute("aria-expanded", "true");
@@ -2503,7 +2691,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     } else if (inField && event.key === "Enter") {
       handled();
       const lit = rows[index];
-      if (lit) chooseProfile(lit.dataset.profileId ?? "");
+      if (lit && profileView === "found") toggleFound(lit);
+      else if (lit) chooseProfile(lit.dataset.profileId ?? "");
     }
   });
   profileSearch.addEventListener("input", () => {
@@ -2543,7 +2732,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }, true);
   // a command closes the menu; choosing a profile closes it in chooseProfile
   profileMenu.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest(".profile-menu-cmd")) closeProfileMenu(false);
+    if (!(event.target instanceof Element)) return;
+    const found = event.target.closest<HTMLElement>("[data-found]");
+    if (found) toggleFound(found);
+    else if (event.target.closest(".profile-menu-cmd:not([data-keeps-menu])")) closeProfileMenu(false);
   });
   profileMenu.addEventListener("focusout", (event) => {
     const next = event.relatedTarget;

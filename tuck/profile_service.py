@@ -14,13 +14,19 @@ from .models import (
     PROFILE_SCHEMA_VERSION,
     SCALER_LANCZOS,
     Profile,
+    default_motionade_profiles,
     export_profiles_json,
     find_profile_by_id,
     import_profiles_json,
     merge_imported_profiles,
     normalize_profile_id,
 )
+from .motionade.finder import MOST_FOUND
+from .motionade.imports import read_settings_file
 from .settings import ProfilesUnreadableError, SettingsManager
+
+# longer than any name a shortcut or file gives, short enough for the profile menu's rows
+MOST_NAME = 200
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +101,47 @@ class ProfileService:
         if refused := self._store(profiles):
             return refused
         return {"ok": True, "profile_id": validated.profile_id}
+
+    def add_motionade(self, items: object, base_profile_id: str) -> BridgeResult:
+        """Motionade profiles made from smoothie recipes and blur configs found on this computer.
+
+        Each keeps the export settings of the Motionade profile in use and takes the file's
+        Motionade settings. Every file is read again here: the page only names them.
+        """
+        if (
+            not isinstance(items, list)
+            or not 0 < len(items) <= MOST_FOUND
+            or not all(
+                isinstance(item, dict)
+                and set(item) == {"path", "name"}
+                and isinstance(item["path"], str)
+                and isinstance(item["name"], str)
+                and 0 < len(item["name"].strip()) <= MOST_NAME
+                for item in items
+            )
+        ):
+            return {"ok": False, "error": "Expected files to import"}
+        profiles = self._settings.get_profiles()
+        base = find_profile_by_id(profiles, base_profile_id) if base_profile_id else None
+        if base is None or not base.is_motionade:
+            base = default_motionade_profiles()[0]
+        added: list[Profile] = []
+        for item in items:
+            try:
+                imported = read_settings_file(Path(item["path"]))
+                data = {
+                    **base.to_dict(),
+                    "profile_id": uuid.uuid4().hex[:12],
+                    "name": item["name"].strip(),
+                    "schema_version": PROFILE_SCHEMA_VERSION,
+                    "motionade": imported.settings.to_dict(),
+                }
+                added.append(Profile.from_dict(data))
+            except (ValueError, TypeError) as exc:
+                return {"ok": False, "error": str(exc)}
+        if refused := self._store(profiles + added):
+            return refused
+        return {"ok": True, "profile_ids": [profile.profile_id for profile in added]}
 
     def duplicate(self, profile_id: str) -> BridgeResult:
         profiles = self._settings.get_profiles()

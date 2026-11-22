@@ -20,6 +20,7 @@ from .audio_mix import (
 from .bridge_contract import BridgeResult, JsonValue
 from .bridge_serialization import (
     audio_info_dict,
+    found_settings_dict,
     motionade_import_dict,
     plan_preview_dict,
     preview_mix_dict,
@@ -106,6 +107,7 @@ from .models.ui_preferences import (
     normalize_update_check,
 )
 from .motionade.engine import engine_status
+from .motionade.finder import default_places, find_settings
 from .motionade.imports import read_settings_file
 from .output_paths import sweep_stale_outputs_later
 from .planner import plan, plan_gif
@@ -1633,6 +1635,19 @@ class BridgeAPI:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, **motionade_import_dict(imported, path.name)}
+
+    def find_motionade_settings(self) -> BridgeResult:
+        """smoothie recipes and blur configs on this computer; a name that's a profile already is
+        marked imported, so it isn't added twice"""
+        names = {p.name.casefold() for p in self._settings.get_profiles() if p.is_motionade}
+        found = find_settings(default_places())
+        return {
+            "ok": True,
+            "found": [found_settings_dict(f, f.name.casefold() in names) for f in found],
+        }
+
+    def add_motionade_profiles(self, items: object, base_profile_id: str) -> BridgeResult:
+        return self._profile_service.add_motionade(items, base_profile_id)
 
     def export_profile_to_file(self, file_path: str, profile_id: str) -> BridgeResult:
         return self._profile_service.export_to_file(file_path, profile_id)

@@ -207,6 +207,11 @@ pub enum BackendCommand {
     ImportMotionadeSettings {
         path: String,
     },
+    FindMotionadeSettings,
+    AddMotionadeProfiles {
+        items: Value,
+        base_profile_id: String,
+    },
     ExportProfileToFile {
         path: String,
         profile_id: String,
@@ -416,6 +421,14 @@ impl BackendCommand {
             Self::ImportMotionadeSettings { path } => {
                 ("import_motionade_settings", json!({ "path": path }))
             }
+            Self::FindMotionadeSettings => ("find_motionade_settings", json!({})),
+            Self::AddMotionadeProfiles {
+                items,
+                base_profile_id,
+            } => (
+                "add_motionade_profiles",
+                json!({ "items": items, "base_profile_id": base_profile_id }),
+            ),
             Self::ExportProfileToFile { path, profile_id } => (
                 "export_profile_to_file",
                 json!({ "path": path, "profile_id": profile_id }),
@@ -483,6 +496,28 @@ fn reject_unsupported_backend_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn found_motionade_settings_reach_the_sidecar() {
+        let find: BackendCommand =
+            serde_json::from_value(json!({ "command": "find_motionade_settings" }))
+                .expect("finding settings is allowlisted");
+        let envelope = find.to_sidecar_request("find-1").unwrap();
+        assert_eq!(envelope["method"], "find_motionade_settings");
+        assert_eq!(envelope["params"], json!({}));
+        let items = json!([{ "path": "H:/smoothie-rs/recipes/cs.ini", "name": "Smoothie CS" }]);
+        let add: BackendCommand = serde_json::from_value(json!({
+            "command": "add_motionade_profiles",
+            "payload": { "items": items, "base_profile_id": "motionade-quality" },
+        }))
+        .expect("adding found settings is allowlisted");
+        let envelope = add.to_sidecar_request("add-1").unwrap();
+        assert_eq!(envelope["method"], "add_motionade_profiles");
+        assert_eq!(
+            envelope["params"],
+            json!({ "items": items, "base_profile_id": "motionade-quality" })
+        );
+    }
 
     #[test]
     fn size_estimates_reach_the_sidecar_and_cancel_takes_no_payload() {

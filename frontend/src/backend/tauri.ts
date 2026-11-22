@@ -56,6 +56,8 @@ import type {
   Settings,
   SettingsImport,
   MotionadeImport,
+  FoundSettingsList,
+  AddedProfiles,
   SettingsPatch,
   ThumbnailPayload,
   UpdateCheck,
@@ -148,6 +150,8 @@ type TauriBackendCommand =
   | { command: "duplicate_profile"; payload: { profile_id: string } }
   | { command: "import_profiles_from_file"; payload: { path: string } }
   | { command: "import_motionade_settings"; payload: { path: string } }
+  | { command: "find_motionade_settings" }
+  | { command: "add_motionade_profiles"; payload: { items: { path: string; name: string }[]; base_profile_id: string } }
   | { command: "export_profile_to_file"; payload: { path: string; profile_id: string } }
   | { command: "export_settings_to_file"; payload: { path: string } }
   | { command: "import_settings_from_file"; payload: { path: string } }
@@ -177,6 +181,17 @@ function isSettingsImport(value: unknown): value is SettingsImport {
 function isMotionadeImport(value: unknown): value is MotionadeImport {
   return isJsonObject(value) && (value.source === "smoothie" || value.source === "blur")
     && typeof value.file === "string" && isJsonObject(value.settings) && isStringArray(value.changes);
+}
+
+function isFoundSettingsList(value: unknown): value is FoundSettingsList {
+  return isJsonObject(value) && Array.isArray(value.found) && value.found.every((entry) =>
+    isJsonObject(entry) && (entry.tool === "smoothie" || entry.tool === "blur")
+    && typeof entry.name === "string" && typeof entry.where === "string" && typeof entry.file === "string"
+    && typeof entry.path === "string" && isStringArray(entry.changes) && typeof entry.imported === "boolean");
+}
+
+function isAddedProfiles(value: unknown): value is AddedProfiles {
+  return isJsonObject(value) && isStringArray(value.profile_ids);
 }
 
 function isLutLibraryPayload(value: unknown): value is LutLibraryPayload {
@@ -879,6 +894,25 @@ class TauriTransport implements TauriBackendClient {
       "importMotionadeSettings",
       { command: "import_motionade_settings", payload: { path } },
       isMotionadeImport,
+    );
+  }
+
+  findMotionadeSettings(): Promise<BackendResult<FoundSettingsList>> {
+    return this.#request(
+      "findMotionadeSettings",
+      { command: "find_motionade_settings" },
+      isFoundSettingsList,
+    );
+  }
+
+  addMotionadeProfiles(items: readonly { path: string; name: string }[], baseProfileId: string): Promise<BackendResult<AddedProfiles>> {
+    return this.#request(
+      "addMotionadeProfiles",
+      {
+        command: "add_motionade_profiles",
+        payload: { items: items.map(({ path, name }) => ({ path, name })), base_profile_id: baseProfileId },
+      },
+      isAddedProfiles,
     );
   }
 

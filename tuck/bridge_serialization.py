@@ -16,6 +16,7 @@ from .models import (
     calculate_transform_geometry,
 )
 from .models.cutting import CutPlan
+from .motionade.finder import Found
 from .motionade.imports import Imported
 
 
@@ -150,6 +151,18 @@ def motionade_import_dict(imported: Imported, file: str) -> dict[str, Any]:
         "file": file,
         "settings": imported.settings.to_dict(),
         "changes": list(imported.changes),
+    }
+
+
+def found_settings_dict(found: Found, imported: bool) -> dict[str, Any]:
+    return {
+        "tool": found.tool,
+        "name": found.name,
+        "where": found.where,
+        "file": found.path.name,
+        "path": str(found.path),
+        "changes": list(found.changes),
+        "imported": imported,
     }
 
 

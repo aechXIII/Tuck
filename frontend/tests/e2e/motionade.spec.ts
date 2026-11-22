@@ -544,7 +544,7 @@ test("the 4 key chooses Motionade", async ({ page }) => {
 const callsOf = (page: Page, method: string): Promise<unknown[][]> =>
   page.evaluate((name) => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).map((call) => call.args as unknown[]), method);
 
-async function openForImport(page: Page, answer: Record<string, unknown>): Promise<void> {
+async function openForImport(page: Page, answer: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<void> {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [VIDEO];
   fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: true };
@@ -552,6 +552,7 @@ async function openForImport(page: Page, answer: Record<string, unknown>): Promi
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
   fixture.responses.pickImportFile = { ok: true, path: "C:\\recipes\\cs_premiere.ini" };
   fixture.responses.importMotionadeSettings = answer;
+  Object.assign(fixture.responses, more);
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   await page.goto("/");
@@ -674,4 +675,64 @@ test("a recipe dropped on Tuck opens Motionade and imports it", async ({ page })
   await shell("tauri://drag-enter", { paths: [recipe, "C:\\videos\\Lobby.mp4"], position });
   await expect(title).toHaveText("Drop videos or audio anywhere");
   await shell("tauri://drag-leave", {});
+});
+
+test("Find smoothie and blur settings lists what it found and makes profiles of the checked ones", async ({ page }) => {
+  const found = (name: string, file: string, where: string, extra: Record<string, unknown> = {}) => ({
+    tool: "smoothie", name, where, file, path: `H:\\smoothie-rs\\recipes\\${file}`, changes: [], imported: false, ...extra,
+  });
+  await openForImport(page, { ok: false, error: "unused" }, {
+    findMotionadeSettings: { ok: true, found: [
+      found("Smoothie CS VEGAS", "cs_vegas.ini", "Send To", { changes: ["Frame blending's 600 fps is more than Tuck exports, so it blends to 480 fps."] }),
+      found("Smoothie AIM 60fps", "aim to 60.ini", "Send To"),
+      found("recipe", "recipe.ini", "smoothie's folder", { imported: true }),
+      { tool: "blur", name: "blur", where: "blur's settings", file: ".blur-config.cfg", path: "C:\\blur\\.blur-config.cfg", changes: [], imported: false },
+    ] },
+    addMotionadeProfiles: { ok: true, profile_ids: ["new-1", "new-2"] },
+    getSettings: { ...(healthyBackendFixture().responses.getSettings as object), motionade_available: true, profiles: [QUALITY_18] },
+  });
+
+  // Compress has nothing to find
+  await page.locator("#prof-pick").click();
+  await expect(page.locator("#prof-find")).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await chooseMotionade(page);
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-find").click();
+  const menu = page.locator("#prof-menu");
+  await expect(menu).toBeVisible();
+  const options = page.locator("#prof-options");
+  await expect(options).toHaveAttribute("aria-multiselectable", "true");
+  await expect(options.locator(".profile-group-head")).toHaveText(["smoothie", "blur"]);
+  const row = (name: string) => options.getByRole("option", { name });
+  await expect(row("Smoothie CS VEGAS")).toHaveAccessibleDescription("Send To · cs_vegas.ini · 1 setting changes");
+  await expect(row("recipe")).toHaveAccessibleDescription("Imported · recipe.ini");
+  await expect(row("recipe")).toHaveAttribute("aria-disabled", "true");
+  // the profile commands make way for the found view's own
+  await expect(page.locator("#prof-import")).toBeHidden();
+  const add = page.locator("#prof-found-add");
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveText("Choose settings to import");
+
+  await row("Smoothie CS VEGAS").click();
+  // an imported one can't be checked again
+  await row("recipe").click({ force: true });
+  await expect(row("recipe")).toHaveAttribute("aria-selected", "false");
+  // the keyboard checks a row too, and the menu stays open
+  await page.locator("#prof-search").fill("blur");
+  await page.keyboard.press("Enter");
+  await expect(add).toHaveText("Import 2 as profiles");
+  await add.click();
+  expect((await callsOf(page, "addMotionadeProfiles")).at(-1)).toEqual([
+    [
+      { path: "H:\\smoothie-rs\\recipes\\cs_vegas.ini", name: "Smoothie CS VEGAS" },
+      { path: "C:\\blur\\.blur-config.cfg", name: "blur" },
+    ],
+    "motionade-quality-18",
+  ]);
+  // back on the profiles, which now hold them
+  await expect(menu).toBeVisible();
+  await expect(options).not.toHaveAttribute("aria-multiselectable");
+  await expect(page.locator("#prof-find")).toBeVisible();
 });

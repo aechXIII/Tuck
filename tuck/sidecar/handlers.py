@@ -471,6 +471,19 @@ def _import_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> obj
     return api.import_motionade_settings(_string(params, "path"))
 
 
+def _find_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> object:
+    _empty(params)
+    return api.find_motionade_settings()
+
+
+def _add_motionade_profiles(api: BridgeAPI, params: dict[str, object]) -> object:
+    if set(params) != {"items", "base_profile_id"} or not isinstance(
+        params["base_profile_id"], str
+    ):
+        raise _ParameterError
+    return api.add_motionade_profiles(params["items"], params["base_profile_id"])
+
+
 def _export_profile_to_file(api: BridgeAPI, params: dict[str, object]) -> object:
     if (
         set(params) != {"path", "profile_id"}
@@ -693,6 +706,8 @@ _HANDLERS: dict[str, Handler] = {
     "duplicate_profile": _duplicate_profile,
     "import_profiles_from_file": _import_profiles_from_file,
     "import_motionade_settings": _import_motionade_settings,
+    "find_motionade_settings": _find_motionade_settings,
+    "add_motionade_profiles": _add_motionade_profiles,
     "export_profile_to_file": _export_profile_to_file,
     "install_generic_sendto": _install_generic_sendto,
     "remove_generic_sendto": _remove_generic_sendto,
