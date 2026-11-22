@@ -169,6 +169,7 @@ export interface EncodingControlsApi {
   compareGoal: () => "size" | "quality";
   saveProfileChanges: () => Promise<void>;
   saveProfileAs: () => Promise<void>;
+  importSettings: () => Promise<void>;
   onSize: (value: string) => void;
   onBadgeSize: (value: string) => void;
   chooseGoal: (goal: string) => void;
@@ -749,6 +750,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function onProfileChange(): void {
+    forgetImport();
     const pid = select("prof-sel").value;
     if (pid) remember(profileTaskNow(), pid);
     applyProfile();
@@ -2114,6 +2116,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const r = await legacyBackendResult(client().createProfile(profilePayload(name) as never));
     if (r.ok) {
       profileNameDraft = "";
+      forgetImport();
       await loadSettings();
       snapProf();
       toast(`Profile saved as “${name}”.`, "ok");
@@ -2171,8 +2174,61 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     syncExportSummary();
   }
 
+  // settings imported from smoothie or blur name the card until they're saved or a profile is chosen
+  let imported: { file: string; source: "smoothie" | "blur"; changes: string[] } | null = null;
+  let importError = "";
+
+  async function importSettings(): Promise<void> {
+    closeProfileMenu(false);
+    const picked = await client().pickImportFile("motionade");
+    if (!picked.ok || !picked.value.path) return;
+    const result = await client().importMotionadeSettings(picked.value.path);
+    if (!result.ok) {
+      importError = result.error.message;
+      renderProfileCard();
+      return;
+    }
+    const { file, source, settings, changes } = result.value;
+    imported = { file, source, changes };
+    importError = "";
+    motionade.apply(motionadeFrom(settings));
+    // Save as profile offers the file's name
+    profileNameDraft = file.replace(/^\./, "").replace(/\.[^.]+$/, "");
+    updateDirty();
+    void reqPreview();
+  }
+
+  function forgetImport(): void {
+    imported = null;
+    importError = "";
+  }
+
+  // the card's Discard and Save are for a profile's changes; an import offers Save as profile instead
+  function showCardActions(importing: boolean): void {
+    for (const button of el("prof-changed").querySelectorAll<HTMLElement>("button")) {
+      button.hidden = (button.id === "prof-import-save") !== importing;
+    }
+  }
+
   // the card names the profile in use and says what it does, or what was changed from it
   function renderProfileCard(): void {
+    const note = el("prof-import-note");
+    note.textContent = importError;
+    note.hidden = !importError;
+    if (wf === 3 && imported) {
+      const from = imported.source === "blur" ? "From blur" : "From smoothie";
+      const count = imported.changes.length;
+      el("prof-name").textContent = imported.file;
+      el("prof-pick").setAttribute("aria-label", `Profile: ${imported.file}`);
+      el("prof-card").classList.remove("changed");
+      // what Tuck changed is counted on the card and named in its tooltip
+      el("prof-sub").textContent = count ? `${from} · ${count} changed` : from;
+      el("prof-sub").title = count ? imported.changes.join(" ") : from;
+      showCardActions(true);
+      el("prof-changed").hidden = false;
+      return;
+    }
+    showCardActions(false);
     const profile = selectedProfile();
     const name = currentProfileName() || "No profile";
     const changed = !!profile && isProfileChanged();
@@ -2376,6 +2432,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     renderProfileMenu();
     const count = profileGroups.reduce((total, group) => total + group.profiles.length, 0);
     profileSearch.placeholder = count > 1 ? `Search ${count} profiles` : "Search profiles";
+    // Motionade's settings can come from smoothie or blur
+    el("prof-import").hidden = wf !== 3;
     profileMenu.hidden = false;
     profileMenu.showPopover();
     profilePick.setAttribute("aria-expanded", "true");
@@ -2722,6 +2780,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     compareGoal,
     saveProfileChanges,
     saveProfileAs,
+    importSettings,
     onSize,
     onBadgeSize,
     chooseGoal,

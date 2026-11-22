@@ -340,7 +340,7 @@ for (const width of [1240, 960]) {
     const layout = await card.evaluate(element => {
       const bounds = element.getBoundingClientRect();
       return { fits: element.scrollWidth <= element.clientWidth,
-        buttons: [...element.querySelectorAll<HTMLButtonElement>("#prof-changed button")].map(button => {
+        buttons: [...element.querySelectorAll<HTMLButtonElement>("#prof-changed button:not([hidden])")].map(button => {
           const box = button.getBoundingClientRect();
           return { fits: button.scrollWidth <= button.clientWidth,
             inside: box.left >= bounds.left && box.right <= bounds.right };

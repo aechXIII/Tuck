@@ -20,6 +20,7 @@ from .audio_mix import (
 from .bridge_contract import BridgeResult, JsonValue
 from .bridge_serialization import (
     audio_info_dict,
+    motionade_import_dict,
     plan_preview_dict,
     preview_mix_dict,
     profile_ui_dict,
@@ -105,6 +106,7 @@ from .models.ui_preferences import (
     normalize_update_check,
 )
 from .motionade.engine import engine_status
+from .motionade.imports import read_settings_file
 from .output_paths import sweep_stale_outputs_later
 from .planner import plan, plan_gif
 from .planner_options import CutOutputOptions, OutputOptions, output_options
@@ -1622,6 +1624,15 @@ class BridgeAPI:
 
     def import_profiles_from_file(self, file_path: str) -> BridgeResult:
         return self._profile_service.import_from_file(file_path)
+
+    def import_motionade_settings(self, file_path: str) -> BridgeResult:
+        """Motionade settings read from a smoothie recipe or blur config, for the page to apply."""
+        path = Path(file_path)
+        try:
+            imported = read_settings_file(path)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, **motionade_import_dict(imported, path.name)}
 
     def export_profile_to_file(self, file_path: str, profile_id: str) -> BridgeResult:
         return self._profile_service.export_to_file(file_path, profile_id)

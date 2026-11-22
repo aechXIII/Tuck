@@ -852,6 +852,7 @@ impl BackendCommand {
             | Self::DeleteProfile { .. }
             | Self::DuplicateProfile { .. }
             | Self::ImportProfilesFromFile { .. }
+            | Self::ImportMotionadeSettings { .. }
             | Self::ExportProfileToFile { .. }
             | Self::InstallGenericSendto { .. }
             | Self::RemoveGenericSendto { .. }

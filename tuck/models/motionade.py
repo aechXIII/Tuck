@@ -389,7 +389,7 @@ class Blend:
         _flag(self.enabled, "Frame blending")
         if self.rate is not None and not isinstance(self.rate, OutputRate):
             raise ValueError("The output frame rate must be a frame rate")
-        _number(self.amount, "Blur amount", 0, 4)
+        _number(self.amount, "Blur amount", 0, 16)
         _choice(self.weighting, "blend weighting", WEIGHTINGS)
         _number(self.gamma, "Gamma", 0.1, 10)
         if not isinstance(self.custom_weights, tuple) or len(self.custom_weights) > 255:

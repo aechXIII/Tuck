@@ -143,6 +143,14 @@ export interface FolderVideos extends JsonObject {
   readonly truncated: boolean;
 }
 
+/** Motionade settings read from a smoothie recipe or blur config, and what Tuck changed in them. */
+export interface MotionadeImport {
+  source: "smoothie" | "blur";
+  file: string;
+  settings: JsonObject;
+  changes: string[];
+}
+
 export interface PathSelection extends JsonObject {
   readonly path: string;
 }
@@ -303,6 +311,7 @@ export interface DomainBackendClient {
   deleteProfile(profileId: string): Promise<BackendResult<EmptyPayload>>;
   duplicateProfile(profileId: string): Promise<BackendResult<JsonObject>>;
   importProfilesFromFile(path: string): Promise<BackendResult<JsonObject>>;
+  importMotionadeSettings(path: string): Promise<BackendResult<MotionadeImport>>;
   exportSettingsToFile(path: string): Promise<BackendResult<EmptyPayload>>;
   importSettingsFromFile(path: string): Promise<BackendResult<SettingsImport>>;
   resetSettings(): Promise<BackendResult<EmptyPayload>>;
@@ -350,7 +359,7 @@ export interface NativeBackendClient {
   listFolderVideos(paths: readonly string[]): Promise<BackendResult<FolderVideos>>;
   pickFfmpegFile(): Promise<BackendResult<PathSelection>>;
   pickFfprobeFile(): Promise<BackendResult<PathSelection>>;
-  pickImportFile(): Promise<BackendResult<PathSelection>>;
+  pickImportFile(kind?: "profiles" | "motionade"): Promise<BackendResult<PathSelection>>;
   pickSaveFile(defaultName?: string, format?: "json" | "png"): Promise<BackendResult<PathSelection>>;
   setInterfaceSize(size: InterfaceSize): Promise<BackendResult<EmptyPayload>>;
   hardwarePlayback(): Promise<BackendResult<HardwarePlayback>>;

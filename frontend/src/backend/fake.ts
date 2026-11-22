@@ -506,6 +506,14 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  importMotionadeSettings(path: string) {
+    return this.#record(
+      "importMotionadeSettings",
+      [path],
+      this.#responses.importMotionadeSettings ?? notConfigured("No settings to import in the test backend"),
+    );
+  }
+
   exportProfileToFile(path: string, profileId: string) {
     return this.#record(
       "exportProfileToFile",
@@ -742,10 +750,10 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
-  pickImportFile() {
+  pickImportFile(kind?: "profiles" | "motionade") {
     return this.#record(
       "pickImportFile",
-      [],
+      kind ? [kind] : [],
       this.#responses.pickImportFile ?? success({ path: "" }),
     );
   }

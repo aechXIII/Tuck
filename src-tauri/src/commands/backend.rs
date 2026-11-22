@@ -204,6 +204,9 @@ pub enum BackendCommand {
     ImportProfilesFromFile {
         path: String,
     },
+    ImportMotionadeSettings {
+        path: String,
+    },
     ExportProfileToFile {
         path: String,
         profile_id: String,
@@ -409,6 +412,9 @@ impl BackendCommand {
             }
             Self::ImportProfilesFromFile { path } => {
                 ("import_profiles_from_file", json!({ "path": path }))
+            }
+            Self::ImportMotionadeSettings { path } => {
+                ("import_motionade_settings", json!({ "path": path }))
             }
             Self::ExportProfileToFile { path, profile_id } => (
                 "export_profile_to_file",

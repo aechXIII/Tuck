@@ -128,12 +128,31 @@ fn executable_filter_extensions() -> Option<&'static [&'static str]> {
 }
 
 #[tauri::command]
-pub async fn pick_import_file(window: tauri::Window) -> Result<String, PublicBackendError> {
+pub async fn pick_import_file(
+    window: tauri::Window,
+    kind: Option<ImportFileKind>,
+) -> Result<String, PublicBackendError> {
+    let (name, extensions) = import_file_filter(kind);
     let file = file_dialog(&window)
-        .add_filter("JSON profiles", &["json"])
+        .add_filter(name, extensions)
         .add_filter("All files", &["*"])
         .blocking_pick_file();
     Ok(path_opt_to_string(file))
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportFileKind {
+    Profiles,
+    Motionade,
+}
+
+// Motionade imports smoothie's recipes and blur's config, whose name ends in .cfg
+fn import_file_filter(kind: Option<ImportFileKind>) -> (&'static str, &'static [&'static str]) {
+    match kind.unwrap_or(ImportFileKind::Profiles) {
+        ImportFileKind::Profiles => ("JSON profiles", &["json"]),
+        ImportFileKind::Motionade => ("smoothie and blur settings", &["ini", "cfg"]),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -771,6 +790,18 @@ mod tests {
             ("PNG image", &["png"][..])
         );
         assert!(serde_json::from_value::<SaveFileFormat>(serde_json::json!("exe")).is_err());
+    }
+
+    #[test]
+    fn import_dialog_takes_profiles_or_smoothie_and_blur_settings() {
+        assert_eq!(import_file_filter(None), ("JSON profiles", &["json"][..]));
+        let kind =
+            serde_json::from_value::<ImportFileKind>(serde_json::json!("motionade")).unwrap();
+        assert_eq!(
+            import_file_filter(Some(kind)),
+            ("smoothie and blur settings", &["ini", "cfg"][..])
+        );
+        assert!(serde_json::from_value::<ImportFileKind>(serde_json::json!("exe")).is_err());
     }
 
     struct ExportFile(PathBuf);

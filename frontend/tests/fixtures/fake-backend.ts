@@ -235,6 +235,7 @@ export async function installFakeBackend(
         deleteProfile: (profileId: string) => respond("deleteProfile", [profileId]),
         duplicateProfile: (profileId: string) => respond("duplicateProfile", [profileId]),
         importProfilesFromFile: (path: string) => respond("importProfilesFromFile", [path]),
+        importMotionadeSettings: (path: string) => respond("importMotionadeSettings", [path]),
         exportProfileToFile: (path: string, profileId: string) =>
           respond("exportProfileToFile", [path, profileId]),
         exportSettingsToFile: (path: string) => respond("exportSettingsToFile", [path]),
@@ -267,7 +268,7 @@ export async function installFakeBackend(
         listFolderVideos: (paths: readonly string[]) => respond("listFolderVideos", [paths]),
         pickFfmpegFile: () => respond("pickFfmpegFile", []),
         pickFfprobeFile: () => respond("pickFfprobeFile", []),
-        pickImportFile: () => respond("pickImportFile", []),
+        pickImportFile: (kind?: string) => respond("pickImportFile", kind ? [kind] : []),
         pickSaveFile: (defaultName = "profiles.json",format?: "json" | "png") => respond("pickSaveFile", format ? [defaultName,format] : [defaultName]),
         setInterfaceSize: (size: string) => respond("setInterfaceSize", [size]),
         // like the shell, a saved choice is read back while this run keeps the one it started with

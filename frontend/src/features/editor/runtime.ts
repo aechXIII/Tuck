@@ -969,6 +969,7 @@ export function installEditorRuntime(
         "encoding-workflow": (target) => encoding.setWf(numericValue(target)),
         "encoding-save-profile": () => void encoding.saveProfileChanges(),
         "encoding-save-profile-as": () => void encoding.saveProfileAs(),
+        "encoding-import-settings": () => void encoding.importSettings(),
         "encoding-reset-profile": () => encoding.resetToProfile(),
         "profile-menu-toggle": () => encoding.toggleProfileMenu(),
         "profile-choose": (target) => encoding.chooseProfile(target.dataset.profileId ?? ""),

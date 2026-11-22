@@ -16,6 +16,7 @@ from .models import (
     calculate_transform_geometry,
 )
 from .models.cutting import CutPlan
+from .motionade.imports import Imported
 
 
 def video_info_dict(info: VideoInfo) -> dict[str, Any]:
@@ -140,6 +141,15 @@ def _motionade_preview(plan: EncodePlan) -> dict[str, Any] | None:
     return {
         "set_by": set_by(interpolation),
         "strings": made_strings(interpolation, rate),
+    }
+
+
+def motionade_import_dict(imported: Imported, file: str) -> dict[str, Any]:
+    return {
+        "source": imported.source,
+        "file": file,
+        "settings": imported.settings.to_dict(),
+        "changes": list(imported.changes),
     }
 
 

@@ -540,3 +540,70 @@ test("the 4 key chooses Motionade", async ({ page }) => {
   await page.keyboard.press("4");
   await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
 });
+
+const callsOf = (page: Page, method: string): Promise<unknown[][]> =>
+  page.evaluate((name) => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).map((call) => call.args as unknown[]), method);
+
+async function openForImport(page: Page, answer: Record<string, unknown>): Promise<void> {
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [VIDEO];
+  fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: true };
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 60, has_audio: true, file_size: 15_000_000 } };
+  fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
+  fixture.responses.pickImportFile = { ok: true, path: "C:\\recipes\\cs_premiere.ini" };
+  fixture.responses.importMotionadeSettings = answer;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await expect(page.locator(".tl-segment")).toHaveCount(1);
+}
+
+test("Import settings reads a smoothie recipe, names it on the card and counts what changed", async ({ page }) => {
+  await openForImport(page, {
+    ok: true,
+    source: "smoothie",
+    file: "cs_premiere.ini",
+    settings: {
+      interpolation: { enabled: true, fps: 1200, speed: "medium", tuning: "smooth", gpu: true, half_size: false, gpu_search: false, algorithm: 13 },
+      blend: { enabled: true, amount: 1.05, weighting: "vegas", gamma: 1, custom_weights: [0.025, 0.05, 0.05, 0.025], rate: { num: 60, den: 1 } },
+      deduplication: { enabled: false, mode: "auto", threshold: 0.001, range: 2 },
+    },
+    changes: ["Color grading isn't in Tuck yet, so it's off."],
+  });
+
+  // Compress has nothing to import
+  await page.locator("#prof-pick").click();
+  await expect(page.locator("#prof-import")).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await chooseMotionade(page);
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-name")).toHaveText("cs_premiere.ini");
+  // what changed is counted, and named in the tooltip
+  const sub = page.locator("#prof-sub");
+  await expect(sub).toHaveText("From smoothie · 1 changed");
+  await expect(sub).toHaveAttribute("title", "Color grading isn't in Tuck yet, so it's off.");
+  // Save as profile takes the place of the card's Discard and Save
+  const actions = page.locator("#prof-changed");
+  await expect(actions.getByRole("button", { name: "Discard" })).toBeHidden();
+  await expect(page.locator("#prof-import-note")).toBeHidden();
+  expect((await callsOf(page, "pickImportFile")).at(-1)).toEqual(["motionade"]);
+  expect((await callsOf(page, "importMotionadeSettings")).at(-1)).toEqual(["C:\\recipes\\cs_premiere.ini"]);
+  await expect.poll(async () => ((await plans(page)).at(-1)?.["motionade"] as { blend?: { custom_weights: number[] } } | undefined)?.blend?.custom_weights)
+    .toEqual([0.025, 0.05, 0.05, 0.025]);
+
+  // Save as profile offers the recipe's name
+  await actions.getByRole("button", { name: "Save as profile" }).click();
+  await expect(page.locator("#sp-name")).toHaveValue("cs_premiere");
+});
+
+test("a file that isn't smoothie's or blur's says so in the card", async ({ page }) => {
+  await openForImport(page, { ok: false, error: "notes.ini isn't a smoothie recipe or a blur config." });
+  await chooseMotionade(page);
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-import-note")).toHaveText("notes.ini isn't a smoothie recipe or a blur config.");
+  await expect(page.locator("#prof-import-save")).toBeHidden();
+  await expect(page.locator("#prof-sub")).not.toContainText("From smoothie");
+});

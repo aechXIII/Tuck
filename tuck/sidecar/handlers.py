@@ -467,6 +467,10 @@ def _import_profiles_from_file(api: BridgeAPI, params: dict[str, object]) -> obj
     return api.import_profiles_from_file(_string(params, "path"))
 
 
+def _import_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.import_motionade_settings(_string(params, "path"))
+
+
 def _export_profile_to_file(api: BridgeAPI, params: dict[str, object]) -> object:
     if (
         set(params) != {"path", "profile_id"}
@@ -688,6 +692,7 @@ _HANDLERS: dict[str, Handler] = {
     "delete_profile": _delete_profile,
     "duplicate_profile": _duplicate_profile,
     "import_profiles_from_file": _import_profiles_from_file,
+    "import_motionade_settings": _import_motionade_settings,
     "export_profile_to_file": _export_profile_to_file,
     "install_generic_sendto": _install_generic_sendto,
     "remove_generic_sendto": _remove_generic_sendto,
