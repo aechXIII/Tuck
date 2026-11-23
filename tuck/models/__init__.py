@@ -1200,6 +1200,8 @@ class EncodePlan:
     transform: VideoTransform = field(default_factory=VideoTransform)
     keep_file_dates: bool = False
     replace_existing: bool = False
+    # a Motionade export writes its settings into the file's comment
+    motionade_settings_in_file: bool = False
     # the most a Quality export may spend at any moment, in bits per second; 0 sets no cap.
     # A size or bitrate goal already sets its own, so the planner leaves this 0 for those
     bitrate_cap: int = 0
@@ -1695,6 +1697,8 @@ class AppSettings:
     output_location: str = OUTPUT_LOCATION_SOURCE
     output_subfolder: str = DEFAULT_OUTPUT_SUBFOLDER
     keep_file_dates: bool = False
+    # a Motionade export carries its settings in its comment, so Import settings… reads them back
+    motionade_settings_in_exports: bool = True
     notify_when_done: bool = True
     # a finished export started on its own (not Compress all) goes on the clipboard, off by default
     copy_finished_export: bool = False

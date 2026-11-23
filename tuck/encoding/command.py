@@ -43,6 +43,7 @@ from ..models.encoding_policy import (
     av1_qindex,
     native_preset_for_encoder,
 )
+from ..motionade.comment import export_comment
 from . import filters as _filters
 from .filters import build_plan_video_filters, join_video_filters
 from .hardware_decoding import BLEND_DECODE_CODECS
@@ -1414,5 +1415,7 @@ def build_base_cmd(
     else:
         cmd += ["-an"]
 
+    if plan.motionade is not None and plan.motionade_settings_in_file:
+        cmd += ["-metadata", f"comment={export_comment(plan.motionade)}"]
     cmd += ["-movflags", "+faststart"]
     return cmd

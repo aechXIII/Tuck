@@ -599,6 +599,21 @@ test("Import settings reads a smoothie recipe, names it on the card and counts w
   await expect(page.locator("#sp-name")).toHaveValue("cs_premiere");
 });
 
+test("Import settings reads a Tuck export back", async ({ page }) => {
+  await openForImport(page, {
+    ok: true,
+    source: "tuck",
+    file: "Replay_motionade.mp4",
+    settings: { interpolation: { enabled: true, fps: 600, speed: "medium", tuning: "smooth", gpu: true, half_size: false } },
+    changes: [],
+  });
+  await chooseMotionade(page);
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-name")).toHaveText("Replay_motionade.mp4");
+  await expect(page.locator("#prof-sub")).toHaveText("From a Tuck export");
+});
+
 test("a file that isn't smoothie's or blur's says so in the card", async ({ page }) => {
   await openForImport(page, { ok: false, error: "notes.ini isn't a smoothie recipe or a blur config." });
   await chooseMotionade(page);

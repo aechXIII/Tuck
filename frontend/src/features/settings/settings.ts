@@ -701,6 +701,15 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
         checked: s.keep_file_dates === true,
         attributes: { "data-settings-change": "save" },
       }),
+      // only a build with Motionade's engine makes Motionade exports
+      s.motionade_available === true ? switchRow({
+        setting: "motionade-settings",
+        id: "set-motionade-settings",
+        label: "Save Motionade settings in exports",
+        description: "Import settings… reads them back from the video.",
+        checked: s.motionade_settings_in_exports !== false,
+        attributes: { "data-settings-change": "save" },
+      }) : null,
     )), section("File names", card(
       naming("suffix-compression", "set-cs", "Compress", str(s.compression_suffix, DEFAULT_COMPRESSION_SUFFIX) || DEFAULT_COMPRESSION_SUFFIX, "compress"),
       naming("suffix-upscale", "set-us", "Upscale", str(s.upscale_suffix, DEFAULT_UPSCALE_SUFFIX) || DEFAULT_UPSCALE_SUFFIX, "upscale"),
@@ -1003,6 +1012,8 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
           output_dir: el("set-od").dataset.path || "",
           ...(location === "subfolder" ? { output_subfolder: input("set-subfolder").value.trim() } : {}),
           keep_file_dates: checked("set-keep-dates"),
+          // a build without Motionade has no switch, and leaves the saved choice alone
+          ...(byId("set-motionade-settings") ? { motionade_settings_in_exports: checked("set-motionade-settings") } : {}),
           compression_suffix: input("set-cs").value.trim() || DEFAULT_COMPRESSION_SUFFIX,
           upscale_suffix: input("set-us").value.trim() || DEFAULT_UPSCALE_SUFFIX,
           cut_suffix: input("set-cuts").value.trim() || DEFAULT_CUT_SUFFIX,

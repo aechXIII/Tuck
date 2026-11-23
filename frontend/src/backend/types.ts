@@ -73,6 +73,7 @@ export interface Settings extends JsonObject {
   readonly output_location?: OutputLocation;
   readonly output_subfolder?: string;
   readonly keep_file_dates?: boolean;
+  readonly motionade_settings_in_exports?: boolean;
   readonly notify_when_done?: boolean;
   readonly keep_awake?: boolean;
   readonly background_exports?: boolean;
@@ -145,7 +146,7 @@ export interface FolderVideos extends JsonObject {
 
 /** Motionade settings read from a smoothie recipe or blur config, and what Tuck changed in them. */
 export interface MotionadeImport {
-  source: "smoothie" | "blur";
+  source: "smoothie" | "blur" | "tuck";
   file: string;
   settings: JsonObject;
   changes: string[];

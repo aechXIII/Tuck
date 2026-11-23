@@ -83,6 +83,7 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
   { id: "keyboard", page: "keyboard", label: "Keyboard shortcuts", keywords: "keys hotkeys bindings" },
   { id: "save-to", page: "files", label: "Save to", keywords: "output folder location directory subfolder export where" },
   { id: "keep-dates", page: "files", label: "Keep original file dates", keywords: "modified date time sort" },
+  { id: "motionade-settings", page: "files", label: "Save Motionade settings in exports", keywords: "comment metadata import share recipe" },
   { id: "suffix-compression", page: "files", label: "Compress file names", keywords: "suffix naming size" },
   { id: "suffix-upscale", page: "files", label: "Upscale file names", keywords: "suffix naming width height" },
   { id: "suffix-cut", page: "files", label: "Lossless cut file names", keywords: "suffix naming" },

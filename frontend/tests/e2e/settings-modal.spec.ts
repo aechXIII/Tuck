@@ -749,3 +749,28 @@ test("paths, names, and versions from the backend show as text, never as markup"
   await expect(settingsPage.locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => Reflect.get(window, "__settingsInjected"))).toBeUndefined();
 });
+
+test("Motionade exports save their settings unless turned off, and only a build with Motionade asks", async ({ page }) => {
+  await start(page, { motionade_available: true });
+  await openSettings(page);
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("motionade settings");
+  await page.locator(".set-result", { hasText: "Save Motionade settings in exports" }).click();
+  const option = page.getByRole("switch", { name: "Save Motionade settings in exports" });
+  await expect(option).toBeChecked();
+  await expect(page.getByText("Import settings… reads them back from the video.", { exact: true })).toBeVisible();
+  await page.getByText("Save Motionade settings in exports", { exact: true }).click();
+  await expect(option).not.toBeChecked();
+  await savedWith(page, "motionade_settings_in_exports", false);
+});
+
+test("without Motionade the files page has no Motionade switch and saves none", async ({ page }) => {
+  await start(page);
+  await openSettings(page, "files");
+  await expect(page.getByRole("switch", { name: "Keep original file dates" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Save Motionade settings in exports" })).toHaveCount(0);
+  await page.getByText("Keep original file dates", { exact: true }).click();
+  await savedWith(page, "keep_file_dates", true);
+  const sent = await page.evaluate(() => window.__tuckFakeBackendCalls?.filter((call) => call.method === "saveSettings")
+    .some((call) => "motionade_settings_in_exports" in (call.args[0] as Record<string, unknown>)));
+  expect(sent).toBe(false);
+});

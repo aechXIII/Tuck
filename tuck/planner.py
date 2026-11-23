@@ -83,6 +83,7 @@ def plan(
     output_subfolder: str = "",
     keep_file_dates: bool = False,
     replace_existing: bool = False,
+    motionade_settings_in_file: bool = False,
 ) -> EncodePlan:
     from .probe import probe
 
@@ -523,6 +524,7 @@ def plan(
         transform=transform,
         keep_file_dates=keep_file_dates,
         replace_existing=replace_existing,
+        motionade_settings_in_file=motionade_settings_in_file and motionade is not None,
         tone_map_hdr=tone_map_hdr,
         bitrate_cap=options.bitrate_cap,
         ten_bit=options.ten_bit,

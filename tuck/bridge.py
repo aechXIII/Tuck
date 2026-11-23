@@ -1368,6 +1368,7 @@ class BridgeAPI:
             "output_location": s.output_location,
             "output_subfolder": s.output_subfolder,
             "keep_file_dates": s.keep_file_dates,
+            "motionade_settings_in_exports": s.motionade_settings_in_exports,
             "notify_when_done": s.notify_when_done,
             "copy_finished_export": s.copy_finished_export,
             "keep_awake": s.keep_awake,

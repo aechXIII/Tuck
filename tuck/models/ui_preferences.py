@@ -118,6 +118,7 @@ FLAG_PREFERENCES: tuple[str, ...] = (
     "reopen_last_videos",
     "remember_edits",
     "keep_file_dates",
+    "motionade_settings_in_exports",
     "notify_when_done",
     "copy_finished_export",
     "keep_awake",

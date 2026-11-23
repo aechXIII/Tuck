@@ -1,4 +1,4 @@
-"""Motionade settings from a smoothie-rs recipe or a blur config.
+"""Motionade settings from a smoothie-rs recipe, a blur config or a Tuck export.
 
 Both tools blend a whole, odd number of made frames for each output frame, with weights drawn
 once per frame. Frame blending gets those weights as its custom weights, and a blur amount that
@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -28,7 +29,9 @@ from ..models.motionade import (
     OutputRate,
     SvpStrings,
 )
+from ..probe import ProbeTimeout, format_tags
 from .chain import MOST_FINAL_WEIGHTS
+from .comment import settings_from_comment
 
 # a recipe or config is a few kilobytes; anything far bigger isn't one
 LARGEST_FILE = 256 * 1024
@@ -47,7 +50,9 @@ class Imported:
 
 
 def read_settings_file(path: Path) -> Imported:
-    """The settings in a smoothie recipe or blur config. Errors name the file."""
+    """The settings in a smoothie recipe, a blur config or a Tuck export. Errors name the file."""
+    if path.suffix.lower() == ".mp4":
+        return _from_export(path)
     try:
         if path.stat().st_size > LARGEST_FILE:
             raise ValueError(f"{path.name} {NOT_SETTINGS}")
@@ -60,6 +65,15 @@ def read_settings_file(path: Path) -> Imported:
         if str(exc) == NOT_SETTINGS:
             raise ValueError(f"{path.name} {NOT_SETTINGS}") from exc
         raise
+
+
+def _from_export(path: Path) -> Imported:
+    # Motionade exports are always MP4s, and Tuck wrote the settings itself, so nothing changes
+    try:
+        comment = format_tags(path).get("comment", "")
+    except (OSError, ProbeTimeout, subprocess.CalledProcessError, ValueError) as exc:
+        raise ValueError(f"Couldn't read {path.name}.") from exc
+    return Imported("tuck", settings_from_comment(comment, path.name), ())
 
 
 def import_settings(text: str) -> Imported:

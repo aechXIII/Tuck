@@ -179,7 +179,7 @@ function isSettingsImport(value: unknown): value is SettingsImport {
 }
 
 function isMotionadeImport(value: unknown): value is MotionadeImport {
-  return isJsonObject(value) && (value.source === "smoothie" || value.source === "blur")
+  return isJsonObject(value) && (value.source === "smoothie" || value.source === "blur" || value.source === "tuck")
     && typeof value.file === "string" && isJsonObject(value.settings) && isStringArray(value.changes);
 }
 

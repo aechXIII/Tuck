@@ -37,6 +37,7 @@ class OutputOptions(TypedDict):
     upscale_suffix: str
     keep_file_dates: bool
     replace_existing: bool
+    motionade_settings_in_file: bool
 
 
 class CutOutputOptions(TypedDict):
@@ -60,6 +61,7 @@ def output_options(settings: AppSettings) -> OutputOptions:
         "upscale_suffix": str(settings.upscale_suffix or "_upscaled_{width}x{height}"),
         "keep_file_dates": settings.keep_file_dates is True,
         "replace_existing": settings.name_taken == NAME_TAKEN_REPLACE,
+        "motionade_settings_in_file": settings.motionade_settings_in_exports is not False,
     }
 
 

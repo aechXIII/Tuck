@@ -5,7 +5,7 @@ import { installCutControls } from "./cut-controls.ts";
 import { createCutState } from "./cut-state.ts";
 import type { CutPlanPreview } from "../../backend/cutting-types.ts";
 import { isJsonObject } from "../../backend/tauri.ts";
-import type { BackendClient, FoundSettings, PlanRequest } from "../../backend/types.ts";
+import type { BackendClient, FoundSettings, MotionadeImport, PlanRequest } from "../../backend/types.ts";
 import type { LutSettingsJSON } from "../../backend/types.ts";
 import { isProbeReady, probeSummary } from "../../state/probe.ts";
 import * as InspectorUi from "../panels/inspector-ui.ts";
@@ -2177,7 +2177,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   // settings imported from smoothie or blur name the card until they're saved or a profile is chosen
-  let imported: { file: string; source: "smoothie" | "blur"; changes: string[] } | null = null;
+  let imported: { file: string; source: MotionadeImport["source"]; changes: string[] } | null = null;
   let importError = "";
 
   async function importSettings(): Promise<void> {
@@ -2230,7 +2230,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     note.textContent = importError;
     note.hidden = !importError;
     if (wf === 3 && imported) {
-      const from = imported.source === "blur" ? "From blur" : "From smoothie";
+      const from = { smoothie: "From smoothie", blur: "From blur", tuck: "From a Tuck export" }[imported.source];
       const count = imported.changes.length;
       el("prof-name").textContent = imported.file;
       el("prof-pick").setAttribute("aria-label", `Profile: ${imported.file}`);

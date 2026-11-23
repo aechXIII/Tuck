@@ -463,6 +463,18 @@ def probe_audio(source: str | Path) -> AudioInfo:
     return _audio_info(source, _run_ffprobe_json(ffprobe_path, source, "probing audio"))
 
 
+def format_tags(source: str | Path) -> dict[str, str]:
+    """The file's own tags (title, comment and the like), keys in lower case."""
+    ffprobe_path = media_tools.find_ffprobe()
+    if not ffprobe_path:
+        raise FileNotFoundError("ffprobe is not available")
+    tags = _run_ffprobe_json(ffprobe_path, Path(source), "reading tags").get("format", {})
+    tags = tags.get("tags", {}) if isinstance(tags, dict) else {}
+    if not isinstance(tags, dict):
+        return {}
+    return {str(key).lower(): str(value) for key, value in tags.items()}
+
+
 def _audio_info(source: Path, data: dict) -> AudioInfo:
     audio_stream = next(
         (stream for stream in data.get("streams", []) if stream.get("codec_type") == "audio"),

@@ -151,7 +151,8 @@ pub enum ImportFileKind {
 fn import_file_filter(kind: Option<ImportFileKind>) -> (&'static str, &'static [&'static str]) {
     match kind.unwrap_or(ImportFileKind::Profiles) {
         ImportFileKind::Profiles => ("JSON profiles", &["json"]),
-        ImportFileKind::Motionade => ("smoothie and blur settings", &["ini", "cfg"]),
+        // a Tuck export carries its Motionade settings in its comment
+        ImportFileKind::Motionade => ("smoothie, blur and Tuck settings", &["ini", "cfg", "mp4"]),
     }
 }
 
@@ -799,7 +800,10 @@ mod tests {
             serde_json::from_value::<ImportFileKind>(serde_json::json!("motionade")).unwrap();
         assert_eq!(
             import_file_filter(Some(kind)),
-            ("smoothie and blur settings", &["ini", "cfg"][..])
+            (
+                "smoothie, blur and Tuck settings",
+                &["ini", "cfg", "mp4"][..]
+            )
         );
         assert!(serde_json::from_value::<ImportFileKind>(serde_json::json!("exe")).is_err());
     }
