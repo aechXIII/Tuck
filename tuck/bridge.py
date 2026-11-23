@@ -1351,6 +1351,7 @@ class BridgeAPI:
             "upscale_suffix": getattr(s, "upscale_suffix", "_upscaled_{width}x{height}")
             or "_upscaled_{width}x{height}",
             "cut_suffix": s.cut_suffix,
+            "motionade_suffix": s.motionade_suffix or "_motionade",
             "gif_settings": dict(s.gif_settings),
             "timeline_snap": s.timeline_snap,
             "timeline_keyframes": s.timeline_keyframes,
@@ -1432,6 +1433,7 @@ class BridgeAPI:
             "compression_suffix",
             "upscale_suffix",
             "cut_suffix",
+            "motionade_suffix",
             "shortcut_overrides",
             "output_location",
             "output_subfolder",

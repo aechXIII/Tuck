@@ -240,6 +240,25 @@ def test_motionade_keeps_the_recordings_rate_and_names_it(tmp_path):
     assert Path(result.output).name == "replay_motionade_59.94.mp4"
 
 
+def test_motionade_names_its_exports_with_the_suffix_from_settings(tmp_path):
+    from tuck.models import AppSettings
+    from tuck.planner import plan
+    from tuck.planner_options import output_options
+
+    source = tmp_path / "replay.mp4"
+    source.write_bytes(b"source")
+    named = AppSettings(motionade_suffix="_smooth_{fps}", compression_suffix="_small")
+    result = plan(
+        source,
+        Profile(name="Smooth", two_pass=False),
+        request=PlanRequest(source=str(source), motionade=MotionadeSettings()),
+        source_info=_info(),
+        **output_options(named),
+    )
+    assert Path(result.output).name == "replay_smooth_60.mp4"
+    assert output_options(AppSettings())["motionade_suffix"] == "_motionade"
+
+
 @pytest.mark.parametrize(
     ("info", "message"),
     [

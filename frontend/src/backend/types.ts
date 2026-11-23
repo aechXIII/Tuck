@@ -56,6 +56,7 @@ export interface QueuedIdsPayload extends JsonObject {
 export interface Settings extends JsonObject {
   readonly profiles?: readonly Profile[];
   readonly cut_suffix?: string;
+  readonly motionade_suffix?: string;
   readonly timeline_snap?: boolean;
   /** the Save as GIF settings last saved with */
   readonly gif_settings?: JsonObject;

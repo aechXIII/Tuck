@@ -129,6 +129,7 @@ type View = "page" | "editor" | "shortcut-choices" | "search";
 const DEFAULT_COMPRESSION_SUFFIX = "_tucked_{size}";
 const DEFAULT_UPSCALE_SUFFIX = "_upscaled_{width}x{height}";
 const DEFAULT_CUT_SUFFIX = "_cut";
+const DEFAULT_MOTIONADE_SUFFIX = "_motionade";
 const EXAMPLE_NAME = "Morning ride";
 // a lone field in a row takes a select's width (`.set-row-control .custom-select`), so a card's
 // controls share one left edge and a field's placeholder fits
@@ -156,6 +157,7 @@ const RESOLUTIONS = [
 const NAMING_TOKENS: Readonly<Record<string, readonly string[]>> = {
   "set-cs": ["{size}"],
   "set-us": ["{width}", "{height}"],
+  "set-ms": ["{fps}"],
 };
 
 export function installSettings(deps: SettingsDeps): SettingsApi {
@@ -647,7 +649,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
   function filesPage(s: SettingsRecord): Content {
     const location = str(s.output_location, s.output_dir ? "folder" : "source");
     const folder = str(s.output_dir);
-    const naming = (setting: string, id: string, label: string, value: string, icon: "compress" | "upscale" | "cut") =>
+    const naming = (setting: string, id: string, label: string, value: string, icon: "compress" | "upscale" | "cut" | "echoes") =>
       row({
         setting,
         label,
@@ -714,6 +716,10 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       naming("suffix-compression", "set-cs", "Compress", str(s.compression_suffix, DEFAULT_COMPRESSION_SUFFIX) || DEFAULT_COMPRESSION_SUFFIX, "compress"),
       naming("suffix-upscale", "set-us", "Upscale", str(s.upscale_suffix, DEFAULT_UPSCALE_SUFFIX) || DEFAULT_UPSCALE_SUFFIX, "upscale"),
       naming("suffix-cut", "set-cuts", "Lossless cut", str(s.cut_suffix, DEFAULT_CUT_SUFFIX) || DEFAULT_CUT_SUFFIX, "cut"),
+      // fourth, as on the task bar, and only in a build that makes Motionade exports
+      s.motionade_available === true
+        ? naming("suffix-motionade", "set-ms", "Motionade", str(s.motionade_suffix, DEFAULT_MOTIONADE_SUFFIX) || DEFAULT_MOTIONADE_SUFFIX, "echoes")
+        : null,
       row({
         setting: "name-taken",
         label: "If the name is taken",
@@ -1017,6 +1023,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
           compression_suffix: input("set-cs").value.trim() || DEFAULT_COMPRESSION_SUFFIX,
           upscale_suffix: input("set-us").value.trim() || DEFAULT_UPSCALE_SUFFIX,
           cut_suffix: input("set-cuts").value.trim() || DEFAULT_CUT_SUFFIX,
+          ...(byId("set-ms") ? { motionade_suffix: input("set-ms").value.trim() || DEFAULT_MOTIONADE_SUFFIX } : {}),
           name_taken: radio("set-name-taken", "number"),
         };
       }
@@ -1064,6 +1071,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     if (lower.includes("lossless cut suffix") || lower.includes("cut_suffix")) return "set-cuts";
     if (lower.includes("compress suffix") || lower.includes("compression_suffix")) return "set-cs";
     if (lower.includes("upscale suffix") || lower.includes("upscale_suffix")) return "set-us";
+    if (lower.includes("motionade suffix") || lower.includes("motionade file names") || lower.includes("motionade_suffix")) return "set-ms";
     if ((lower.includes("folder name") || lower.includes("export folder")) && "output_subfolder" in patch)
       return "set-subfolder";
     return null;
@@ -1350,6 +1358,8 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       return `${EXAMPLE_NAME}${(suffix || DEFAULT_COMPRESSION_SUFFIX).replace("{size}", "20MB")}.mp4`;
     if (id === "set-us")
       return `${EXAMPLE_NAME}${(suffix || DEFAULT_UPSCALE_SUFFIX).replace("{width}", "2560").replace("{height}", "1440")}.mp4`;
+    if (id === "set-ms")
+      return `${EXAMPLE_NAME}${(suffix || DEFAULT_MOTIONADE_SUFFIX).replace("{fps}", "60")}.mp4`;
     return `${EXAMPLE_NAME}${suffix || DEFAULT_CUT_SUFFIX}.mp4`;
   }
 

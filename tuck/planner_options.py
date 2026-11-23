@@ -35,6 +35,7 @@ class OutputOptions(TypedDict):
     output_subfolder: str
     compression_suffix: str
     upscale_suffix: str
+    motionade_suffix: str
     keep_file_dates: bool
     replace_existing: bool
     motionade_settings_in_file: bool
@@ -59,6 +60,7 @@ def output_options(settings: AppSettings) -> OutputOptions:
         "output_subfolder": subfolder,
         "compression_suffix": str(settings.compression_suffix or "_tucked_{size}"),
         "upscale_suffix": str(settings.upscale_suffix or "_upscaled_{width}x{height}"),
+        "motionade_suffix": str(settings.motionade_suffix or "_motionade"),
         "keep_file_dates": settings.keep_file_dates is True,
         "replace_existing": settings.name_taken == NAME_TAKEN_REPLACE,
         "motionade_settings_in_file": settings.motionade_settings_in_exports is not False,

@@ -83,8 +83,12 @@ def normalize_cut_suffix(value: object) -> str:
     return value
 
 
-# the encode suffixes; {size}, {width} and {height} are filled in with numbers
-_ENCODE_SUFFIX_LABELS = {"compression_suffix": "compress", "upscale_suffix": "upscale"}
+# the encode suffixes; {size}, {width}, {height} and Motionade's {fps} are filled in with numbers
+_ENCODE_SUFFIX_LABELS = {
+    "compression_suffix": "compress",
+    "upscale_suffix": "upscale",
+    "motionade_suffix": "Motionade",
+}
 ENCODE_SUFFIXES: tuple[str, ...] = tuple(_ENCODE_SUFFIX_LABELS)
 
 

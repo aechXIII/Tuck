@@ -1788,12 +1788,20 @@ class TestStoredEncodeSuffixes:
 
         _isolate(tmp_path, monkeypatch)
         settings_path().write_text(
-            json.dumps({"version": 1, "compression_suffix": bad, "upscale_suffix": bad}),
+            json.dumps(
+                {
+                    "version": 1,
+                    "compression_suffix": bad,
+                    "upscale_suffix": bad,
+                    "motionade_suffix": bad,
+                }
+            ),
             encoding="utf-8",
         )
         loaded = SettingsManager().load()
         assert loaded.compression_suffix == AppSettings().compression_suffix
         assert loaded.upscale_suffix == AppSettings().upscale_suffix
+        assert loaded.motionade_suffix == "_motionade"
         assert "compression_suffix" in caplog.text
 
     def test_a_good_stored_suffix_is_kept(self, tmp_path, monkeypatch):
@@ -1823,6 +1831,8 @@ class TestSavingEncodeSuffixes:
             ("upscale_suffix", "_a\tb", "upscale suffix cannot contain"),
             ("compression_suffix", "  ", "Enter a suffix for compress file names."),
             ("upscale_suffix", 3, "upscale_suffix must be a string"),
+            ("motionade_suffix", "_smooth/{fps}", "Motionade suffix cannot contain"),
+            ("motionade_suffix", "", "Enter a suffix for Motionade file names."),
         ],
     )
     def test_a_suffix_that_would_break_the_file_name_is_refused(

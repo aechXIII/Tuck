@@ -87,6 +87,7 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
   { id: "suffix-compression", page: "files", label: "Compress file names", keywords: "suffix naming size" },
   { id: "suffix-upscale", page: "files", label: "Upscale file names", keywords: "suffix naming width height" },
   { id: "suffix-cut", page: "files", label: "Lossless cut file names", keywords: "suffix naming" },
+  { id: "suffix-motionade", page: "files", label: "Motionade file names", keywords: "suffix naming fps frame rate" },
   { id: "name-taken", page: "files", label: "If the name is taken", keywords: "overwrite replace exists collision number duplicate" },
   { id: "copy-export", page: "queue", label: "Copy the exported video", keywords: "clipboard paste discord chat finished done single file" },
   { id: "show-folder", page: "queue", label: "Show the last export in its folder", keywords: "open explorer reveal finished done queue" },

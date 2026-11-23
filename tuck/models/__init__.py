@@ -1667,6 +1667,8 @@ class AppSettings:
     check_updates: bool = True
     last_update_check: str = ""
     compression_suffix: str = "_tucked_{size}"
+    # {fps} is the export's frame rate; left out by default, since most keep the recording's
+    motionade_suffix: str = "_motionade"
     upscale_suffix: str = "_upscaled_{width}x{height}"
     clear_completed_automatically: bool = False
     # a video leaves the Library once its export finishes

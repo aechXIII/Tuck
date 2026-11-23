@@ -774,3 +774,26 @@ test("without Motionade the files page has no Motionade switch and saves none", 
     .some((call) => "motionade_settings_in_exports" in (call.args[0] as Record<string, unknown>)));
   expect(sent).toBe(false);
 });
+
+test("Motionade has its own file name, with the frame rate as a token", async ({ page }) => {
+  await start(page, { motionade_available: true });
+  await openSettings(page, "files");
+  const row = page.locator('[data-setting="suffix-motionade"]');
+  const field = page.getByLabel("Motionade suffix", { exact: true });
+  await expect(field).toHaveValue("_motionade");
+  await expect(row.locator(".set-desc")).toHaveText("Morning ride_motionade.mp4");
+  await field.press("End");
+  await field.pressSequentially("_");
+  await row.locator("summary").click();
+  await row.getByRole("menuitem", { name: "{fps}" }).click();
+  await expect(field).toHaveValue("_motionade_{fps}");
+  await expect(row.locator(".set-desc")).toHaveText("Morning ride_motionade_60.mp4");
+  await savedWith(page, "motionade_suffix", "_motionade_{fps}");
+});
+
+test("without Motionade there is no Motionade file name", async ({ page }) => {
+  await start(page);
+  await openSettings(page, "files");
+  await expect(page.getByLabel("Lossless cut suffix", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-setting="suffix-motionade"]')).toHaveCount(0);
+});
