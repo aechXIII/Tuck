@@ -1187,6 +1187,9 @@ class EncodePlan:
     explicit_bitrate: int = 0
     lut_filter_path: str = ""
     source_info: VideoInfo | None = None
+    # seconds to the first keyframe of a source cut without starting on one; the export shows
+    # that keyframe's picture in place of the ones before it, which can't be decoded
+    clean_start: float = 0.0
     profile_id: str = ""
     workflow: str = WORKFLOW_COMPRESSION
     rate_control_method: str = RCM_CBR

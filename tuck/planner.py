@@ -85,7 +85,7 @@ def plan(
     replace_existing: bool = False,
     motionade_settings_in_file: bool = False,
 ) -> EncodePlan:
-    from .probe import probe
+    from .probe import clean_start, probe
 
     source = Path(source)
     info = source_info if source_info is not None else probe(source)
@@ -511,6 +511,7 @@ def plan(
         target_size=target_size,
         explicit_bitrate=explicit_br if rate_ctrl == RC_EXPLICIT_BITRATE else 0,
         source_info=info,
+        clean_start=clean_start(source),
         profile_id=profile.profile_id or "",
         workflow=workflow,
         rate_control_method=rc_method,

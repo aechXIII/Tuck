@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -26,6 +27,8 @@ _QUARTER_TURN = 90
 _FULL_TURN = 360
 _PROBE_TIMEOUT = 60  # seconds
 _PROBE_MAX_PACKETS = 1000
+# how far into a video its first keyframe is looked for
+_CLEAN_START_SECONDS = 30
 
 NO_VIDEO_MESSAGE = "This file has no video."
 NO_AUDIO_MESSAGE = "This file has no sound."
@@ -131,6 +134,52 @@ def first_video_frame(
             if isinstance(frame, VideoFrame):
                 return frame
     return None
+
+
+def clean_start(source: str | Path) -> float:
+    """Seconds from the start of a video that was cut without starting on a keyframe to its
+    first keyframe, on the clock FFmpeg reads the file with; 0 for a video that starts on one.
+
+    The pictures before that keyframe lean on pictures that were cut away. FFmpeg 7.1's HEVC
+    decoder builds them on gray and shows them, and its H.264 and AV1 decoders leave them out.
+    A keyframe that doesn't turn up early on also gives 0, so such a video is read as before.
+    """
+    path = Path(source)
+    try:
+        stat = path.stat()
+    except OSError:
+        return 0.0
+    return _clean_start((str(path), stat.st_size, stat.st_mtime_ns))
+
+
+# every plan asks, and opening a long recording takes tens of milliseconds
+@functools.lru_cache(maxsize=64)
+def _clean_start(file: tuple[str, int, int]) -> float:
+    # the path, size and modified time, so a changed file is read again
+    source = file[0]
+    load_media_libraries()
+    import av
+    from av.error import FFmpegError
+
+    try:
+        with av.open(source, timeout=_PROBE_TIMEOUT) as container:
+            if not container.streams.video:
+                return 0.0
+            stream = container.streams.video[0]
+            base = stream.time_base
+            # FFmpeg counts an input's time from its earliest stream
+            origin = Fraction(container.start_time or 0, 1_000_000)
+            for count, packet in enumerate(container.demux(stream)):
+                if packet.pts is None or base is None:
+                    return 0.0
+                at = packet.pts * base - origin
+                if packet.is_keyframe:
+                    return max(0.0, float(at)) if count else 0.0
+                if at > _CLEAN_START_SECONDS:
+                    return 0.0
+    except (FFmpegError, OSError, ValueError):
+        return 0.0
+    return 0.0
 
 
 def _ratio(value: Fraction | None) -> str:

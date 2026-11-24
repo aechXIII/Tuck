@@ -231,9 +231,32 @@ def _place_video(graph_parts: list[str], segments: list[Segment], fps: float) ->
     return result
 
 
+def held_start_filters(plan: EncodePlan, read_from: float = 0.0) -> list[str]:
+    """Filters that show a source's first clean picture in place of the ones before it.
+
+    A source cut without starting on a keyframe begins with pictures that lean on ones cut away
+    (`plan.clean_start`). FFmpeg 7.1's HEVC decoder builds them on gray, and its H.264 and AV1
+    decoders leave them out, which leaves the picture starting late or, once segments are cut
+    with STARTPTS, out of step with the sound. `read_from` is where the input's reading starts,
+    which the filters count as 0.
+    """
+    info = plan.source_info
+    rate = info.decision_fps if info is not None else 0.0
+    held = plan.clean_start - read_from
+    if not math.isfinite(held) or rate <= 0 or held * rate <= 0.5:
+        return []
+    fps = Fraction(rate).limit_denominator(100_000)
+    return [
+        f"trim=start={held - 0.5 / rate:.6f}",
+        # copies of the first picture left fill the start back to 0
+        f"fps={fps.numerator}/{fps.denominator}:start_time=0",
+    ]
+
+
 def placed_source_video_graph(plan: EncodePlan, filters: list[str], fps: float) -> list[str]:
     parts = []
     labels = []
+    held = "".join(f"{step}," for step in held_start_filters(plan))
     cursor = 0
     rate = Fraction(fps).limit_denominator(100_000)
     clock = f"settb={rate.denominator}/{rate.numerator},setpts=N"
@@ -259,7 +282,7 @@ def placed_source_video_graph(plan: EncodePlan, filters: list[str], fps: float) 
             chain += f",tpad=start={first - cursor}:start_mode=add:color=black"
         if index == last and first + count < total_frames:
             chain += f",tpad=stop={total_frames - first - count}:stop_mode=add:color=black"
-        parts.append(f"[0:v]{chain}[placed_source{index}]")
+        parts.append(f"[0:v]{held}{chain}[placed_source{index}]")
         labels.append(f"[placed_source{index}]")
         cursor = first + count
     if not labels:
@@ -410,14 +433,17 @@ def _tmix_graph(
     download: bool = False,
     positioned: bool = False,
     cuda: bool = False,
+    held: list[str] | None = None,
 ) -> list[str]:
     """Blend the selected source pictures, then join segments on the output clock.
 
     With `cuda` the pictures stay on the GPU: `equal_cuda` gives tmix's window and each
     rounding the CPU graph uses, half up for equal weights and FFmpeg's float sum otherwise.
+    `held` comes first on the source, from `held_start_filters`.
     """
+    held = held or []
     if blend.weighted:
-        return _weighted_mix_graph(blend, video_filters, download=download)
+        return _weighted_mix_graph(blend, video_filters, download=download, held=held)
     rate = blend.rate
     parts: list[str] = []
     labels: list[str] = []
@@ -431,7 +457,9 @@ def _tmix_graph(
             count % 2 == 1 and parsed_weights == {pack("f", 1.0)}
         )
         clock = [f"settb={rate.denominator}/{rate.numerator}", "setpts=N"]
-        chain = (["hwdownload", "format=nv12"] if download else []) + [
+        chain = [
+            *held,
+            *(["hwdownload", "format=nv12"] if download else []),
             f"trim=start={_tmix_time(piece.start)}:end={_tmix_time(piece.end)}",
             "setpts=PTS-STARTPTS",
         ]
@@ -506,14 +534,16 @@ def _tmix_graph(
     return parts
 
 
-def _weighted_mix_graph(blend: TmixBlend, video_filters: list[str], *, download: bool) -> list[str]:
+def _weighted_mix_graph(
+    blend: TmixBlend, video_filters: list[str], *, download: bool, held: list[str]
+) -> list[str]:
     """A weighted blend in the source's YUV planes, or in RGB, where `video_filters` already end
     in the conversion back to YUV."""
     clock = [f"settb={blend.rate.denominator}/{blend.rate.numerator}", "setpts=N"]
     branches = sum(sum(weight > 0 for weight in piece.weights) for piece in blend.pieces)
     first = blend.pieces[0]
     # every piece shares one trim, from the first source frame its numbering counts
-    chain = [f"trim=start={_tmix_time(first.start)}:end={_tmix_time(first.end)}"]
+    chain = [*held, f"trim=start={_tmix_time(first.start)}:end={_tmix_time(first.end)}"]
     if download:
         chain += ["hwdownload", "format=nv12"]
     if not blend.rgb_matrix:
@@ -1225,6 +1255,8 @@ def build_base_cmd(
                     download=hardware_decode is not None and not cuda_blend,
                     positioned=positioned,
                     cuda=cuda_blend,
+                    # a seeked read starts on a clean keyframe, past any pictures to hold
+                    held=held_start_filters(plan) if seek is None else [],
                 )
             )
             if blend.weighted and not positioned:
@@ -1249,11 +1281,12 @@ def build_base_cmd(
                 and not loudness
             )
             source_audio_inputs: list[str] = []
+            held = "".join(f"{step}," for step in held_start_filters(plan))
             for index, segment in enumerate(segments):
                 start = fmt_ffmpeg_time(segment.start)
                 end = fmt_ffmpeg_time(segment.end)
                 graph_parts.append(
-                    f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS[v{index}]"
+                    f"[0:v]{held}trim=start={start}:end={end},setpts=PTS-STARTPTS[v{index}]"
                 )
                 video_inputs.append(f"[v{index}]")
                 if combined_source_concat:
@@ -1266,7 +1299,7 @@ def build_base_cmd(
                     source_audio_inputs.append(f"[a{index}]")
 
             if not video_inputs:
-                graph_parts.append("[0:v]setpts=PTS-STARTPTS[v0]")
+                graph_parts.append(f"[0:v]{held}setpts=PTS-STARTPTS[v0]")
                 video_inputs.append("[v0]")
 
             if len(segments) > 1:
@@ -1373,6 +1406,9 @@ def build_base_cmd(
             # picture; the blending paths already end the output at the piece's length
             cmd += ["-t", fmt_ffmpeg_time(trim_duration)]
     else:
+        # the input is seeked to the trim start, which the filters count as 0
+        read_from = trim_start if single_segment and trim_start > 0.001 else 0.0
+        video_filters = [*held_start_filters(plan, read_from), *video_filters]
         # explicit maps, so FFmpeg's own stream choice can't swap tracks or pick subtitles
         cmd += ["-map", "0:v:0"]
         if source_audio_active:

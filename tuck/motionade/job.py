@@ -126,8 +126,14 @@ def _decode_filters(
     pad: int,
     *,
     leading: int = 0,
+    origin: int = 0,
 ) -> str:
     filters: list[str] = []
+    if origin:
+        # the count starts at the first picture PyAV decodes, the first keyframe of a video cut
+        # without starting on one; FFmpeg 7.1's HEVC decoder also shows the pictures before it,
+        # built on gray
+        filters.append(f"trim=start={float((origin - Fraction(1, 2)) / rate):.6f}")
     if info.variable_frame_rate:
         # SVP needs evenly spaced frames; trim counts frames on that even clock
         filters.append(f"fps={rate.numerator}/{rate.denominator}")
@@ -171,6 +177,7 @@ def _decode_command(
     *,
     threads: int = 4,
     leading: int = 0,
+    origin: int = 0,
 ) -> list[str]:
     info = plan.source_info
     if info is None:
@@ -185,7 +192,7 @@ def _decode_command(
         "-i",
         plan.source,
         "-vf",
-        _decode_filters(info, chain.source_rate, start, end, pad, leading=leading),
+        _decode_filters(info, chain.source_rate, start, end, pad, leading=leading, origin=origin),
         "-an",
         "-fps_mode",
         "passthrough",
@@ -575,7 +582,15 @@ def _make_stretch(
     end = start + span
     decode: dict[str, object] = {
         "command": _decode_command(
-            plan, chain, ffmpeg, start, end, pad, threads=decode_threads, leading=leading
+            plan,
+            chain,
+            ffmpeg,
+            start,
+            end,
+            pad,
+            threads=decode_threads,
+            leading=leading,
+            origin=origin,
         ),
         "behind": behind,
         "ahead": budget.ahead_frames,

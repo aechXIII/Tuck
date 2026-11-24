@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..models import EncodePlan, OutputGeometry, Segment, calculate_transform_geometry
 from ..models.gif import DITHER_OFF, DITHER_PATTERN, PALETTE_FRAME, GifSettings
-from .command import placed_source_video_graph
+from .command import held_start_filters, placed_source_video_graph
 from .filters import build_plan_video_filters, join_video_filters
 
 # when a size limit is set: lower the frame rate through these first, then the width
@@ -113,7 +113,8 @@ def build_gif_command(
         for index, segment in enumerate(segments):
             cmd += ["-ss", f"{segment.start:.6f}", "-t", f"{segment.duration:.6f}"]
             cmd += ["-i", plan.source]
-            parts.append(f"[{index}:v]setpts=PTS-STARTPTS[seg{index}]")
+            held = "".join(f"{step}," for step in held_start_filters(plan, segment.start))
+            parts.append(f"[{index}:v]{held}setpts=PTS-STARTPTS[seg{index}]")
         if len(segments) > 1:
             parts.append(
                 "".join(f"[seg{i}]" for i in range(len(segments)))
