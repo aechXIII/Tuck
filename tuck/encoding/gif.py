@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..models import EncodePlan, OutputGeometry, Segment, calculate_transform_geometry
 from ..models.gif import DITHER_OFF, DITHER_PATTERN, PALETTE_FRAME, GifSettings
+from ..probe import clean_read_start
 from .command import held_start_filters, placed_source_video_graph
 from .filters import build_plan_video_filters, join_video_filters
 
@@ -111,9 +112,15 @@ def build_gif_command(
     else:
         # each segment is its own input, so FFmpeg seeks to it instead of decoding up to it
         for index, segment in enumerate(segments):
-            cmd += ["-ss", f"{segment.start:.6f}", "-t", f"{segment.duration:.6f}"]
+            # from a real keyframe at or before the segment, when the file flags others too
+            read_from = clean_read_start(plan.source, segment.start)
+            skip = segment.start - read_from
+            cmd += ["-ss", f"{read_from:.6f}", "-t", f"{segment.duration + skip:.6f}"]
             cmd += ["-i", plan.source]
-            held = "".join(f"{step}," for step in held_start_filters(plan, segment.start))
+            steps = held_start_filters(plan, read_from)
+            if skip > 0:
+                steps.append(f"trim=start={skip:.6f}")
+            held = "".join(f"{step}," for step in steps)
             parts.append(f"[{index}:v]{held}setpts=PTS-STARTPTS[seg{index}]")
         if len(segments) > 1:
             parts.append(

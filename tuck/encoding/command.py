@@ -44,6 +44,7 @@ from ..models.encoding_policy import (
     native_preset_for_encoder,
 )
 from ..motionade.comment import export_comment
+from ..probe import clean_read_start
 from . import filters as _filters
 from .filters import build_plan_video_filters, join_video_filters
 from .hardware_decoding import BLEND_DECODE_CODECS
@@ -1152,11 +1153,24 @@ def build_base_cmd(
     seek = blend.seek if blend is not None else None
     # the sound is read from the start, so its decoding (AAC priming included) is unchanged
     separate_source_audio = seek is not None and source_audio_active
+    # where an unfiltered export reads the source from, which its filters count as 0, and how
+    # much of that reading comes before the trim
+    read_from = 0.0
+    skip = 0.0
     if seek is not None:
         # -copyts keeps the clock of a read from the start, which the graph's trims use
         cmd += ["-copyts", "-start_at_zero", "-ss", _tmix_time(seek)]
     elif not filtered_timeline and single_segment and trim_start > 0.001:
-        cmd += ["-ss", fmt_ffmpeg_time(trim_start)]
+        read_from = clean_read_start(source, trim_start)
+        if read_from >= trim_start:
+            read_from = trim_start
+            cmd += ["-ss", fmt_ffmpeg_time(trim_start)]
+        else:
+            # FFmpeg's jump to the trim would land on a picture flagged as a keyframe that
+            # isn't one, so the reading starts at a real keyframe and skips to the trim
+            if read_from > 0:
+                cmd += ["-ss", f"{read_from:.6f}"]
+            skip = trim_start - read_from
     if hardware_decode is not None:
         # retry a decoder failure instead of publishing an export with dropped pictures
         cmd += hardware_decode.input_args
@@ -1200,6 +1214,9 @@ def build_base_cmd(
         else:
             subtitle_map = f"0:s:{subtitle_track}?"
 
+    if skip > 0:
+        # after every input, so it drops the start of each stream written
+        cmd += ["-ss", f"{skip:.6f}"]
     if not filtered_timeline and (
         single_segment
         and trim_duration > 0.001
@@ -1406,8 +1423,6 @@ def build_base_cmd(
             # picture; the blending paths already end the output at the piece's length
             cmd += ["-t", fmt_ffmpeg_time(trim_duration)]
     else:
-        # the input is seeked to the trim start, which the filters count as 0
-        read_from = trim_start if single_segment and trim_start > 0.001 else 0.0
         video_filters = [*held_start_filters(plan, read_from), *video_filters]
         # explicit maps, so FFmpeg's own stream choice can't swap tracks or pick subtitles
         cmd += ["-map", "0:v:0"]

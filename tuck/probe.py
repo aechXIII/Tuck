@@ -12,12 +12,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import media_tools
+from .cutting.bitstream import nal_length_size
+from .cutting.timeline import is_clean_entry
 from .media_libraries import load_media_libraries, media_libraries_loading
 from .models import AudioInfo, VideoInfo
 
 # imported inside functions after load_media_libraries(), so the backend starts without them
 if TYPE_CHECKING:
     from av.container import InputContainer
+    from av.packet import Packet
     from av.video.frame import VideoFrame
     from av.video.stream import VideoStream
 
@@ -29,6 +32,8 @@ _PROBE_TIMEOUT = 60  # seconds
 _PROBE_MAX_PACKETS = 1000
 # how far into a video its first keyframe is looked for
 _CLEAN_START_SECONDS = 30
+# how far back from a trim a real keyframe is looked for, a wider look each time
+_CLEAN_SEARCH_SECONDS = (2, 8, 30)
 
 NO_VIDEO_MESSAGE = "This file has no video."
 NO_AUDIO_MESSAGE = "This file has no sound."
@@ -136,6 +141,25 @@ def first_video_frame(
     return None
 
 
+def _decodes_alone(packet: Packet, codec: str, length_size: int | None) -> bool:
+    """Whether decoding can start at this packet. Some recordings flag every picture as a
+    keyframe, so for H.264 and HEVC the picture's own type has the last word."""
+    if not packet.is_keyframe:
+        return False
+    clean = is_clean_entry(codec, bytes(packet), length_size)
+    return True if clean is None else clean
+
+
+def _file_key(source: str | Path) -> tuple[str, int, int] | None:
+    # the path, size and modified time, so a changed file is read again
+    path = Path(source)
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (str(path), stat.st_size, stat.st_mtime_ns)
+
+
 def clean_start(source: str | Path) -> float:
     """Seconds from the start of a video that was cut without starting on a keyframe to its
     first keyframe, on the clock FFmpeg reads the file with; 0 for a video that starts on one.
@@ -144,42 +168,108 @@ def clean_start(source: str | Path) -> float:
     decoder builds them on gray and shows them, and its H.264 and AV1 decoders leave them out.
     A keyframe that doesn't turn up early on also gives 0, so such a video is read as before.
     """
-    path = Path(source)
-    try:
-        stat = path.stat()
-    except OSError:
-        return 0.0
-    return _clean_start((str(path), stat.st_size, stat.st_mtime_ns))
+    file = _file_key(source)
+    return 0.0 if file is None else _clean_start(file)
 
 
 # every plan asks, and opening a long recording takes tens of milliseconds
 @functools.lru_cache(maxsize=64)
 def _clean_start(file: tuple[str, int, int]) -> float:
-    # the path, size and modified time, so a changed file is read again
-    source = file[0]
     load_media_libraries()
     import av
     from av.error import FFmpegError
 
     try:
-        with av.open(source, timeout=_PROBE_TIMEOUT) as container:
+        with av.open(file[0], timeout=_PROBE_TIMEOUT) as container:
             if not container.streams.video:
                 return 0.0
             stream = container.streams.video[0]
             base = stream.time_base
+            codec = stream.codec_context.codec.canonical_name
+            length_size = nal_length_size(codec, stream.codec_context.extradata)
             # FFmpeg counts an input's time from its earliest stream
             origin = Fraction(container.start_time or 0, 1_000_000)
             for count, packet in enumerate(container.demux(stream)):
                 if packet.pts is None or base is None:
                     return 0.0
                 at = packet.pts * base - origin
-                if packet.is_keyframe:
+                if _decodes_alone(packet, codec, length_size):
                     return max(0.0, float(at)) if count else 0.0
                 if at > _CLEAN_START_SECONDS:
                     return 0.0
     except (FFmpegError, OSError, ValueError):
         return 0.0
     return 0.0
+
+
+def clean_read_start(source: str | Path, at: float) -> float:
+    """Where to start reading a video for a piece that begins `at` seconds in, on the clock
+    FFmpeg reads the file with.
+
+    That is `at` itself when FFmpeg's jump there lands on a picture that decodes by itself.
+    When a recording flags pictures between keyframes as keyframes, the jump lands on one of
+    those and the piece starts gray (HEVC) or late (H.264), so this gives the last real keyframe
+    before `at` instead, or 0 to read from the start. A file it can't read gives `at`, and so
+    does one with no real keyframe in the last half minute before `at`, as before.
+    """
+    if at <= 0:
+        return 0.0
+    file = _file_key(source)
+    return at if file is None else _clean_read_start(file, at)
+
+
+@functools.lru_cache(maxsize=256)
+def _clean_read_start(file: tuple[str, int, int], at: float) -> float:
+    load_media_libraries()
+    import av
+    from av.error import FFmpegError
+
+    try:
+        with av.open(file[0], timeout=_PROBE_TIMEOUT) as container:
+            if not container.streams.video:
+                return at
+            stream = container.streams.video[0]
+            if stream.time_base is None:
+                return at
+            base: Fraction = stream.time_base
+            codec = stream.codec_context.codec.canonical_name
+            length_size = nal_length_size(codec, stream.codec_context.extradata)
+            origin = container.start_time or 0
+
+            def seconds(ticks: int) -> float:
+                return float(ticks * base - Fraction(origin, 1_000_000))
+
+            # FFmpeg jumps on the default stream in microseconds, as this does
+            container.seek(math.floor(at * 1_000_000) + origin, backward=True)
+            landing = next(container.demux(stream), None)
+            if landing is None or landing.pts is None:
+                return at
+            if _decodes_alone(landing, codec, length_size):
+                return at
+            for back in _CLEAN_SEARCH_SECONDS:
+                start = max(0.0, at - back)
+                container.seek(math.floor(start * 1_000_000) + origin, backward=True)
+                found: float | None = None
+                for packet in container.demux(stream):
+                    if packet.pts is None:
+                        break
+                    decoded = seconds(packet.dts if packet.dts is not None else packet.pts)
+                    if decoded > at:
+                        break
+                    # shown by `at`, so every picture from `at` on decodes from it
+                    if seconds(packet.pts) <= at and _decodes_alone(packet, codec, length_size):
+                        found = decoded
+                if found is not None:
+                    # FFmpeg's jump goes by decode times and lands on the last picture decoded
+                    # at or before the time asked, so aiming at the keyframe's display time
+                    # lands on a picture decoded after it. Aimed at its decode time, rounded
+                    # down, it lands on it or before; pictures before it are shown before `at`
+                    return max(0.0, math.floor(found * 1_000_000) / 1_000_000)
+                if start == 0:
+                    return 0.0
+    except (FFmpegError, OSError, ValueError):
+        return at
+    return at
 
 
 def _ratio(value: Fraction | None) -> str:

@@ -1,5 +1,6 @@
 """A video cut without starting on a keyframe exports with its first clean picture shown in place
-of the pictures before it, which lean on pictures that were cut away."""
+of the pictures before it, which lean on pictures that were cut away. A trimmed export reads from
+a real keyframe even when the file flags every picture as one."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from tuck.models import RCM_CRF, EncodePlan, PlanRequest, Profile, Segment, Vide
 from tuck.models.gif import GifSettings
 from tuck.motionade.job import _decode_filters
 from tuck.planner import plan as make_plan
-from tuck.probe import clean_start, probe
+from tuck.probe import clean_read_start, clean_start, probe
 
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 _RATE = 30
@@ -67,6 +68,37 @@ def _recording_and_cut(tmp_path: Path, encoder: str) -> tuple[Path, Path]:
     if not _ffmpeg(ffmpeg, copied):
         pytest.skip("FFmpeg cannot copy the cut clip")
     return recording, cut
+
+
+def _without_keyframe_table(source: Path) -> Path:
+    """A copy without the video's `stss`, which MP4 readers take as every picture a keyframe."""
+    data = bytearray(source.read_bytes())
+    offset = 0
+    while offset + 8 <= len(data):
+        size = int.from_bytes(data[offset : offset + 4], "big")
+        if size < 8:
+            break
+        if data[offset + 4 : offset + 8] == b"moov":
+            at = data.find(b"stss", offset, offset + size)
+            assert at > 0, "the video has no keyframe table to take out"
+            data[at : at + 4] = b"free"
+            copy = source.with_name(f"{source.stem}_all_keyframes.mp4")
+            copy.write_bytes(bytes(data))
+            return copy
+        offset += size
+    raise AssertionError("no moov box")
+
+
+def _pictures(path: Path) -> tuple[float, list[np.ndarray]]:
+    """When the video starts and its pictures in gray."""
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        assert stream.start_time is not None and stream.time_base is not None
+        start = float(stream.start_time * stream.time_base)
+        pictures = [
+            frame.to_ndarray(format="gray").astype(np.int16) for frame in container.decode(stream)
+        ]
+    return start, pictures
 
 
 def _plan(clean: float, segments: list[Segment], **changes: object) -> EncodePlan:
@@ -178,14 +210,7 @@ def test_an_export_of_a_cut_clip_starts_with_its_first_clean_picture(tmp_path, e
     )
     assert plan.clean_start == pytest.approx(_CLEAN, abs=0.05)
 
-    result = FFmpegEngine().encode(plan)
-    with av.open(str(result)) as container:
-        stream = container.streams.video[0]
-        assert stream.start_time is not None and stream.time_base is not None
-        start = float(stream.start_time * stream.time_base)
-        pictures = [
-            frame.to_ndarray(format="gray").astype(np.int16) for frame in container.decode(stream)
-        ]
+    start, pictures = _pictures(FFmpegEngine().encode(plan))
     assert start == pytest.approx(0, abs=0.02)
     assert len(pictures) == pytest.approx(plan.effective_duration * _RATE, abs=2)
     first = pictures[0]
@@ -194,3 +219,64 @@ def test_an_export_of_a_cut_clip_starts_with_its_first_clean_picture(tmp_path, e
     keyframe = round(plan.clean_start * _RATE)
     assert np.abs(first - pictures[keyframe]).mean() < 3
     assert np.abs(first - pictures[keyframe + 2]).mean() > 3
+
+
+def test_clean_start_goes_by_picture_type_when_every_picture_is_flagged(tmp_path):
+    # FFmpeg reads H.264 keyframes from the pictures themselves, but without the table it
+    # flags every HEVC picture; the real keyframe is the open GOP's CRA, shown just before 0.6 s
+    _, cut = _recording_and_cut(tmp_path, "libx265")
+    assert 0.45 < clean_start(_without_keyframe_table(cut)) < 0.65
+
+
+@pytest.mark.parametrize("encoder", ["libx265", "libx264"])
+def test_a_trim_is_read_from_the_real_keyframe_before_it(tmp_path, encoder):
+    recording, _ = _recording_and_cut(tmp_path, encoder)
+    flagged = _without_keyframe_table(recording)
+    # FFmpeg's own jump lands on a real keyframe when only those are flagged
+    assert clean_read_start(recording, _CUT_AT) == _CUT_AT
+    # the keyframe at 1 s, by its decode time, since the B-frames shown before it decode after it
+    assert 0.85 <= clean_read_start(flagged, _CUT_AT) <= 1.0
+    # in the first second the only real keyframe is the first picture
+    assert clean_read_start(flagged, 0.4) == 0.0
+    # the keyframe at 1 s is decoded before 0.97 s but shown after it, so it can't give the
+    # pictures shown in between
+    assert clean_read_start(flagged, 0.97) == 0.0
+    assert clean_read_start(tmp_path / "missing.mp4", _CUT_AT) == _CUT_AT
+
+
+def test_a_gif_segment_is_read_from_the_real_keyframe_before_it(tmp_path):
+    recording, _ = _recording_and_cut(tmp_path, "libx264")
+    flagged = _without_keyframe_table(recording)
+    plan = _plan(0.0, [Segment(_CUT_AT, 2.4)], source=str(flagged), gif=GifSettings(fps=15))
+    assert plan.gif is not None
+    cmd = build_gif_command("ffmpeg", plan, plan.gif, Path("out.gif"), width=320, fps=15)
+    read_from = float(cmd[cmd.index("-ss") + 1])
+    assert 0.85 <= read_from <= 1.0
+    assert float(cmd[cmd.index("-t") + 1]) == pytest.approx(2.4 - read_from, abs=1e-5)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert f"[0:v]trim=start={_CUT_AT - read_from:.6f},setpts=PTS-STARTPTS[seg0]" in graph
+
+
+@pytest.mark.parametrize("encoder", ["libx265", "libx264"])
+def test_a_trimmed_export_of_a_clip_flagged_everywhere_starts_at_the_trim(tmp_path, encoder):
+    # some recordings flag every picture as a keyframe, so FFmpeg's jump to the trim landed
+    # between real ones: HEVC started gray and H.264 started late
+    recording, _ = _recording_and_cut(tmp_path, encoder)
+    flagged = _without_keyframe_table(recording)
+    plan = make_plan(
+        flagged,
+        Profile(name="Trim", preset="ultrafast", rate_control_method=RCM_CRF, crf=18),
+        output=tmp_path / "out.mp4",
+        request=PlanRequest(trim_start=_CUT_AT, trim_end=2.4),
+        source_info=probe(flagged),
+    )
+    start, pictures = _pictures(FFmpegEngine().encode(plan))
+    assert start == pytest.approx(0, abs=0.02)
+    assert len(pictures) == pytest.approx(_RATE, abs=1)
+    first = pictures[0]
+    assert first.std() > 20, "the first picture is flat gray"
+    # the recording's picture at the trim, not one before or after it
+    _, source = _pictures(recording)
+    at = round(_CUT_AT * _RATE)
+    differences = [float(np.abs(first - source[at + shift]).mean()) for shift in (-1, 0, 1)]
+    assert differences[1] == min(differences)
