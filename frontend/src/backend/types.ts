@@ -106,7 +106,7 @@ export type InterfaceSize = "compact" | "default" | "large";
 export type TextSize = "default" | "large" | "extra_large";
 
 /** What the taskbar button shows for the export queue. */
-export type TaskbarProgressState = "none" | "normal" | "indeterminate" | "error";
+export type TaskbarProgressState = "none" | "normal" | "indeterminate" | "paused" | "error";
 export type TimelineStyle = "graphite" | "violet";
 export type TimeFormat = "seconds" | "timecode" | "frames";
 export type OutputLocation = "source" | "subfolder" | "folder";

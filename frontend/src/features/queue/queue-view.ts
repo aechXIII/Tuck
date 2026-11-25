@@ -567,7 +567,8 @@ export const TASKBAR_IDLE: TaskbarProgress = { state: "none", progress: null, fl
 
 /**
  * What the taskbar button shows for a reduced snapshot: the batch's measured progress while it
- * runs, and red after a batch with failures until the window is looked at again.
+ * runs, the same progress in the paused color while exports are held, and red after a batch with
+ * failures until the window is looked at again.
  */
 export function taskbarProgress(
   items: readonly QueueItem[],
@@ -578,17 +579,20 @@ export function taskbarProgress(
     return view.finishedToast.failedIds.length ? { state: "error", progress: 100, flash: true } : TASKBAR_IDLE;
   }
   if (!view.active) return previous.state === "error" ? { ...previous, flash: false } : TASKBAR_IDLE;
-  if (view.indeterminate) return { state: "indeterminate", progress: null, flash: false };
+  // Pause holds the running export, which keeps state running with "Paused" as its status
+  const held = items.some(isPausedExport);
+  if (view.indeterminate && !held) return { state: "indeterminate", progress: null, flash: false };
+  const state = held ? "paused" : "normal";
   // each export in the batch counts once, so the bar crosses the whole batch instead of restarting per video
   const batch = items.filter((item) => item.id && view.activeItemIds[item.id]);
-  if (!batch.length) return { state: "normal", progress: 0, flash: false };
+  if (!batch.length) return { state, progress: 0, flash: false };
   let done = 0;
   for (const item of batch) {
     if (item.state === "pending") continue;
     if (item.state === "running") done += (item.id === view.runningItemId ? view.progress : Math.round(item.progress ?? 0)) / 100;
     else done += 1;
   }
-  return { state: "normal", progress: Math.min(100, Math.floor((done / batch.length) * 100)), flash: false };
+  return { state, progress: Math.min(100, Math.floor((done / batch.length) * 100)), flash: false };
 }
 
 export function reduceQueueSnapshot(

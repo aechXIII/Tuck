@@ -332,6 +332,7 @@ pub enum TaskbarProgress {
     None,
     Normal,
     Indeterminate,
+    Paused,
     Error,
 }
 
@@ -350,6 +351,8 @@ fn progress_bar_state(
         TaskbarProgress::None => (ProgressBarStatus::None, None),
         TaskbarProgress::Normal => (ProgressBarStatus::Normal, Some(progress.unwrap_or(0))),
         TaskbarProgress::Indeterminate => (ProgressBarStatus::Indeterminate, None),
+        // held exports keep their measured progress, drawn in the paused color
+        TaskbarProgress::Paused => (ProgressBarStatus::Paused, Some(progress.unwrap_or(0))),
         // a failed batch fills the button red so it reads as finished, not stuck
         TaskbarProgress::Error => (ProgressBarStatus::Error, Some(progress.unwrap_or(100))),
     };
@@ -487,6 +490,7 @@ mod tests {
             ("none", TaskbarProgress::None),
             ("normal", TaskbarProgress::Normal),
             ("indeterminate", TaskbarProgress::Indeterminate),
+            ("paused", TaskbarProgress::Paused),
             ("error", TaskbarProgress::Error),
         ] {
             assert_eq!(
@@ -494,7 +498,7 @@ mod tests {
                 state
             );
         }
-        for name in ["Normal", "paused", ""] {
+        for name in ["Normal", "Paused", ""] {
             assert!(serde_json::from_value::<TaskbarProgress>(serde_json::json!(name)).is_err());
         }
     }
@@ -508,6 +512,10 @@ mod tests {
         let bar = progress_bar_state(TaskbarProgress::Indeterminate, Some(42)).unwrap();
         assert!(matches!(bar.status, Some(ProgressBarStatus::Indeterminate)));
         assert_eq!(bar.progress, None);
+
+        let bar = progress_bar_state(TaskbarProgress::Paused, Some(42)).unwrap();
+        assert!(matches!(bar.status, Some(ProgressBarStatus::Paused)));
+        assert_eq!(bar.progress, Some(42));
 
         let bar = progress_bar_state(TaskbarProgress::Error, None).unwrap();
         assert!(matches!(bar.status, Some(ProgressBarStatus::Error)));

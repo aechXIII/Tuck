@@ -476,6 +476,39 @@ test("the taskbar crosses the whole batch, goes red after failures and clears wh
   assert.deepEqual(taskbarProgress([{ id: "c", source: "c", state: "completed" }], ok, taskbar), TASKBAR_IDLE);
 });
 
+test("the taskbar keeps a paused batch's progress in the paused state", () => {
+  const steps: QueueItem[][] = [
+    [
+      { id: "a", source: "a", state: "completed" },
+      { id: "b", source: "b", state: "running", progress: 40 },
+    ],
+    // Pause holds the running export: it keeps state running with "Paused" as its status
+    [
+      { id: "a", source: "a", state: "completed" },
+      { id: "b", source: "b", state: "running", progress: 40, status_text: "Paused" },
+    ],
+    // even a stage with no measured progress keeps the batch's progress while held
+    [
+      { id: "a", source: "a", state: "completed" },
+      { id: "b", source: "b", state: "running", progress: 40, status_text: "Paused", progress_info: { indeterminate: true } },
+    ],
+    [
+      { id: "a", source: "a", state: "completed" },
+      { id: "b", source: "b", state: "running", progress: 40 },
+    ],
+  ];
+  let view = emptyQueueView();
+  let taskbar = TASKBAR_IDLE;
+  const seen = steps.map((items) => {
+    view = reduceQueueSnapshot(view, { items });
+    taskbar = taskbarProgress(items, view, taskbar);
+    return taskbar.state;
+  });
+  assert.deepEqual(seen, ["normal", "paused", "paused", "normal"]);
+  // "a" finished before this batch began, so only "b" counts
+  assert.equal(taskbar.progress, 40);
+});
+
 test("Retry all counts failed and canceled exports, and Clear finished needs a completed or canceled one", () => {
   const view = reduceQueueSnapshot(emptyQueueView(), {
     items: [{ id: "a", state: "failed" }, { id: "b", state: "cancelled" }, { id: "c", state: "running" }],
