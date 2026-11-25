@@ -344,6 +344,69 @@ def test_video_info_lists_subtitle_tracks_in_file_order(tmp_path) -> None:
     assert info.text_subtitle_track == 1
 
 
+def test_video_info_names_each_sound_track(tmp_path) -> None:
+    source = tmp_path / "replay.mp4"
+    data = {
+        "format": {"duration": "4.0"},
+        "streams": [
+            {"codec_type": "video", "codec_name": "hevc", "width": 2560, "height": 1440},
+            # OBS's track names, and a track a muxer only stamped with its default handler
+            {
+                "codec_type": "audio",
+                "codec_name": "aac",
+                "channels": 2,
+                "sample_rate": "48000",
+                "tags": {"title": "Game", "handler_name": "SoundHandler"},
+            },
+            {
+                "codec_type": "audio",
+                "codec_name": "aac",
+                "channels": 1,
+                "sample_rate": "48000",
+                "tags": {"handler_name": "Mic"},
+            },
+            {
+                "codec_type": "audio",
+                "codec_name": "opus",
+                "channels": 2,
+                "sample_rate": "48000",
+                "tags": {"HANDLER_NAME": "SoundHandler"},
+            },
+        ],
+    }
+
+    info = _video_info(source, 0, data)
+
+    assert [(s.codec, s.channels, s.sample_rate, s.title) for s in info.audio_streams] == [
+        ("aac", 2, 48000, "Game"),
+        ("aac", 1, 48000, "Mic"),
+        ("opus", 2, 48000, ""),
+    ]
+
+
+def test_sound_tracks_survive_a_saved_plan(tmp_path) -> None:
+    from tuck.bridge_serialization import video_info_dict
+    from tuck.models import AudioStreamInfo, EncodePlan, VideoInfo
+
+    info = VideoInfo(
+        path=str(tmp_path / "replay.mp4"),
+        duration=4.0,
+        width=640,
+        height=360,
+        fps=60.0,
+        video_codec="h264",
+        audio_streams=[AudioStreamInfo("aac", 1, 48000, "Mic")],
+    )
+    plan = EncodePlan(source=info.path, output=str(tmp_path / "out.mp4"), source_info=info)
+    restored = EncodePlan.from_dict(plan.to_dict())
+
+    assert restored.source_info is not None
+    assert restored.source_info.audio_streams == [AudioStreamInfo("aac", 1, 48000, "Mic")]
+    assert video_info_dict(restored.source_info)["audio_streams"] == [
+        {"codec": "aac", "channels": 1, "sample_rate": 48000, "title": "Mic"}
+    ]
+
+
 def test_subtitle_tracks_survive_a_saved_plan(tmp_path) -> None:
     from tuck.models import EncodePlan, VideoInfo
 

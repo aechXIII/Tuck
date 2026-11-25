@@ -261,12 +261,48 @@
   outline: 2px solid var(--accent-light);
   outline-offset: 1px;
 }
-/* a key that stays pressed while Compare shows: a raised surface, not a color */
-#btn-compare[aria-pressed="true"] {
+/* keys that stay pressed while Compare or the video info shows: a raised surface, not a color */
+:is(#btn-compare, #btn-video-info)[aria-pressed="true"] {
   background: var(--raised-2);
   color: var(--text);
 }
 body.task-cut #btn-compare { display: none; }
+
+/* the selected video's details, opened from the player bar or Ctrl+I; it sits over the compare
+   labels while open */
+.video-info {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  max-width: min(420px, calc(100% - 20px));
+  padding: 9px 12px 10px;
+  border-radius: var(--r-ctl);
+  background: rgba(17, 17, 19, 0.86);
+  color: var(--text);
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.45;
+  user-select: text;
+}
+.video-info[hidden] { display: none; }
+.video-info-name {
+  margin: 0;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.video-info dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 14px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.video-info dt { color: var(--muted); }
+.video-info dd { margin: 0; overflow-wrap: anywhere; }
 
 .preview-status {
   position: absolute;

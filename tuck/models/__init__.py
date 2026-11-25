@@ -292,6 +292,17 @@ class QueueState(Enum):
     PAUSED = "paused"
 
 
+@dataclass(frozen=True)
+class AudioStreamInfo:
+    """One sound track of a video, as the reader described it."""
+
+    codec: str = ""
+    channels: int = 0
+    sample_rate: int = 0
+    # the name the recorder gave the track ("Mic", "Game"), or "" when it gave none
+    title: str = ""
+
+
 @dataclass
 class VideoInfo:
     path: str
@@ -324,6 +335,8 @@ class VideoInfo:
     audio_codecs: list[str] = field(default_factory=list)
     # codec of each subtitle track, in file order
     subtitle_codecs: list[str] = field(default_factory=list)
+    # every sound track in file order, for the video info view
+    audio_streams: list[AudioStreamInfo] = field(default_factory=list)
 
     @property
     def text_subtitle_track(self) -> int | None:
@@ -1351,6 +1364,14 @@ class EncodePlan:
             plan.source_info = VideoInfo(
                 **{k: v for k, v in info.items() if k in _fields_for(VideoInfo)}
             )
+            streams = info.get("audio_streams")
+            plan.source_info.audio_streams = [
+                AudioStreamInfo(
+                    **{k: v for k, v in item.items() if k in _fields_for(AudioStreamInfo)}
+                )
+                for item in (streams if isinstance(streams, list) else [])
+                if isinstance(item, dict)
+            ]
         if segments_data is not None:
             if not isinstance(segments_data, list):
                 raise ValueError("segments must be an array")

@@ -15,7 +15,7 @@ from . import media_tools
 from .cutting.bitstream import nal_length_size
 from .cutting.timeline import is_clean_entry
 from .media_libraries import load_media_libraries, media_libraries_loading
-from .models import AudioInfo, VideoInfo
+from .models import AudioInfo, AudioStreamInfo, VideoInfo
 
 # imported inside functions after load_media_libraries(), so the backend starts without them
 if TYPE_CHECKING:
@@ -471,6 +471,33 @@ def _audio_fields(audio_stream: dict | None) -> tuple[bool, str, int, int, int]:
     return has_audio, audio_codec, audio_channels, audio_sample_rate, audio_bitrate
 
 
+# muxers write these as a track's handler when nobody named it, so they say nothing about the sound
+_GENERIC_HANDLERS = frozenset(
+    {"soundhandler", "sound handler", "sound media handler", "audiohandler", "core media audio"}
+)
+
+
+def _track_title(stream: dict) -> str:
+    tags = {str(key).lower(): str(value).strip() for key, value in stream.get("tags", {}).items()}
+    if tags.get("title"):
+        return tags["title"]
+    handler = tags.get("handler_name", "")
+    return "" if handler.lower() in _GENERIC_HANDLERS else handler
+
+
+def _audio_streams(streams: list) -> list[AudioStreamInfo]:
+    return [
+        AudioStreamInfo(
+            codec=str(stream.get("codec_name", "")),
+            channels=_stream_int(stream, "channels"),
+            sample_rate=_stream_int(stream, "sample_rate"),
+            title=_track_title(stream),
+        )
+        for stream in streams
+        if stream.get("codec_type") == "audio"
+    ]
+
+
 def probe(source: str | Path) -> VideoInfo:
     ffprobe_path = media_tools.find_ffprobe()
     if not ffprobe_path:
@@ -538,6 +565,7 @@ def _video_info(source: Path, file_size: int, data: dict) -> VideoInfo:
         audio_stream_count=len(audio_codecs),
         audio_codecs=audio_codecs,
         subtitle_codecs=subtitle_codecs,
+        audio_streams=_audio_streams(data.get("streams", [])),
         sample_aspect_ratio=video_stream.get("sample_aspect_ratio", "1:1"),
         pixel_format=video_stream.get("pix_fmt", ""),
         color_transfer=video_stream.get("color_transfer", "unknown"),

@@ -2,6 +2,7 @@ import type { BackendClient } from "../../backend/types.ts";
 import type { NotificationKind } from "../../ui/notifications.ts";
 import * as TuckLayout from "../../ui/layout.ts";
 import { legacyBackendResult } from "../editor/backend-compat.ts";
+import { formatCodec } from "../editor/format.ts";
 import type { AudioTimelineState, AudioTrack, EditorClip } from "../editor/types.ts";
 import type {
   ClipDetailsDocument,
@@ -152,31 +153,11 @@ interface MixerRowModel {
   color: string;
 }
 
-const CODEC_LABELS: Readonly<Record<string, string>> = {
-  h264: "H.264",
-  hevc: "H.265",
-  vp9: "VP9",
-  av1: "AV1",
-  mpeg4: "MPEG-4",
-  aac: "AAC",
-  mp3: "MP3",
-  opus: "Opus",
-  flac: "FLAC",
-  ac3: "AC3",
-  eac3: "E-AC3",
-  pcm_s16le: "PCM",
-};
-
 let active: PanelsApi | null = null;
 
 function requireActive(): PanelsApi {
   if (!active) throw new Error("installPanels() must be called first");
   return active;
-}
-
-function formatCodec(name: string | null | undefined): string {
-  if (!name) return "";
-  return CODEC_LABELS[name.toLowerCase()] || name.toUpperCase();
 }
 
 function formatGainDb(value: string | number): string {

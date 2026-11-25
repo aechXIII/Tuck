@@ -367,6 +367,7 @@
               <p id="export-compare-stage" class="lc-label export-compare-stage" role="status" hidden></p>
             </div>
           </div>
+          <div id="video-info" class="video-info" role="region" aria-label="Video info" hidden></div>
         </div>
         <div id="player-bar">
           <div id="stage-controls">
@@ -535,6 +536,23 @@
                   data-tip="Preview volume"
                 />
               </div>
+              <button
+                type="button"
+                class="pbtn"
+                id="btn-video-info"
+                data-action-click="player-video-info"
+                data-shortcut-commands="playback.video-info"
+                aria-label="Video info"
+                aria-pressed="false"
+                aria-controls="video-info"
+                data-tip="Video info"
+                disabled
+              >
+                <svg class="line" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5.5"></circle>
+                  <path d="M8 7.5v3.25M8 5.3v.1"></path>
+                </svg>
+              </button>
               <button
                 type="button"
                 class="pbtn"

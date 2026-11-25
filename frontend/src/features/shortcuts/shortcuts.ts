@@ -360,6 +360,15 @@ const COMMANDS: CommandDefinition[] = [
     context: "editor-no-typing",
   },
   {
+    id: "playback.video-info",
+    category: "Playback & navigation",
+    column: 0,
+    label: "Video info",
+    // I alone sets a segment's start
+    bindings: ["Ctrl+I"],
+    context: "editor-no-typing",
+  },
+  {
     id: "playback.step-backward",
     editLabel: "Previous frame",
     category: "Playback & navigation",

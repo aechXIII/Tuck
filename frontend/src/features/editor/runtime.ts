@@ -41,6 +41,7 @@ import { createStageFullscreen, tauriWindowFullscreen } from "../player/stage-fu
 import { createTauriPlayerEngine, readPlayerReport } from "../../backend/native-player.ts";
 import { installExportCompare, type ExportCompare } from "../preview/export-compare.ts";
 import { installFrameExport } from "../player/frame-export.ts";
+import { installVideoInfo } from "../player/video-info.ts";
 import { isProbeReady } from "../../state/probe.ts";
 import {
   installShortcutDialog,
@@ -138,6 +139,14 @@ export function installEditorRuntime(
   let exportDragOut = false;
   let settings: SettingsApi;
   let frameExport: ReturnType<typeof installFrameExport> | undefined;
+  const videoInfo = installVideoInfo({
+    panel: () => windowRef.document.getElementById("video-info"),
+    button: () => windowRef.document.getElementById("btn-video-info") as HTMLButtonElement | null,
+    current: () => {
+      const clip = session.selPath ? session.clips[session.selPath] : null;
+      return clip && isProbeReady(clip) && clip.probeData ? { name: clip.name, probe: clip.probeData } : null;
+    },
+  });
   let exportCompare: ExportCompare | undefined;
 
   const requestPreview = (): void => {
@@ -533,7 +542,10 @@ export function installEditorRuntime(
     syncExportSummary: () => encoding?.syncExportSummary(),
     syncTransformControls: () => transform.syncTransformControls(),
     paintCropOverlay: () => transform.paintCropOverlay(),
-    renderClipDetails: () => panels.renderClipDetails(),
+    renderClipDetails: () => {
+      panels.renderClipDetails();
+      videoInfo.refresh();
+    },
     syncTimelineUI: () => timeline.syncTimelineUI(),
     togglePlay: () => player.togglePlay(),
     openResult: (path) => {
@@ -953,6 +965,7 @@ export function installEditorRuntime(
         "player-save-frame": () => void frameExport?.save(),
         "player-compare": () => exportCompare?.toggle(),
         "player-copy-frame": () => void frameExport?.copy(),
+        "player-video-info": () => videoInfo.toggle(),
         "transform-crop-aspect": (target) =>
           transform.setCropAspect(target.dataset.aspect ?? "off"),
         "transform-rotation": (target) =>
@@ -1137,12 +1150,15 @@ export function installEditorRuntime(
       enabled: () =>
         !!windowRef.document.getElementById("mod-overlay")?.classList.contains("open") ||
         windowRef.document.body.classList.contains("settings-open") ||
+        videoInfo.open() ||
         audio.hasSelection(),
       execute: () => {
         if (windowRef.document.getElementById("mod-overlay")?.classList.contains("open")) {
           closeActiveModal();
         } else if (windowRef.document.body.classList.contains("settings-open")) {
           settings.close();
+        } else if (videoInfo.open()) {
+          videoInfo.close();
         } else {
           audio.selectVideoTrack();
         }
@@ -1159,6 +1175,10 @@ export function installEditorRuntime(
     shortcuts.registerAction("playback.copy-frame", {
       enabled: () => frameExport?.canCopy() ?? false,
       execute: () => void frameExport?.copy(),
+    });
+    shortcuts.registerAction("playback.video-info", {
+      enabled: () => videoInfo.open() || videoInfo.available(),
+      execute: () => videoInfo.toggle(),
     });
     shortcuts.registerAction("playback.step-backward", {
       enabled: () => session.selPath !== null,

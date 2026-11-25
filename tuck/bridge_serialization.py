@@ -45,6 +45,19 @@ def video_info_dict(info: VideoInfo) -> dict[str, Any]:
         "has_audio": info.has_audio,
         "audio_stream_count": info.audio_stream_count,
         "hdr": info.is_hdr,
+        "pixel_format": info.pixel_format,
+        "color_range": info.color_range,
+        "color_space": info.color_space,
+        "color_transfer": info.color_transfer,
+        "audio_streams": [
+            {
+                "codec": stream.codec,
+                "channels": stream.channels,
+                "sample_rate": stream.sample_rate,
+                "title": stream.title,
+            }
+            for stream in info.audio_streams
+        ],
     }
 
 

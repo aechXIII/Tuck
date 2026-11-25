@@ -14,6 +14,29 @@ export function formatTimeToHundredths(seconds: number): string {
   return `${formatTime(Math.floor(centiseconds / 100))}.${String(centiseconds % 100).padStart(2, "0")}`;
 }
 
+const CODEC_LABELS: Readonly<Record<string, string>> = {
+  h264: "H.264",
+  hevc: "H.265",
+  vp9: "VP9",
+  av1: "AV1",
+  mpeg4: "MPEG-4",
+  prores: "ProRes",
+  aac: "AAC",
+  mp3: "MP3",
+  opus: "Opus",
+  flac: "FLAC",
+  ac3: "AC3",
+  eac3: "E-AC3",
+  pcm_s16le: "PCM",
+  pcm_s24le: "PCM",
+};
+
+/** A codec as people know it ("H.265" for FFmpeg's hevc); an unknown one in capitals. */
+export function formatCodec(name: string | null | undefined): string {
+  if (!name) return "";
+  return CODEC_LABELS[name.toLowerCase()] || name.toUpperCase();
+}
+
 export function formatBytes(bytes: number): string {
   if (!bytes) return "";
   if (bytes < 1024) return `${bytes} B`;

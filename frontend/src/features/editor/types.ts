@@ -17,9 +17,24 @@ export interface ProbeData {
   readonly format?: string;
   readonly video_codec?: string;
   readonly audio_codec?: string;
+  readonly bitrate_kbps?: number;
+  readonly hdr?: boolean;
+  readonly pixel_format?: string;
+  readonly color_range?: string;
+  readonly color_space?: string;
+  readonly color_transfer?: string;
+  /** every sound track in file order, with the name the recorder gave it */
+  readonly audio_streams?: readonly SourceAudioStream[];
   /** the file's last change, in seconds since 1970, for sorting the Library by date */
   readonly modified?: number;
   readonly [key: string]: unknown;
+}
+
+export interface SourceAudioStream {
+  readonly codec?: string;
+  readonly channels?: number;
+  readonly sample_rate?: number;
+  readonly title?: string;
 }
 
 export interface AudioClip {

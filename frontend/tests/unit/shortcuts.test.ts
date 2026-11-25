@@ -68,6 +68,7 @@ test("production commands are the source of the existing shortcut guide", () => 
     "playback.toggle": ["Space"],
     "playback.copy-frame": [],
     "playback.save-frame": ["Ctrl+Shift+S"],
+    "playback.video-info": ["Ctrl+I"],
     "playback.step-backward": ["ArrowLeft"],
     "playback.step-forward": ["ArrowRight"],
     "playback.seek-backward": ["Shift+ArrowLeft"],
@@ -144,6 +145,7 @@ test("production commands are the source of the existing shortcut guide", () => 
         items: [
           { label: "Play / pause", bindings: "Space" },
           { label: "Save frame", bindings: "Ctrl + Shift + S" },
+          { label: "Video info", bindings: "Ctrl + I" },
           {
             label: "Previous / next frame",
             bindings: "← or →",
@@ -837,7 +839,7 @@ test("the production guide renders every physical key with one base keycap style
     ),
   );
 
-  assert.equal(shortcuts.search(shortcuts.sections, "").total, 33);
+  assert.equal(shortcuts.search(shortcuts.sections, "").total, 34);
   assert.deepEqual(
     Array.from(shortcutIds).filter((id) => !renderedIds.has(id)),
     [],
