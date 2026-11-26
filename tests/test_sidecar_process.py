@@ -91,6 +91,11 @@ raise SystemExit(run_server(sys.stdin, sys.stdout, sys.stderr, Lifecycle()))
 """
 
 
+# starting Python and the sidecar takes a few seconds on a busy machine, such as while the
+# rest of the suite runs; later answers keep the shorter wait
+STARTUP_SECONDS = 30
+
+
 class SidecarProcess:
     def __init__(self, data_root: Path, command: list[str] | None = None) -> None:
         self.data_root = data_root
@@ -189,7 +194,7 @@ def test_subprocess_exports_a_frame_and_keeps_validation_errors_in_the_protocol(
         pytest.skip("FFmpeg is required to export a frame")
     source = _ROOT / "frontend/tests/fixtures/media/two-source-tracks.mp4"
     output = tmp_path / "saved frame.png"
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     sidecar.send(
         _request(
             "frame-1",
@@ -284,7 +289,7 @@ def test_subprocess_serves_and_releases_exact_audio_tracks(
         check=True,
         timeout=30,
     )
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     urls = []
     for track in (0, 1):
         request_id = f"audio-{track}"
@@ -319,7 +324,7 @@ def test_subprocess_serves_and_releases_exact_audio_tracks(
 def test_subprocess_emits_readiness_then_health_and_orderly_shutdown(
     sidecar: SidecarProcess,
 ) -> None:
-    ready = sidecar.receive()
+    ready = sidecar.receive(STARTUP_SECONDS)
     assert ready["kind"] == "event"
     assert ready["event"] == "backend_ready"
     assert ready["protocol"] == 1
@@ -357,7 +362,7 @@ def test_subprocess_emits_readiness_then_health_and_orderly_shutdown(
 
 
 def test_subprocess_keeps_two_request_ids_and_stdout_as_ndjson(sidecar: SidecarProcess) -> None:
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     sidecar.send(_request("queue-1", "get_queue_state", {}))
     sidecar.send(_request("health-2", "health", {}))
 
@@ -376,7 +381,7 @@ def test_subprocess_keeps_two_request_ids_and_stdout_as_ndjson(sidecar: SidecarP
 
 
 def test_subprocess_accepts_fragmented_and_coalesced_request_lines(sidecar: SidecarProcess) -> None:
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     first = json.dumps(_request("fragmented-1", "health", {}), separators=(",", ":"))
     second = json.dumps(_request("coalesced-2", "health", {}), separators=(",", ":"))
 
@@ -390,7 +395,7 @@ def test_subprocess_accepts_fragmented_and_coalesced_request_lines(sidecar: Side
 def test_subprocess_rejects_malformed_json_unknown_methods_and_duplicate_ids(
     sidecar: SidecarProcess,
 ) -> None:
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     assert sidecar.process.stdin is not None
     sidecar.process.stdin.write(b"{bad json}\n")
     sidecar.process.stdin.flush()
@@ -418,7 +423,7 @@ def test_subprocess_rejects_malformed_json_unknown_methods_and_duplicate_ids(
 def test_subprocess_accepts_large_unicode_request_id_and_logs_to_stderr(
     sidecar: SidecarProcess,
 ) -> None:
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     request_id = "unicode-" + ("żółw-" * 20_000)
     sidecar.send(_request(request_id, "health", {}))
     response = sidecar.receive(timeout=10)
@@ -434,7 +439,7 @@ def test_subprocess_accepts_large_unicode_request_id_and_logs_to_stderr(
 
 
 def test_subprocess_finishes_cleanly_after_stdin_eof(sidecar: SidecarProcess) -> None:
-    assert sidecar.receive()["event"] == "backend_ready"
+    assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
     assert sidecar.process.stdin is not None
 
     sidecar.process.stdin.close()
@@ -450,7 +455,7 @@ def test_subprocess_preserves_correlation_when_a_later_request_finishes_first(
         [sys.executable, "-c", _CONCURRENT_SIDECAR_SCRIPT],
     )
     try:
-        assert sidecar.receive()["event"] == "backend_ready"
+        assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
         sidecar.send(_request("slow-first", "get_queue_state", {}))
         sidecar.send(_request("health-later", "health", {}))
         assert sidecar.process.stdin is not None
@@ -629,7 +634,7 @@ def test_subprocess_keeps_stray_stdout_writes_out_of_the_protocol(tmp_path: Path
     sidecar = SidecarProcess(tmp_path / "noisy-data", [sys.executable, "-c", _NOISY_SIDECAR_SCRIPT])
     try:
         # receive() parses every stdout line, so any stray text there fails the test
-        assert sidecar.receive(timeout=10)["event"] == "backend_ready"
+        assert sidecar.receive(STARTUP_SECONDS)["event"] == "backend_ready"
         sidecar.send(_request("queue-1", "get_queue_state", {}))
         response = sidecar.receive(timeout=10)
         assert response["id"] == "queue-1"

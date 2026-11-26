@@ -746,7 +746,9 @@ def test_reading_ahead_waits_for_the_video_on_screen_and_gives_way_to_it(tmp_pat
         service.start(ahead, "ahead", background=True)
         assert status(shown) == "reading" and status(ahead) == "pending"
         gates["shown.mp4"].set()
-        wait_until(lambda: status(shown) == "ready" and status(ahead) == "reading")
+        # "reading" is set before the file is signed; wait until its scan has really begun, or
+        # the next video can stop it before it starts
+        wait_until(lambda: status(shown) == "ready" and "ahead.mp4" in started)
         # opening another video stops the read ahead, which can be asked for again later
         service.start(later, "later")
         wait_until(lambda: status(ahead) == "cancelled")
