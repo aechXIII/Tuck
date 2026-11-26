@@ -340,6 +340,28 @@ test("a hidden task's profiles offer no Use in Settings", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Use Big screen", exact: true })).toHaveCount(0);
 });
 
+test("Motionade profiles have their own filter and are offered for Motionade", async ({ page }) => {
+  const smooth = { profile_id: "smooth", name: "Smooth 60", workflow: "compression", builtin: false, motionade: {} };
+  const all = [...profiles, smooth];
+  await start(page, { profiles: all, motionade_available: true }, { getProfilesJson: all });
+  await openSettings(page, "profiles");
+  const own = page.locator("#pm-own");
+  await page.getByRole("radio", { name: "Compress", exact: true }).check({ force: true });
+  await expect(own).toContainText("Sharing");
+  await expect(own).not.toContainText("Smooth 60");
+  await page.getByRole("radio", { name: "Motionade", exact: true }).check({ force: true });
+  await expect(own).toContainText("Smooth 60");
+  await expect(own).not.toContainText("Sharing");
+  // its Use goes by the Motionade task, which isn't hidden here
+  await expect(page.getByRole("button", { name: "Use Smooth 60", exact: true })).toBeVisible();
+});
+
+test("a build without Motionade has no Motionade filter", async ({ page }) => {
+  await start(page);
+  await openSettings(page, "profiles");
+  await expect(page.getByRole("radio", { name: "Motionade", exact: true })).toHaveCount(0);
+});
+
 test("Esc closes an open profile menu before it closes Settings", async ({ page }) => {
   await start(page);
   await openSettings(page, "profiles");

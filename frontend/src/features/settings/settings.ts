@@ -766,6 +766,8 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       { value: "all", label: "All" },
       { value: "compression", label: "Compress" },
       { value: "upscale", label: "Upscale" },
+      // only a build with Motionade's engine has Motionade profiles to show
+      ...(s.motionade_available === true ? [{ value: "motionade", label: "Motionade" }] : []),
     ], profileFilter, { "data-settings-change": "filter-profiles" });
     return [
       toolbar(
@@ -1587,21 +1589,26 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     return profile ? profile.name ?? "Profile shortcut" : "Profile shortcut";
   }
 
+  // Motionade profiles are Compress exports with Motionade's stages, so the stages decide the task
+  function profileTaskOf(profile: ProfileListEntry): "compression" | "upscale" | "motionade" {
+    if (profile.motionade) return "motionade";
+    return profile.workflow === "upscale" ? "upscale" : "compression";
+  }
+
   async function refreshProfileManagerList(): Promise<void> {
     const own = byId("pm-own");
     const builtin = byId("pm-builtin");
     if (!own || !builtin) return;
     const profiles = (await legacyBackendResult(client().getProfilesJson())) as unknown as ProfileListEntry[] | { ok: false };
     const rows = Array.isArray(profiles) ? profiles : [];
-    const visible = rows.filter((p) => profileFilter === "all" || (p.workflow || "compression") === profileFilter);
+    const visible = rows.filter((p) => profileFilter === "all" || profileTaskOf(p) === profileFilter);
     const defaultProfileId = str(appSettings().default_profile_id);
     const options = {
       defaultProfileId,
       summarize: profileSummary,
       pinned: new Set(profileIdList("pinned_profile_ids")),
       hidden: new Set(profileIdList("hidden_profile_ids")),
-      canUse: (profile: ProfileListEntry) => visibleTasks(hiddenFor(appSettings()))
-        .includes(profile.workflow === "upscale" ? "upscale" : "compression"),
+      canUse: (profile: ProfileListEntry) => visibleTasks(hiddenFor(appSettings())).includes(profileTaskOf(profile)),
     };
     renderProfileList(document, own, visible.filter((p) => !p.builtin), {
       ...options,
