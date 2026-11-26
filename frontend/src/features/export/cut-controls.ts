@@ -42,12 +42,6 @@ export function installCutControls(deps: CutControlsDeps) {
   let settled = Promise.resolve();
   let settle = () => {};
   let waiting = false;
-  // keyframes of the other Library videos are read one at a time while this task is open, so
-  // Export all cuts doesn't need every video opened first. The backend has one keyframe
-  // reader, so one read ahead at a time is all it can use, and the video on screen goes first.
-  let ahead: {clip:EditorClip;workId:string | null} | null = null;
-  let aheadTicket = 0;
-  let aheadTimer: ReturnType<typeof setTimeout> | undefined;
   const main = element("main");
   const playerBar = element("player-bar");
   // on narrow windows the Inspector opens over the stage; in the cut task it stops above the
@@ -92,6 +86,13 @@ export function installCutControls(deps: CutControlsDeps) {
     return (ready(clip) || replanning(clip)) && !exporting(clip);
   }
 
+  // Export all cuts and the chosen videos' export read the keyframes of videos nobody opened
+  // in their turn, so only a known problem holds them back
+  function exportableWithOthers(clip: EditorClip): boolean {
+    const reason = notReady(clip);
+    return !reason || reason === "keyframes";
+  }
+
   // a cut already waiting or running in the queue can't be exported again until it finishes
   function exporting(clip: EditorClip): boolean {
     return isQueueActive(clip._queueState);
@@ -102,49 +103,11 @@ export function installCutControls(deps: CutControlsDeps) {
     scanning = null;
   }
 
-  // a video that needs nothing more before Export all cuts: planned for its current cuts, or
-  // stopped by a problem that is shown when it is opened
-  function settledAhead(clip: EditorClip): boolean {
-    const current = state(clip);
-    return !!current.error || !!current.plan && current.requestKey === JSON.stringify(deps.request(clip));
-  }
-
-  function stopReadAhead(): void {
-    aheadTicket += 1;
-    clearTimeout(aheadTimer);
-    if (ahead?.workId) void client().cancelCutWork(ahead.workId);
-    ahead = null;
-  }
-
-  // waits a moment, so reading ahead never competes with what was just clicked or dragged
-  function readAheadSoon(): void {
-    clearTimeout(aheadTimer);
-    aheadTimer = setTimeout(readAhead,400);
-  }
-
-  function readAhead(): void {
-    if (!active || busy || waiting || ahead || pendingPath) return;
-    const shown = selected();
-    const clip = session.clipOrder.map(path => session.clips[path])
-      .find((item): item is EditorClip => !!item && item !== shown && item.probed && !item.error && !exporting(item) && !settledAhead(item));
-    if (!clip) return;
-    const ticket = ++aheadTicket;
-    ahead = {clip,workId:null};
-    // opening the video hands its read to the Inspector, which picks up where this left off
-    const current = () => active && !busy && aheadTicket === ticket && session.clips[clip.path] === clip && selected() !== clip;
-    void prepare(clip,current,ticket).finally(() => {
-      if (aheadTicket !== ticket) return;
-      ahead = null;
-      render();
-    });
-  }
-
   function setActive(value: boolean): void {
     active = value;
     // nothing to coalesce when the task opens, so keyframes start reading straight away
     if (value) refresh(0);
     else {
-      stopReadAhead();
       if (!busy) {
         ticket += 1;
         clearTimeout(timer);
@@ -177,10 +140,8 @@ export function installCutControls(deps: CutControlsDeps) {
     },delay);
   }
 
-  // aheadOf is the read-ahead ticket when the video isn't on screen; such a read waits behind
-  // the one on screen, and one stopped for it is simply read again later
-  async function prepare(clip: EditorClip, current: () => boolean, aheadOf?: number): Promise<CutPlanPreview | null> {
-    const background = aheadOf !== undefined;
+  // the video on screen, or one Export all cuts or the chosen videos' export reads in its turn
+  async function prepare(clip: EditorClip, current: () => boolean): Promise<CutPlanPreview | null> {
     try {
       // each status read sends only the keyframes this clip doesn't hold yet
       let held = state(clip).analysis;
@@ -189,10 +150,9 @@ export function installCutControls(deps: CutControlsDeps) {
       if (!result.ok) throw new Error(result.error.message);
       if (["missing","cancelled","failed"].includes(result.value.status)) {
         const workId = crypto.randomUUID();
-        if (!background) scanning = {clip,workId};
-        else if (ahead && aheadTicket === aheadOf) ahead.workId = workId;
+        scanning = {clip,workId};
         clip.cutState = reduceCutState(state(clip),{type:"scan",workId});
-        result = await client().analyzeCut(clip.path,workId,background);
+        result = await client().analyzeCut(clip.path,workId);
       }
       while (current()) {
         if (!result.ok) throw new Error(result.error.message);
@@ -207,15 +167,12 @@ export function installCutControls(deps: CutControlsDeps) {
         if (selected() === clip) render();
         if (analysis.status === "ready") {
           if (!more) break;
-        } else if (background && analysis.status === "cancelled") {
-          return null;
         } else if (!["reading","pending"].includes(analysis.status)) {
           throw new Error(analysis.issue?.message ?? "Keyframes could not be read. Read them again to retry.");
         } else {
-          if (!background) scanning = {clip,workId:analysis.work_id};
-          // a status read is cheap, and a short video is often read in well under a second;
-          // a read ahead is checked less often, since nobody is watching it
-          await new Promise(resolve => setTimeout(resolve,background ? 400 : 150));
+          scanning = {clip,workId:analysis.work_id};
+          // a status read is cheap, and a short video is often read in well under a second
+          await new Promise(resolve => setTimeout(resolve,150));
           if (!current()) return null;
         }
         result = await client().getCutAnalysis(clip.path,keyframeCursor(held));
@@ -352,18 +309,17 @@ export function installCutControls(deps: CutControlsDeps) {
     const clips = Object.values(session.clips);
     const all = element<HTMLButtonElement>("btn-all");
     all.textContent = `Export all cuts${clips.length ? ` (${clips.length})` : ""}`;
-    all.disabled = !clips.length || busy || waiting || clips.some(item => !exportable(item));
+    all.disabled = !clips.length || busy || waiting || !clips.every(exportableWithOthers);
     const note = element("btn-all-note");
     note.textContent = all.disabled && clips.length > 1 && !busy && !waiting
       ? notReadyNote(session.clipOrder.flatMap(path => {
         const item = session.clips[path];
         const reason = item && notReady(item);
-        return item && reason ? [{name:item.name,reason}] : [];
+        return item && reason && reason !== "keyframes" ? [{name:item.name,reason}] : [];
       }))
       : "";
     note.hidden = !note.textContent;
     deps.paintTimeline();
-    readAheadSoon();
     deps.rendered?.();
   }
 
@@ -394,11 +350,13 @@ export function installCutControls(deps: CutControlsDeps) {
       waiting = false;
     }
     if (busy) return;
-    stopReadAhead();
     const clips = paths ? paths.map(path => session.clips[path]).filter((clip): clip is EditorClip => !!clip) : selected() ? [selected()!] : [];
-    if (!clips.length || clips.some(clip => !ready(clip) || exporting(clip))) return;
-    const reviewed = clips.map(clip => ({clip,fingerprint:state(clip).plan!.fingerprint,requestKey:state(clip).requestKey}));
+    if (!clips.length || clips.some(clip => paths ? !exportableWithOthers(clip) : !ready(clip) || exporting(clip))) return;
+    // a video not read yet has no plan anyone reviewed, so the plan made in its turn is the one used
+    const reviewed = clips.map(clip => ({clip,fingerprint:ready(clip) ? state(clip).plan!.fingerprint : null,requestKey:JSON.stringify(deps.request(clip))}));
     busy = true; const exportTicket = ++ticket; clearTimeout(timer); render();
+    // videos read in their turn that turn out not to cut are left out, and named at the end
+    const skipped: string[] = [];
     try {
       for (const {clip,fingerprint,requestKey} of reviewed) {
         if (session.clips[clip.path] !== clip || JSON.stringify(deps.request(clip)) !== requestKey) {
@@ -406,17 +364,23 @@ export function installCutControls(deps: CutControlsDeps) {
         }
         const current = () => session.clips[clip.path] === clip && ticket === exportTicket;
         const plan = await prepare(clip,current);
+        if (current() && fingerprint === null && (!plan || plan.issues.length)) {
+          const issue = plan?.issues[0];
+          if (issue) clip.cutState = reduceCutState(state(clip),{type:"failed",message:issue.message,plan});
+          skipped.push(clip.name);
+          continue;
+        }
         if (!plan || !current()) {
           toast(state(clip).error || "The cuts changed. Review them before exporting.","err");
           break;
         }
-        if (plan.fingerprint !== fingerprint || plan.issues.length) {
+        if (fingerprint !== null && plan.fingerprint !== fingerprint || plan.issues.length) {
           const message = "The cut plan changed. Review the current cuts before exporting.";
           clip.cutState = reduceCutState(state(clip),{type:"failed",message});
           toast(`${clip.name}: ${message}`,"err"); break;
         }
         const request = syncRequest(clip);
-        const response = await client().enqueueWithOptions({...request,plan_fingerprint:fingerprint});
+        const response = await client().enqueueWithOptions({...request,plan_fingerprint:plan.fingerprint});
         if (!response.ok) {
           const latest = response.error.details?.current_plan;
           const payload = {data:latest};
@@ -429,6 +393,9 @@ export function installCutControls(deps: CutControlsDeps) {
           if (!paths) deps.singleExportQueued?.(response.value.item_id);
         }
         await deps.pollQueue();
+      }
+      if (skipped.length) {
+        toast(`Not exported: ${skipped.join(", ")}. ${skipped.length === 1 ? "It" : "They"} can't be cut yet; open ${skipped.length === 1 ? "it" : "them"} to see why.`,"err");
       }
     } finally {
       busy = false;
@@ -469,7 +436,7 @@ export function installCutControls(deps: CutControlsDeps) {
   });
   function canExport(paths: readonly string[]): boolean {
     const clips = paths.map(path => session.clips[path]).filter((clip): clip is EditorClip => !!clip);
-    return clips.length > 0 && !busy && !waiting && clips.every(exportable);
+    return clips.length > 0 && !busy && !waiting && clips.every(exportableWithOthers);
   }
 
   // whether the selected video's segments can go out one at a time; an export of the whole
@@ -484,7 +451,6 @@ export function installCutControls(deps: CutControlsDeps) {
   async function exportParts(parts: readonly number[]): Promise<void> {
     const clip = selected();
     if (!clip || !parts.length || !canExportParts()) return;
-    stopReadAhead();
     busy = true; render();
     try {
       const base = syncRequest(clip);

@@ -9,19 +9,18 @@ const SECOND = "C:/videos/Second.mp4";
 const THIRD = "C:/videos/Third.mp4";
 
 interface Options {
-  // videos whose keyframes are still being read, and videos whose cut can't be planned
-  reading?: string[];
+  // videos whose cut can't be planned
   failing?: string[];
 }
 
-// every video's keyframes are ready unless named; plans echo each request's segments
+// every video's keyframes read at once; plans echo each request's segments
 async function setup(page: Page, files: string[], options: Options = {}) {
   const fixture = healthyBackendFixture();
   fixture.startup.files = files;
   fixture.responses.probeFile = {data:{duration:12,width:1920,height:1080,fps:30,has_audio:true,video_codec:"h264",audio_codec:"aac",file_size:15000000}};
   fixture.responses.getSettings = {...fixture.responses.getSettings as object,last_task:"cut"};
   await installFakeBackend(page,fixture);
-  await page.addInitScript(({reading,failing}) => {
+  await page.addInitScript(({failing}) => {
     const t = (seconds: number) => ({ticks:String(Math.round(seconds*10)),time_base_num:1,time_base_den:10});
     const ready = (path: string) => ({work_id:`scan-${path}`,status:"ready",progress:1,coverage_end:t(12),keyframes:[t(0),t(4),t(8)],issue:null,
       analysis:{duration:t(12),frame_duration:{ticks:"1",time_base_num:1,time_base_den:30},exact_available:false,exact_reason:"",issues:[],version:"1",streams:[]}});
@@ -32,11 +31,10 @@ async function setup(page: Page, files: string[], options: Options = {}) {
     const payload = (value: object) => value as CutAnalysisPayload;
     backend.getCutAnalysis = async (path: string) => {
       window.__tuckFakeBackendCalls?.push({method:"getCutAnalysis",args:[path]});
-      if (reading.includes(path)) return {ok:true,value:payload({...ready(path),status:"reading",progress:0.3,analysis:null})};
       return {ok:true,value:payload(started.has(path) ? ready(path) : {...ready(path),status:"missing",analysis:null})};
     };
-    backend.analyzeCut = async (path: string, workId: string, background?: boolean) => {
-      window.__tuckFakeBackendCalls?.push({method:"analyzeCut",args:background ? [path,workId,true] : [path,workId]});
+    backend.analyzeCut = async (path: string, workId: string) => {
+      window.__tuckFakeBackendCalls?.push({method:"analyzeCut",args:[path,workId]});
       started.add(path);
       return {ok:true,value:payload({...ready(path),status:"reading",progress:0,analysis:null,work_id:workId})};
     };
@@ -53,7 +51,7 @@ async function setup(page: Page, files: string[], options: Options = {}) {
         exact_reason:"",unverified:[],tracks:[],chapter_count:0,source_identity:{path:source,size:15000000,mtime_ns:"1",signature:"b".repeat(64)},segments}} as DataPayload};
     }
     backend.createPlan = createPlan;
-  },{reading:options.reading ?? [],failing:options.failing ?? []});
+  },{failing:options.failing ?? []});
   await page.goto("/");
   await page.locator("#vid").evaluate((video) => Object.defineProperty(video,"duration",{configurable:true,value:12}));
 }
@@ -74,37 +72,38 @@ test("the Output section says what the cut makes and how big it is", async ({pag
   await expect(page.locator("#out-plan")).toHaveText("Kept segments are joined into this one file · about 12.4 MB");
 });
 
-test("Export all cuts is ready without opening every video", async ({page}) => {
+test("only the video on screen has its keyframes read", async ({page}) => {
   await setup(page,[FIRST,SECOND,THIRD]);
+  await expect(page.locator("#btn-one")).toBeEnabled();
+  // nothing else is read while the task is open, so opening Tuck to join videos costs nothing
+  await page.waitForTimeout(1200);
+  expect((await calls(page,"analyzeCut")).map(args => args[0])).toEqual([FIRST]);
+  expect((await calls(page,"getCutAnalysis")).every(args => args[0] === FIRST)).toBe(true);
+});
+
+test("Export all cuts reads the videos nobody opened in their turn", async ({page}) => {
+  await setup(page,[FIRST,SECOND,THIRD]);
+  await expect(page.locator("#btn-one")).toBeEnabled();
   await page.locator("#export-go summary").click();
   const all = page.getByRole("button",{name:"Export all cuts (3)",exact:true});
   await expect(all).toBeEnabled();
   await expect(page.locator("#btn-all-note")).toBeHidden();
-  // the other videos were read one after another as reads ahead, never as the video on screen
-  const reads = await calls(page,"analyzeCut");
-  expect(reads.map(args => [args[0],args[2]])).toEqual([[FIRST,undefined],[SECOND,true],[THIRD,true]]);
   await all.click();
   await expect.poll(async () => (await calls(page,"enqueueWithOptions")).length).toBe(3);
+  expect((await calls(page,"analyzeCut")).map(args => args[0])).toEqual([FIRST,SECOND,THIRD]);
 });
 
-test("Export all cuts names the videos it is waiting for", async ({page}) => {
-  // videos are read ahead in Library order, one at a time
-  await setup(page,[FIRST,THIRD,SECOND],{reading:[SECOND],failing:[THIRD]});
+test("Export all cuts leaves out a video that can't be cut, and names it", async ({page}) => {
+  await setup(page,[FIRST,THIRD,SECOND],{failing:[THIRD]});
   await expect(page.locator("#btn-one")).toBeEnabled();
   await page.locator("#export-go summary").click();
-  await expect(page.getByRole("button",{name:"Export all cuts (3)",exact:true})).toBeDisabled();
-  await expect(page.locator("#btn-all-note")).toHaveText("Can't be cut yet: Third.mp4. Waiting for keyframes: Second.mp4.");
-  // the problem is shown in full when that video is opened
+  await page.getByRole("button",{name:"Export all cuts (3)",exact:true}).click();
+  await expect.poll(async () => (await calls(page,"enqueueWithOptions")).map(args => (args[0] as {source:string}).source)).toEqual([FIRST,SECOND]);
+  await expect(page.locator(".toast").last()).toContainText("Not exported: Third.mp4. It can't be cut yet; open it to see why.");
+  // the problem is known now, so it is named beside Export all cuts and in full on the video
+  await page.locator("#export-go summary").click();
+  await expect(page.locator("#btn-all-note")).toHaveText("Can't be cut yet: Third.mp4.");
+  await page.keyboard.press("Escape");
   await page.locator(`[data-clip-path="${THIRD}"]`).click();
   await expect(page.locator("#cut-message")).toHaveText("This video's codec can't be cut without re-encoding.");
-});
-
-test("leaving Lossless cut stops reading ahead", async ({page}) => {
-  await setup(page,[FIRST,SECOND],{reading:[SECOND]});
-  await expect(page.locator("#btn-one")).toBeEnabled();
-  await expect.poll(async () => (await calls(page,"getCutAnalysis")).filter(args => args[0] === SECOND).length).toBeGreaterThan(0);
-  await page.locator("#wf-c").click();
-  const before = (await calls(page,"getCutAnalysis")).length;
-  await page.waitForTimeout(1200);
-  expect((await calls(page,"getCutAnalysis")).length).toBe(before);
 });

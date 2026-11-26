@@ -143,7 +143,7 @@ test("the Lossless cut file name suffix is previewed and saved when the field is
   expect(saved).toMatchObject({cut_suffix:"_trimmed"});
 });
 
-test("Export all cuts says why it is unavailable", async ({page}) => {
+test("Export all cuts doesn't wait for keyframes it can read itself", async ({page}) => {
   const fixture = healthyBackendFixture();
   fixture.startup.files = [source, "C:/videos/Second.mp4"];
   fixture.responses.probeFile = {data:{duration:12,width:1920,height:1080,fps:30,has_audio:true,video_codec:"h264",audio_codec:"aac",file_size:15000000}};
@@ -152,8 +152,7 @@ test("Export all cuts says why it is unavailable", async ({page}) => {
   await installFakeBackend(page, fixture);
   await page.goto("/");
   await page.locator(".export-actions > summary").click();
-  await expect(page.locator("#btn-all")).toBeDisabled();
-  // it names the videos it is still waiting for
-  await expect(page.locator("#btn-all-note")).toHaveText("Waiting for keyframes: Morning ride.mp4, Second.mp4.");
-  await expect(page.locator("#btn-all")).toHaveAccessibleDescription("Waiting for keyframes: Morning ride.mp4, Second.mp4.");
+  // the videos still being read, or not read yet, are read when it is pressed
+  await expect(page.locator("#btn-all")).toBeEnabled();
+  await expect(page.locator("#btn-all-note")).toBeHidden();
 });
