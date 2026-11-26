@@ -1146,15 +1146,23 @@ export function installEditorRuntime(
         if (hasBackendClient()) void getBackendClient().closeWindow();
       },
     });
+    // the export button's arrow menu is a <details>, which Esc doesn't close by itself
+    const openExportMenu = (): HTMLDetailsElement | null =>
+      windowRef.document.querySelector<HTMLDetailsElement>("#export-go .export-actions[open]");
     shortcuts.registerAction("ui.dismiss", {
       enabled: () =>
         !!windowRef.document.getElementById("mod-overlay")?.classList.contains("open") ||
+        !!openExportMenu() ||
         windowRef.document.body.classList.contains("settings-open") ||
         videoInfo.open() ||
         audio.hasSelection(),
       execute: () => {
+        const exportMenu = openExportMenu();
         if (windowRef.document.getElementById("mod-overlay")?.classList.contains("open")) {
           closeActiveModal();
+        } else if (exportMenu) {
+          exportMenu.removeAttribute("open");
+          exportMenu.querySelector<HTMLElement>("summary")?.focus();
         } else if (windowRef.document.body.classList.contains("settings-open")) {
           settings.close();
         } else if (videoInfo.open()) {

@@ -307,3 +307,15 @@ test("the taskbar follows the whole batch and turns red when it ends with a fail
     ["error", 100, true],
   ]);
 });
+
+test("Esc closes the export arrow's menu and leaves focus on the arrow", async ({ page }) => {
+  await open(page, fixtureWith([VIDEO]));
+  const menu = page.locator("#export-go .export-actions");
+  const arrow = menu.locator("summary");
+  await arrow.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveAttribute("open", "");
+  await page.keyboard.press("Escape");
+  await expect(menu).not.toHaveAttribute("open", "");
+  await expect(arrow).toBeFocused();
+});
