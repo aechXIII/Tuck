@@ -414,6 +414,35 @@ def test_verification_budget_failure_does_not_publish(media_tools, tmp_path, mon
     assert not list(tmp_path.glob("*.reserved"))
 
 
+def test_a_clean_keyframe_cut_does_not_decode_its_video_edges(media_tools, tmp_path, monkeypatch):
+    from tuck.cutting import verification
+
+    source = create_source(media_tools, tmp_path / "source.mp4", duration=6)
+    _, plan = make_plan(media_tools, source, [(0, 2), (4, 6)], tmp_path / "result.mp4")
+
+    def no_decoding(*_args, **_kwargs):
+        pytest.fail("a clean keyframe cut decoded its video edges")
+
+    monkeypatch.setattr(verification, "_decode_edge", no_decoding)
+    output = runner(media_tools).run(plan)
+    assert output.exists()
+
+
+def test_edges_are_decoded_for_exact_cuts_and_unconfirmed_files(media_tools, tmp_path):
+    from tuck.cutting.verification import edges_need_decoding
+    from tuck.models.cutting import CutIssue
+
+    source = create_source(media_tools, tmp_path / "source.mp4", duration=4)
+    analysis, plan = make_plan(media_tools, source, [(0, 2)], tmp_path / "result.mp4")
+    assert not edges_need_decoding(plan, analysis)
+    assert edges_need_decoding(replace(plan, precision="exact"), analysis)
+    unconfirmed = CutIssue(
+        "unverified_start", "Cut starts use keyframes that could not be confirmed."
+    )
+    assert edges_need_decoding(replace(plan, unverified=(unconfirmed,)), analysis)
+    assert edges_need_decoding(plan, replace(analysis, open_keyframes=analysis.keyframes[:1]))
+
+
 def test_cancellation_during_boundary_decoding_does_not_publish(media_tools, tmp_path, monkeypatch):
     from tuck.cutting import verification
 
@@ -421,6 +450,8 @@ def test_cancellation_during_boundary_decoding_does_not_publish(media_tools, tmp
     _, plan = make_plan(media_tools, source, [(0, 2)], tmp_path / "result.mp4")
     engine = runner(media_tools)
     decode = verification._decode_edge
+    # this clean keyframe cut wouldn't decode its video edges otherwise
+    monkeypatch.setattr(verification, "edges_need_decoding", lambda *_: True)
 
     def cancel(*args, **kwargs):
         engine.cancel()

@@ -544,6 +544,17 @@ def _verify_audio_edges(plan: CutPlan, output: Path, cancel: Event, budget: _Dec
                     raise _failed("an audio cut edge contains no samples.")
 
 
+def edges_need_decoding(plan: CutPlan, analysis: CutAnalysis) -> bool:
+    """Whether the video's cut edges are decoded to check them.
+
+    A keyframe cut of a file whose keyframes all proved to be clean starts copies whole runs of
+    pictures that end where nothing after them is needed (the analysis's safe ends), and every
+    copied packet is compared byte for byte, so decoding its edges again only repeats that.
+    Open GOPs and anything the analysis couldn't confirm are still decoded.
+    """
+    return plan.precision != "keyframes" or bool(plan.unverified) or bool(analysis.open_keyframes)
+
+
 def _verify_boundaries(
     plan: CutPlan, output: Path, analysis: CutAnalysis, cancel: Event, shift: Fraction
 ) -> int:
@@ -559,7 +570,7 @@ def _verify_boundaries(
         output_base = container.streams.video[0].time_base
     # a container that rounds timestamps can move a frame by less than one of its ticks
     tolerance = Fraction(output_base) if output_base is not None else Fraction(0)
-    for segment in plan.segments:
+    for segment in plan.segments if edges_need_decoding(plan, analysis) else ():
         if segment.start_kind == "collapsed":
             continue
         start, end = segment.resolved.start.seconds, segment.resolved.end.seconds
