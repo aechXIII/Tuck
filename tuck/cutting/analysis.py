@@ -33,6 +33,7 @@ from ..models.cutting import (
     TrackPackets,
 )
 from ..request_work import RequestWork
+from .mp4_index import FINGERPRINT_PREFIX, index_fingerprint
 from .timeline import (
     MAX_PACKETS,
     MediaTimeline,
@@ -95,11 +96,28 @@ def analysis_version(ffprobe: str | None = None) -> str:
     return f"{_reader_version()}/probe-{Path(binary).resolve()}-{tool.st_size}-{tool.st_mtime_ns}"
 
 
-def source_identity(path: Path, cancel: Event) -> SourceIdentity:
+def source_identity(
+    path: Path, cancel: Event, like: SourceIdentity | None = None
+) -> SourceIdentity:
+    """The video's size, time and signature, to tell whether it changed.
+
+    An MP4 or MOV is signed by what a cut plan depends on (`index_fingerprint`); anything else,
+    and any identity made by hashing every byte (`like`, from a plan saved before), is hashed
+    whole, so two signatures are always made the same way before they're compared.
+    """
     resolved = path.resolve(strict=True)
     if not resolved.is_file():
         raise ValueError("Choose a video file")
     before = resolved.stat()
+    if like is None or like.signature.startswith(FINGERPRINT_PREFIX):
+        signature = index_fingerprint(resolved, cancel, check_cancel)
+        if signature is not None:
+            after = resolved.stat()
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise CutAnalysisError(
+                    "source_changed", "The video changed. Read its keyframes again."
+                )
+            return SourceIdentity(str(resolved), after.st_size, after.st_mtime_ns, signature)
     # the signature hashes the list of piece hashes: the file is still read once, front to
     # back, but its pieces are hashed on several threads
     digest = hashlib.sha256()
@@ -319,7 +337,7 @@ def analyze_source(
             if identity is None:
                 identity = source_identity(path, cancel)
             scanned = _scan(identity, cancel, on_progress, max_packets)
-            if source_identity(Path(identity.path), cancel) != identity:
+            if source_identity(Path(identity.path), cancel, identity) != identity:
                 raise CutAnalysisError(
                     "source_changed", "The video changed. Read its keyframes again."
                 )

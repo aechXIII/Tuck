@@ -29,7 +29,7 @@ def check_cut_cancel(cancel: Event) -> None:
 def validate_cut_source(plan: CutPlan, cancel: Event) -> None:
     check_cut_cancel(cancel)
     try:
-        identity = source_identity(Path(plan.identity.path), cancel)
+        identity = source_identity(Path(plan.identity.path), cancel, plan.identity)
     except CutAnalysisError:
         raise
     except (OSError, ValueError) as exc:

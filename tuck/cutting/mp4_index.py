@@ -13,6 +13,7 @@ full scan.
 
 from __future__ import annotations
 
+import hashlib
 import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -510,3 +511,64 @@ def index_timeline(
                 return media_timeline(container, video, scan, others, streams)
         except FFmpegError:
             return None
+
+
+# enough of each keyframe for the units a clean-entry check looks at
+FINGERPRINT_KEYFRAME_BYTES = 4096
+# signatures made this way say so, so one is never compared with a hash of every byte
+FINGERPRINT_PREFIX = "mp4-index:"
+
+
+def index_fingerprint(
+    path: Path, cancel: Event, check_cancel: Callable[[Event], None]
+) -> str | None:
+    """A signature of everything a cut plan of this MP4 depends on, or None for other files.
+
+    A plan depends on the index (every time, size and place), on the keyframes' first bytes
+    (their clean-entry check) and on nothing else in the pictures, which a cut copies as they
+    are. So the signature covers the file's size, every byte outside the media data, and the
+    start of every keyframe: a few MB at most, where hashing the whole file read all of it.
+    """
+    size = path.stat().st_size
+    digest = hashlib.sha256(size.to_bytes(8, "big"))
+    with path.open("rb") as source:
+        boxes = _top_level(source, size)
+        kinds = [kind for kind, _, _ in boxes]
+        if (
+            not boxes
+            or boxes[-1][2] != size
+            or kinds.count(b"moov") != 1
+            or b"moof" in kinds
+            or b"mdat" not in kinds
+            or any(not kind.isalnum() and kind != b"    " for kind in kinds)
+        ):
+            return None
+        moov = b""
+        for kind, start, end in boxes:
+            check_cancel(cancel)
+            # a box's place and length always count; its bytes do unless they are pictures
+            digest.update(kind + start.to_bytes(8, "big") + end.to_bytes(8, "big"))
+            if kind == b"mdat":
+                continue
+            if end - start > MAX_INDEX_BYTES:
+                return None
+            source.seek(start)
+            data = source.read(end - start)
+            if len(data) != end - start:
+                return None
+            digest.update(data)
+            if kind == b"moov":
+                moov = data
+        for kind, start, end in _boxes(moov, 0, len(moov)):
+            if kind != b"trak":
+                continue
+            track = _track(moov, start, end)
+            if track is None:
+                return None
+            if track.sync is None:
+                continue
+            for index in track.sync.tolist():
+                check_cancel(cancel)
+                source.seek(int(track.positions[index]))
+                digest.update(source.read(min(int(track.sizes[index]), FINGERPRINT_KEYFRAME_BYTES)))
+    return FINGERPRINT_PREFIX + digest.hexdigest()

@@ -280,9 +280,9 @@ def test_reading_keyframes_hashes_the_video_before_and_after_the_scan_only(
     hashes = []
     identity = analysis.source_identity
 
-    def counted(source, cancel):
+    def counted(source, cancel, like=None):
         hashes.append(source)
-        return identity(source, cancel)
+        return identity(source, cancel, like)
 
     monkeypatch.setattr(analysis, "source_identity", counted)
     monkeypatch.setattr(service, "source_identity", counted)

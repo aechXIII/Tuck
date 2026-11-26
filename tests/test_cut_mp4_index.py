@@ -95,3 +95,68 @@ def test_a_fragmented_mp4_is_left_to_the_full_scan(tools, tmp_path):
 def test_matroska_is_left_to_the_full_scan(tools, tmp_path):
     source = create_source(tools, tmp_path / "source.mkv", duration=4)
     assert index_timeline(str(source), Event()) is None
+
+
+def _video_packets(path):
+    from tuck.media_libraries import load_media_libraries
+
+    load_media_libraries()
+    import av
+
+    with av.open(str(path)) as container:
+        return [(p.pos, p.size, p.is_keyframe) for p in container.demux(video=0) if p.size]
+
+
+def _flip(path, position):
+    import os
+
+    stat = path.stat()
+    with path.open("r+b") as file:
+        file.seek(position)
+        byte = file.read(1)
+        file.seek(position)
+        file.write(bytes([byte[0] ^ 0xFF]))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def test_an_mp4_is_signed_by_what_a_cut_depends_on(tools, tmp_path):
+    from tuck.cutting.analysis import source_identity
+    from tuck.cutting.mp4_index import FINGERPRINT_PREFIX
+
+    source = create_source(tools, tmp_path / "source.mp4", duration=6)
+    first = source_identity(source, Event())
+    assert first.signature.startswith(FINGERPRINT_PREFIX)
+    packets = _video_packets(source)
+    # a picture between keyframes is copied as it is, so changing it doesn't change the plan
+    between = next(pos for pos, size, key in packets if not key and size > 32)
+    _flip(source, between + 16)
+    assert source_identity(source, Event()) == first
+    # the start of a keyframe decides whether a cut may begin there
+    keyframe = next(pos for pos, _, key in packets[1:] if key)
+    _flip(source, keyframe + 4)
+    assert source_identity(source, Event()) != first
+
+
+def test_a_plan_saved_with_a_whole_file_hash_is_checked_the_same_way(tools, tmp_path):
+    import hashlib
+    from dataclasses import replace
+
+    from tuck.cutting.analysis import HASH_PIECE_BYTES, source_identity
+
+    source = create_source(tools, tmp_path / "source.mp4", duration=4)
+    data = source.read_bytes()
+    pieces = b"".join(
+        hashlib.sha256(data[start : start + HASH_PIECE_BYTES]).digest()
+        for start in range(0, len(data), HASH_PIECE_BYTES)
+    )
+    saved = replace(source_identity(source, Event()), signature=hashlib.sha256(pieces).hexdigest())
+    # an export saved by an earlier Tuck still matches after the update
+    assert source_identity(source, Event(), saved) == saved
+
+
+def test_other_files_are_still_hashed_whole(tools, tmp_path):
+    from tuck.cutting.analysis import source_identity
+    from tuck.cutting.mp4_index import FINGERPRINT_PREFIX
+
+    source = create_source(tools, tmp_path / "source.mkv", duration=4)
+    assert not source_identity(source, Event()).signature.startswith(FINGERPRINT_PREFIX)
