@@ -797,3 +797,11 @@ test("without Motionade there is no Motionade file name", async ({ page }) => {
   await expect(page.getByLabel("Lossless cut suffix", { exact: true })).toBeVisible();
   await expect(page.locator('[data-setting="suffix-motionade"]')).toHaveCount(0);
 });
+
+test("the Appearance preview draws Tuck's own switch and export button", async ({ page }) => {
+  await start(page, {}, {}, true);
+  await openSettings(page, "appearance");
+  const preview = page.locator(".set-accent-preview");
+  await expect(preview.locator(".set-preview-switch .toggle-track")).toHaveCount(1);
+  await expect(preview.locator(".set-preview-export-main")).toHaveText((await page.locator("#btn-one").textContent())?.trim() ?? "");
+});

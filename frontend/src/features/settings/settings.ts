@@ -539,10 +539,11 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     const preview = h("div", { class: "set-accent-preview", "aria-hidden": "true" },
       // drawn like the bottom bar's export button and its menu arrow
       h("span", { class: "set-preview-export" },
-        h("span", { class: "set-preview-export-main" }, "Compress selected"),
+        h("span", { class: "set-preview-export-main" }, "Compress this video"),
         h("span", { class: "set-preview-export-more" }, icon("caret"))),
       h("span", { class: "set-preview-play" }, icon("play")),
-      h("span", { class: "set-preview-switch" }),
+      // Tuck's own switch part, on
+      h("span", { class: "set-preview-switch", role: "switch", "aria-checked": "true" }, h("span", { class: "toggle-track" })),
       h("span", { class: "set-preview-slider" }, h("span")),
       h("span", { class: "set-preview-timeline" },
         h("span", { class: "tl-segment-surface set-preview-clip" },
