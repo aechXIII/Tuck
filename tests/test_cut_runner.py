@@ -359,6 +359,48 @@ def test_verification_refuses_changed_packets(media_tools, tmp_path, damage):
     assert error.value.code == "verification_failed"
 
 
+def test_the_check_compares_with_what_the_copy_wrote(media_tools, tmp_path, monkeypatch):
+    from tuck.cutting import runner as cut_runner
+    from tuck.cutting import verification
+
+    source = create_source(media_tools, tmp_path / "source.mp4", duration=6)
+    _, plan = make_plan(media_tools, source, [(0, 2), (4, 6)], tmp_path / "result.mp4")
+
+    # the copy records every packet it writes, so the check doesn't read the source again
+    def no_second_read(*_args, **_kwargs):
+        pytest.fail("the check read the planned packets from the source again")
+
+    monkeypatch.setattr(verification, "selected_packets", no_second_read)
+    handed = {}
+    check = cut_runner.verify_cut_output
+
+    def kept(*args, **kwargs):
+        handed["copied"] = kwargs["copied"]
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(cut_runner, "verify_cut_output", kept)
+    output = runner(media_tools).run(plan)
+    # and a file that differs from that record is still refused
+    damaged = tmp_path / "damaged.mp4"
+    with av.open(str(output)) as incoming, av.open(str(damaged), "w") as outgoing:
+        streams = {s.index: outgoing.add_stream_from_template(s) for s in incoming.streams}
+        count = 0
+        for packet in incoming.demux():
+            if not packet.size:
+                continue
+            if packet.stream.type == "video":
+                count += 1
+                if count == 12:
+                    continue
+            packet.stream = streams[packet.stream.index]
+            outgoing.mux(packet)
+    with pytest.raises(CutAnalysisError, match="packet") as error:
+        verification.verify_cut_output(
+            plan, damaged, Event(), ffprobe=media_tools.ffprobe, copied=handed["copied"]
+        )
+    assert error.value.code == "verification_failed"
+
+
 def test_verification_budget_failure_does_not_publish(media_tools, tmp_path, monkeypatch):
     from tuck.cutting import verification
 

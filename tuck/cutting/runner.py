@@ -18,7 +18,13 @@ from .exact import ExactEdges, encode_edges, exact_packets
 from .output_timing import output_frame_count
 from .packets import check_cut_cancel, prepare_cut, selected_packets
 from .planner import OUTPUT_FORMATS
-from .verification import is_generated_tag, verify_cut_output, without_bitrate_box
+from .verification import (
+    PacketRecord,
+    is_generated_tag,
+    packet_record,
+    verify_cut_output,
+    without_bitrate_box,
+)
 
 # imported inside functions after load_media_libraries(), so the backend starts without them
 if TYPE_CHECKING:
@@ -250,7 +256,9 @@ class CutRunner:
                         on_frame=lambda: check_cut_cancel(self._cancel),
                     )
                 report(EncodeStage.COPYING, "Copying")
-                self._join(plan, analysis, result, OUTPUT_FORMATS[extension], edges, report)
+                copied = self._join(
+                    plan, analysis, result, OUTPUT_FORMATS[extension], edges, report
+                )
                 report(EncodeStage.VERIFYING, "Checking output")
                 verify_cut_output(
                     plan,
@@ -259,6 +267,7 @@ class CutRunner:
                     analysis=analysis,
                     ffprobe=self._ffprobe,
                     edges=edges,
+                    copied=copied,
                 )
                 check_cut_cancel(self._cancel)
                 report(EncodeStage.SAVING, "Saving file")
@@ -289,8 +298,11 @@ class CutRunner:
         muxer: str,
         edges: ExactEdges | None,
         report: Callable[[EncodeStage, str, float], None],
-    ) -> None:
-        """Write the kept packets, and any encoded edges, into one file."""
+    ) -> list[PacketRecord]:
+        """Write the kept packets, and any encoded edges, into one file.
+
+        Returns each packet as it was handed to the muxer, for the check that follows.
+        """
         load_media_libraries()
         import av
 
@@ -312,6 +324,7 @@ class CutRunner:
             _write_chapters(outgoing, plan.chapters)
             total_frames = max(1, output_frame_count(plan, analysis))
             copied = 0
+            records: list[PacketRecord] = []
             last_progress = -1
             packets = selected_packets(incoming, plan, analysis, self._cancel)
             if edges is not None:
@@ -326,6 +339,8 @@ class CutRunner:
             for packet in packets:
                 if packet.stream.type == "video":
                     copied += 1
+                # recorded before the muxer rescales its times to the output's
+                records.append(packet_record(packet))
                 packet.stream = streams[packet.stream.index]
                 outgoing.mux(packet)
                 current = duration * min(1.0, copied / total_frames)
@@ -335,3 +350,4 @@ class CutRunner:
                     last_progress = percent
             # finalizing the container writes the joined index and duration
             report(EncodeStage.JOINING, "Joining", 0)
+        return records

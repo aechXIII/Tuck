@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import time
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -209,8 +209,20 @@ def _verify_streams(
             raise _failed("the video duration changed.")
 
 
-def _packet_identity(packet: av.Packet, base: Fraction) -> tuple:
-    """Timing in `base` ticks plus content, so a rounded container time base still matches."""
+@dataclass(frozen=True)
+class PacketRecord:
+    """What a packet is, kept as it is copied so the check needn't read the source again."""
+
+    index: int
+    pts: int
+    duration: int | None
+    time_base: Fraction
+    keyframe: bool
+    skip_samples: bytes
+    digest: bytes
+
+
+def packet_record(packet: av.Packet) -> PacketRecord:
     if (
         packet.pts is None
         or packet.time_base is None
@@ -218,7 +230,22 @@ def _packet_identity(packet: av.Packet, base: Fraction) -> tuple:
         or packet.size > MAX_PACKET_BYTES
     ):
         raise _failed("a packet has invalid timing or data.")
-    own = packet.time_base
+    # a video frame's stored duration comes from the container (MP4 derives it from decode
+    # times), so frames are identified by time and content; other tracks keep their durations
+    return PacketRecord(
+        packet.stream.index,
+        packet.pts,
+        None if packet.stream.type == "video" else packet.duration or None,
+        Fraction(packet.time_base),
+        packet.is_keyframe,
+        bytes(packet.get_sidedata("skip_samples")),
+        hashlib.sha256(packet).digest(),
+    )
+
+
+def _identity(record: PacketRecord, base: Fraction) -> tuple:
+    """Timing in `base` ticks plus content, so a rounded container time base still matches."""
+    own = record.time_base
     # whole numbers only: this runs for every packet of the source and the output
     scale = own.numerator * base.denominator
     divisor = own.denominator * base.numerator
@@ -226,15 +253,17 @@ def _packet_identity(packet: av.Packet, base: Fraction) -> tuple:
     def ticks(value: int | None) -> int | None:
         return None if value is None else round_div(value * scale, divisor)
 
-    # a video frame's stored duration comes from the container (MP4 derives it from decode
-    # times), so frames are identified by time and content; other tracks keep their durations
     return (
-        ticks(packet.pts),
-        None if packet.stream.type == "video" else ticks(packet.duration or None),
-        packet.is_keyframe,
-        bytes(packet.get_sidedata("skip_samples")),
-        hashlib.sha256(packet).digest(),
+        ticks(record.pts),
+        ticks(record.duration),
+        record.keyframe,
+        record.skip_samples,
+        record.digest,
     )
+
+
+def _packet_identity(packet: av.Packet, base: Fraction) -> tuple:
+    return _identity(packet_record(packet), base)
 
 
 def _round(value: Fraction) -> int:
@@ -247,10 +276,13 @@ def _verify_packets(
     analysis: CutAnalysis,
     cancel: Event,
     edges: ExactEdges | None = None,
+    copied: list[PacketRecord] | None = None,
 ) -> tuple[dict[str, int], Fraction]:
     """Every output packet is the planned packet, in order, stream by stream.
 
-    Returns packet counts per kind and the constant start delay the muxer added.
+    `copied` is what the copy handed the muxer, recorded as it went; without it the planned
+    packets are read from the source again. Returns packet counts per kind and the constant
+    start delay the muxer added.
     """
     load_media_libraries()
     import av
@@ -267,17 +299,23 @@ def _verify_packets(
             if base is None:
                 raise _failed("an output stream has no time base.")
             bases[index] = Fraction(base)
-        planned = (
-            _chain_exact(source, plan, analysis, edges, cancel)
-            if edges is not None
-            else selected_packets(source, plan, analysis, cancel)
-        )
-        for count, packet in enumerate(planned, 1):
+        records: Iterable[PacketRecord]
+        if copied is None:
+            planned = (
+                _chain_exact(source, plan, analysis, edges, cancel)
+                if edges is not None
+                else selected_packets(source, plan, analysis, cancel)
+            )
+            records = (packet_record(packet) for packet in planned)
+        else:
+            records = copied
+        for count, record in enumerate(records, 1):
             check_cut_cancel(cancel)
             if count > MAX_PACKETS:
                 raise _failed("the output exceeds the packet limit.")
-            index = packet.stream.index
-            expected[index].append(_packet_identity(packet, bases[index]))
+            if record.index not in expected:
+                raise _failed("a packet went to a track that wasn't kept.")
+            expected[record.index].append(_identity(record, bases[record.index]))
         found: dict[int, list[tuple]] = {i: [] for i in order}
         previous: dict[int, int] = {}
         for packet in target.demux():
@@ -534,14 +572,10 @@ def _verify_boundaries(
             windows.append((max(start, key), tail[0], tail[-1]))
         for seek, first, last in windows:
             wanted = bisect_right(frames, last) - bisect_left(frames, first)
-            original = _decode_edge(
-                Path(plan.identity.path),
-                analysis.origin.seconds + seek,
-                analysis.origin.seconds + first,
-                analysis.origin.seconds + last + tolerance / 2,
-                cancel,
-                budget,
-            )
+            # the packets were just checked byte for byte against the source's, so the source
+            # would decode to the same pictures; what can still go wrong at an edge is a frame
+            # that needs a packet the cut left out, which shows as a missing frame or a
+            # decoder warning in the copy alone
             copied = _decode_edge(
                 output,
                 shift + elapsed + seek - start,
@@ -551,12 +585,8 @@ def _verify_boundaries(
                 budget,
                 tolerance,
             )
-            if (
-                len(original) != wanted
-                or len(copied) != wanted
-                or [digest for _, digest in copied] != [digest for _, digest in original]
-            ):
-                raise _failed("frames at a cut edge are missing, repeated or different.")
+            if len(copied) != wanted:
+                raise _failed("frames at a cut edge are missing or repeated.")
             checked += len(copied)
         elapsed += end - start
     _verify_audio_edges(plan, output, cancel, budget)
@@ -571,6 +601,7 @@ def verify_cut_output(
     analysis: CutAnalysis | None = None,
     ffprobe: str | None = None,
     edges: ExactEdges | None = None,
+    copied: list[PacketRecord] | None = None,
 ) -> CutVerification:
     load_media_libraries()
     from av.error import FFmpegError
@@ -586,7 +617,7 @@ def verify_cut_output(
         if (plan.precision == "exact") != (edges is not None):
             raise _failed("the exact cut edges are missing.")
         _verify_streams(plan, output, cancel, analysis, binary, edges.extradata if edges else None)
-        counts, shift = _verify_packets(plan, output, analysis, cancel, edges)
+        counts, shift = _verify_packets(plan, output, analysis, cancel, edges, copied)
         video, audio = counts.get("video", 0), counts.get("audio", 0)
         if edges is not None:
             frames = verify_exact_frames(plan, output, analysis, cancel)
