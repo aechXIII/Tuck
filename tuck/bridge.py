@@ -941,7 +941,7 @@ class BridgeAPI:
         try:
             check_request(work)
             request, fingerprint = parse_cut_export(raw, **self._cut_options())
-            cut = self._cut_analysis.plan_for_export(request, fingerprint, work)
+            cut = self._cut_analysis.plan_for_export(request, fingerprint)
             options = self._planning_options()
             part = raw.get("segment_part") if isinstance(raw, dict) else None
             cut = replace(

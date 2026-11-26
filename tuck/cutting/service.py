@@ -219,10 +219,11 @@ class CutAnalysisService:
             "analysis_required", "Read this video's keyframes before planning a cut."
         )
 
-    def plan_for_export(self, request: CutRequest, fingerprint: str, cancel: Event) -> CutPlan:
+    def plan_for_export(self, request: CutRequest, fingerprint: str) -> CutPlan:
+        # result() turns away a video whose size or time changed; every byte is hashed again
+        # when the export starts (validate_cut_source), so hashing here too only made adding a
+        # long recording to Exports slow, and could run past the request's time limit
         analysis = self.result(Path(request.source))
-        if source_identity(Path(request.source), cancel) != analysis.identity:
-            raise CutAnalysisError("source_changed", "The video changed. Read its keyframes again.")
         current = plan_cut(request, analysis)
         if current.fingerprint != fingerprint:
             raise CutPlanChanged(current)

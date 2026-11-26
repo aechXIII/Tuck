@@ -1,4 +1,5 @@
 import pytest
+from conftest import wait_until
 from media.cut_fixtures import create_source, find_tools
 
 from tuck import request_work
@@ -220,21 +221,19 @@ def test_cut_batch_preserves_partial_success_and_rejected_plan(api, planned_cut)
 
 
 @pytest.mark.parametrize("batch", [False, True])
-def test_expired_cut_request_cannot_enqueue_after_hashing(api, planned_cut, monkeypatch, batch):
-    from tuck.cutting import service
-
+def test_expired_cut_request_cannot_enqueue_after_planning(api, planned_cut, monkeypatch, batch):
     request, preview = planned_cut
     request = {**request, "plan_fingerprint": preview["fingerprint"]}
     clock = [0.0]
     monkeypatch.setattr(request_work, "monotonic", lambda: clock[0])
-    identity = service.source_identity
+    planned = api._cut_analysis.result
 
-    def slow_hash(path, cancel):
-        result = identity(path, cancel)
+    def slow_result(path):
+        result = planned(path)
         clock[0] += 61.0 if batch else 121.0
         return result
 
-    monkeypatch.setattr(service, "source_identity", slow_hash)
+    monkeypatch.setattr(api._cut_analysis, "result", slow_result)
     if batch:
         result = api.enqueue_batch([request, request, request])
         assert result["ok"] and result["count"] == 1
@@ -246,20 +245,49 @@ def test_expired_cut_request_cannot_enqueue_after_hashing(api, planned_cut, monk
         assert not api._queue.items
 
 
-def test_cut_enqueue_hashes_the_source_even_when_its_stat_is_unchanged(api, planned_cut):
-    import os
-    from pathlib import Path
+def test_adding_a_cut_to_exports_does_not_read_the_whole_source(api, planned_cut, monkeypatch):
+    from tuck.cutting import analysis, service
 
+    def no_hash(path, cancel):
+        pytest.fail("the source is hashed when its export starts, not when it is added")
+
+    monkeypatch.setattr(service, "source_identity", no_hash)
+    monkeypatch.setattr(analysis, "source_identity", no_hash)
     request, preview = planned_cut
-    path = Path(request["source"])
-    original = path.stat()
-    data = bytearray(path.read_bytes())
-    data[-1] ^= 1
-    path.write_bytes(data)
-    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
     result = api.enqueue_with_options({**request, "plan_fingerprint": preview["fingerprint"]})
-    assert not result["ok"] and result["code"] == "source_changed"
-    assert not api._queue.items
+    assert result["ok"]
+    assert len(api._queue.items) == 1
+
+
+def test_a_saved_over_source_is_turned_away_when_its_cut_is_added(api, tmp_path):
+    from tuck.cutting.service import CutAnalysisService
+
+    tools = find_tools()
+    if tools is None:
+        pytest.skip("FFmpeg is required")
+    source = create_source(tools, tmp_path / "source.mp4", duration=2)
+    api._cut_analysis = CutAnalysisService()
+    request = {
+        "operation": "cut",
+        "source": str(source),
+        "segments": [{"start": MediaTime(0).to_dict(), "end": MediaTime(1).to_dict()}],
+    }
+    try:
+        api._cut_analysis.start(source, "read")
+        wait_until(lambda: api._cut_analysis.get(source).status == "ready", timeout=20)
+        preview = api.create_plan(request)
+        assert preview["ok"]
+        # a changed size or time is enough to turn it away; same-size edits are caught when
+        # the export starts and hashes every byte
+        with source.open("ab") as output:
+            output.write(b"changed")
+        result = api.enqueue_with_options(
+            {**request, "plan_fingerprint": preview["data"]["fingerprint"]}
+        )
+        assert not result["ok"] and result["code"] == "source_changed"
+        assert not api._queue.items
+    finally:
+        api._cut_analysis.close()
 
 
 def test_expired_sidecar_work_is_not_restarted_by_dispatch(api, planned_cut, monkeypatch):
