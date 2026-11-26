@@ -162,7 +162,7 @@ def _typical_step(presented: list[int]) -> tuple[int, bool]:
     return max(counts, key=lambda d: (counts[d], -d)), len(counts) == 1
 
 
-class _VideoScan:
+class VideoScan:
     """Timing and entry-point facts gathered from video packets in file order.
 
     Times stay in ticks of the video's time base until the end: fraction math on every frame
@@ -183,6 +183,18 @@ class _VideoScan:
         self.all_intra = True
 
     def add(self, packet: av.Packet, pts: int, duration: int, base: Fraction) -> None:
+        self.add_frame(pts, packet.dts, duration, base, packet.is_keyframe, lambda: bytes(packet))
+
+    def add_frame(
+        self,
+        pts: int,
+        dts: int | None,
+        duration: int,
+        base: Fraction,
+        keyframe: bool,
+        payload: Callable[[], bytes],
+    ) -> None:
+        """One frame in file order; `payload` is read only for a keyframe's entry check."""
         if pts in self.durations:
             raise TimelineError(
                 "unsupported_codec", "The video repeats a frame timestamp and cannot be cut."
@@ -190,16 +202,15 @@ class _VideoScan:
         self.base = base
         self.durations[pts] = duration
         self.decode_order.append(pts)
-        dts = packet.dts
         self.decode_times.append(dts)
         if dts is not None:
             self.decode_delay = max(self.decode_delay, pts - dts)
-        self.all_intra &= packet.is_keyframe
-        if packet.is_keyframe:
+        self.all_intra &= keyframe
+        if keyframe:
             # a keyframe the codec rules cannot confirm is still usable; frames shown
             # before it belong to the removed part, but the start is not verified
             self.key_times.append(pts)
-            clean = is_clean_entry(self.codec, bytes(packet), self.length_size)
+            clean = is_clean_entry(self.codec, payload(), self.length_size)
             self.unverified |= clean is not True
             if clean is False:
                 self.open_key_times.append(pts)
@@ -249,7 +260,7 @@ class _VideoScan:
         )
 
 
-class _KeyframeReport:
+class KeyframeReport:
     """Report the keyframes found so far every 256 frames.
 
     Each report only does work for the keyframes found since the last one, so a long video
@@ -284,10 +295,10 @@ class _KeyframeReport:
 
 
 # in ticks of the stream's time base: start, duration, skipped and discarded samples, key flag
-_RawPacket = tuple[int, int, int, int, bool]
+RawPacket = tuple[int, int, int, int, bool]
 
 
-def _raw_packet(packet: av.Packet, pts: int) -> _RawPacket:
+def _raw_packet(packet: av.Packet, pts: int) -> RawPacket:
     side = bytes(packet.get_sidedata("skip_samples")) if packet.stream.type == "audio" else b""
     return (
         pts,
@@ -299,7 +310,7 @@ def _raw_packet(packet: av.Packet, pts: int) -> _RawPacket:
 
 
 def _relative_packets(
-    packets: list[_RawPacket], base: Fraction, origin: Fraction
+    packets: list[RawPacket], base: Fraction, origin: Fraction
 ) -> tuple[PacketTime, ...]:
     # ticks * base - origin over one denominator, so each start is a single fraction
     scale = base.numerator * origin.denominator
@@ -341,7 +352,7 @@ def _chapters(
     return tuple(chapters)
 
 
-def _main_video(container: InputContainer) -> VideoStream | None:
+def main_video(container: InputContainer) -> VideoStream | None:
     load_media_libraries()
     from av.stream import Disposition
 
@@ -356,7 +367,63 @@ def _main_video(container: InputContainer) -> VideoStream | None:
     )
 
 
+def media_timeline(
+    container: InputContainer,
+    video: VideoStream,
+    scan: VideoScan,
+    others: dict[int, list[RawPacket]],
+    streams: dict[int, tuple[Stream, Fraction]],
+) -> MediaTimeline:
+    """The timeline from what a scan of every packet, or of the file's index, gathered."""
+    load_media_libraries()
+    import av
+
+    timeline = scan.timeline(video)
+    origin = timeline.origin
+    tracks = []
+    for index, packets in sorted(others.items()):
+        stream, base = streams[index]
+        tracks.append(
+            StreamPackets(
+                index,
+                stream.type,
+                stream.codec_context.codec.canonical_name if stream.codec_context else "unknown",
+                _relative_packets(packets, base, origin),
+                _declared_duration(stream),
+                base,
+            )
+        )
+    return MediaTimeline(
+        container.format.name,
+        timeline,
+        tuple(tracks),
+        Fraction(container.duration or 0, av.time_base),
+        _chapters(container, origin),
+    )
+
+
 def read_timeline(
+    path: str,
+    cancel: Event,
+    on_frames: Callable[[tuple[Fraction, ...], Fraction], None] | None = None,
+    *,
+    max_packets: int = MAX_PACKETS,
+    check_cancel: Callable[[Event], None] = _check,
+) -> MediaTimeline:
+    """The timeline from an MP4's index when it can be trusted, otherwise from every packet."""
+    from .mp4_index import index_timeline
+
+    timeline = index_timeline(
+        path, cancel, on_frames, max_packets=max_packets, check_cancel=check_cancel
+    )
+    if timeline is not None:
+        return timeline
+    return scan_timeline(
+        path, cancel, on_frames, max_packets=max_packets, check_cancel=check_cancel
+    )
+
+
+def scan_timeline(
     path: str,
     cancel: Event,
     on_frames: Callable[[tuple[Fraction, ...], Fraction], None] | None = None,
@@ -371,16 +438,16 @@ def read_timeline(
 
     try:
         with av.open(path) as container:
-            video = _main_video(container)
+            video = main_video(container)
             if video is None:
                 raise TimelineError("unsupported_stream", "This file has no video to cut.")
             codec = video.codec_context.codec.canonical_name
-            scan = _VideoScan(codec, nal_length_size(codec, video.codec_context.extradata))
-            others: dict[int, list[_RawPacket]] = {}
+            scan = VideoScan(codec, nal_length_size(codec, video.codec_context.extradata))
+            others: dict[int, list[RawPacket]] = {}
             streams: dict[int, tuple[Stream, Fraction]] = {}
             # every packet of a stream carries that stream's time base, so it is read once
             bases: dict[int, Fraction | None] = {}
-            report: _KeyframeReport | None = None
+            report: KeyframeReport | None = None
             for count, packet in enumerate(container.demux(), 1):
                 check_cancel(cancel)
                 if count > max_packets or packet.size > MAX_PACKET_BYTES:
@@ -412,32 +479,9 @@ def read_timeline(
                     continue
                 scan.add(packet, pts, packet.duration or 0, base)
                 if on_frames is not None:
-                    report = report or _KeyframeReport(on_frames, base)
+                    report = report or KeyframeReport(on_frames, base)
                     report.add(pts, packet.is_keyframe)
-            timeline = scan.timeline(video)
-            origin = timeline.origin
-            tracks = []
-            for index, packets in sorted(others.items()):
-                stream, base = streams[index]
-                tracks.append(
-                    StreamPackets(
-                        index,
-                        stream.type,
-                        stream.codec_context.codec.canonical_name
-                        if stream.codec_context
-                        else "unknown",
-                        _relative_packets(packets, base, origin),
-                        _declared_duration(stream),
-                        base,
-                    )
-                )
-            return MediaTimeline(
-                container.format.name,
-                timeline,
-                tuple(tracks),
-                Fraction(container.duration or 0, av.time_base),
-                _chapters(container, origin),
-            )
+            return media_timeline(container, video, scan, others, streams)
     except FFmpegError as exc:
         raise TimelineError("analysis_failed", "The video packets could not be read.") from exc
 
@@ -456,7 +500,7 @@ def sweep_keyframes(
     import av
 
     with av.open(path) as container:
-        video = _main_video(container)
+        video = main_video(container)
         if video is None:
             return
         # MP4 and MOV list every keyframe in the index read when the file opens
@@ -470,10 +514,10 @@ def sweep_keyframes(
     if stopped():
         return
     with av.open(path) as container:
-        video = _main_video(container)
+        video = main_video(container)
         if video is None or video.time_base is None:
             return
-        report = _KeyframeReport(on_frames, Fraction(video.time_base))
+        report = KeyframeReport(on_frames, Fraction(video.time_base))
         for packet in container.demux(video):
             if stopped():
                 return
