@@ -452,3 +452,14 @@ test("Inspector content keeps its right edge aligned while resizing", async ({ p
     await aligned();
   }
 });
+
+test("Scaling's reason is its tooltip and description, not a line under the menu", async ({ page }) => {
+  const fixture = exportFixture();
+  await installFakeBackend(page, fixture);
+  await page.goto("/");
+  await addVideo(page);
+  const scaling = page.getByRole("combobox", { name: "Scaling" });
+  await expect(scaling).toHaveAttribute("data-tip", /Sharp pixels keeps hard edges/);
+  await expect(scaling).toHaveAccessibleDescription(/Smooth keeps detail when the size changes/);
+  await expect(page.getByText("Smooth keeps detail when the size changes.")).toBeHidden();
+});

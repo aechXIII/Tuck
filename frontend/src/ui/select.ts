@@ -42,7 +42,7 @@ export function installSelectControls(
     trigger.className = "select-trigger";
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", `${id}-options`);
-    for (const name of ["aria-label", "aria-labelledby", "aria-describedby", "aria-invalid", "aria-required", "title"]) {
+    for (const name of ["aria-label", "aria-labelledby", "aria-describedby", "aria-invalid", "aria-required", "title", "data-tip"]) {
       const value = select.getAttribute(name);
       if (value) trigger.setAttribute(name, value);
     }
