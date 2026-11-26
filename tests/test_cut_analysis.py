@@ -781,3 +781,52 @@ def test_reading_ahead_never_pushes_out_the_videos_people_opened(tmp_path):
         assert all(service.get(path).status == "ready" for path in ahead[2:])
     finally:
         service.close()
+
+
+def test_a_long_recording_fits_within_the_cut_limit():
+    from tuck.cutting.timeline import MAX_PACKETS
+
+    # 3 hours of 60 fps video with three AAC tracks (1024 samples a packet at 48 kHz), the
+    # longest OBS recording Lossless cut refused at 41 minutes before
+    packets_a_second = 60 + 3 * 48_000 / 1024
+    assert 3 * 3600 * packets_a_second <= MAX_PACKETS
+
+
+def _sized_analysis(identity, packets):
+    from dataclasses import replace
+
+    return replace(_quick_analysis(identity), frames=tuple(Fraction(n, 30) for n in range(packets)))
+
+
+def test_long_videos_opened_in_turn_do_not_all_stay_in_memory(tmp_path, monkeypatch):
+    from tuck.cutting import service as cut_service
+
+    monkeypatch.setattr(cut_service, "KEPT_PACKETS", 10)
+    service = cut_service.CutAnalysisService(
+        scanner=lambda source, cancel, progress, identity: _sized_analysis(identity, 6),
+        previewer=lambda *_: None,
+    )
+    first, second, ahead, later = (
+        tmp_path / f"{n}.mp4" for n in ("first", "second", "ahead", "later")
+    )
+    for path in (first, second, ahead, later):
+        path.write_bytes(path.name.encode())
+
+    def ready(path, work_id, background=False):
+        service.start(path, work_id, background=background)
+        wait_until(lambda: service.get(path).status == "ready")
+
+    try:
+        ready(first, "first")
+        # opening a second long video lets the first one go; it is read again if opened again
+        ready(second, "second")
+        assert service.get(first).status == "missing"
+        # a read ahead that just landed stays, and so does the video on screen, even over the budget
+        ready(ahead, "ahead", background=True)
+        assert service.get(second).status == "ready" and service.get(ahead).status == "ready"
+        # the next read ahead pushes out the older one, never the video on screen
+        ready(later, "later", background=True)
+        assert service.get(ahead).status == "missing"
+        assert service.get(second).status == "ready" and service.get(later).status == "ready"
+    finally:
+        service.close()

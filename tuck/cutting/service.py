@@ -29,6 +29,7 @@ from .analysis import (
     source_identity,
 )
 from .planner import CutPlanChanged, plan_cut
+from .timeline import MAX_PACKETS
 
 # the scanner is given the hash just taken, so the bytes are not hashed twice before the scan
 Scanner = Callable[[Path, Event, ProgressCallback, SourceIdentity], CutAnalysis]
@@ -41,6 +42,13 @@ FOREGROUND_KEPT = 2
 # and of videos read ahead while the Lossless cut task is open; an analysis holds every packet's
 # timing, so this stays small and an older one is read again when it's needed
 BACKGROUND_KEPT = 4
+# and never more packets in all than the longest video one analysis may hold, so a few long
+# recordings opened in turn don't each keep a gigabyte; the video on screen always stays
+KEPT_PACKETS = MAX_PACKETS
+
+
+def _packet_count(analysis: CutAnalysis) -> int:
+    return len(analysis.frames) + sum(len(track.packets) for track in analysis.tracks)
 
 
 @dataclass(frozen=True)
@@ -144,6 +152,35 @@ class CutAnalysisService:
                 work = self._history.pop(key)
                 if work.snapshot.status in {"reading", "pending"}:
                     self._cancel_work(work)
+        self._keep_within_budget()
+
+    def _keep_within_budget(self, finished: _Work | None = None) -> None:
+        held = {
+            key: _packet_count(work.snapshot.analysis)
+            for key, work in self._history.items()
+            if work.snapshot.analysis is not None
+        }
+        total = sum(held.values())
+        if total <= KEPT_PACKETS:
+            return
+        opened = [key for key, work in self._history.items() if not work.background]
+        on_screen = opened[-1] if opened else None
+        # reads ahead go first, oldest first, then videos opened earlier; the history is in
+        # order of last use. The read that just finished stays, or a read ahead would be thrown
+        # away as it lands and read again
+        kept = {on_screen, str(finished.path) if finished else None}
+        candidates = [key for key in held if self._history[key].background and key not in kept] + [
+            key for key in held if not self._history[key].background and key not in kept
+        ]
+        for key in candidates:
+            if total <= KEPT_PACKETS:
+                break
+            work = self._history.pop(key)
+            total -= held[key]
+            # the cache would keep the same packets alive
+            for cached, analysis in list(self._cache.items()):
+                if analysis is work.snapshot.analysis:
+                    del self._cache[cached]
 
     def get(self, path: Path) -> AnalysisSnapshot:
         with self._condition:
@@ -305,6 +342,7 @@ class CutAnalysisService:
                             progress=AnalysisProgress(1, result.duration, result.keyframes),
                             keyframes_revision=revision,
                         )
+                        self._keep_within_budget(work)
                     self._condition.notify_all()
             except (CutAnalysisError, OSError, ValueError) as exc:
                 with self._condition:

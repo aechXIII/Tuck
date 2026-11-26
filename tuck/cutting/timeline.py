@@ -19,7 +19,9 @@ if TYPE_CHECKING:
     from av.stream import Stream
     from av.video.stream import VideoStream
 
-MAX_PACKETS = 500_000
+# about 5 1/2 hours of 60 fps video with three sound tracks, or nearly 4 hours at 240 fps with
+# one; an analysis keeps about 260 bytes a packet, so the largest holds about 1 GB
+MAX_PACKETS = 4_000_000
 MAX_PACKET_BYTES = 32 * 1024 * 1024
 
 # codecs whose every frame can be decoded on its own
