@@ -360,6 +360,14 @@ const COMMANDS: CommandDefinition[] = [
     context: "editor-no-typing",
   },
   {
+    id: "playback.fullscreen",
+    category: "Playback & navigation",
+    column: 0,
+    label: "Fullscreen",
+    bindings: ["F"],
+    context: "editor-no-typing",
+  },
+  {
     id: "playback.video-info",
     category: "Playback & navigation",
     column: 0,

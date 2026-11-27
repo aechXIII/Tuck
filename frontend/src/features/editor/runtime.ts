@@ -1184,6 +1184,17 @@ export function installEditorRuntime(
       enabled: () => frameExport?.canCopy() ?? false,
       execute: () => void frameExport?.copy(),
     });
+    shortcuts.registerAction("playback.fullscreen", {
+      enabled: () => session.selPath !== null,
+      execute: () => player.toggleFullscreen(),
+    });
+    // a double-click on the picture fills the screen too, as in most players; the crop box, the
+    // compare dividers and other controls on the picture keep their own clicks
+    windowRef.document.getElementById("stage")?.addEventListener("dblclick", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (session.selPath === null || target?.closest("#crop-selection, button, input, select, [role='slider'], #video-info")) return;
+      player.toggleFullscreen();
+    });
     shortcuts.registerAction("playback.video-info", {
       enabled: () => videoInfo.open() || videoInfo.available(),
       execute: () => videoInfo.toggle(),

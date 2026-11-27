@@ -199,6 +199,24 @@ test("the native picture stays visible in element fullscreen", async ({ page }) 
   expect((await painted()).editor).toBe("visible");
 });
 
+test("F and a double-click on the picture go in and out of fullscreen", async ({ page }) => {
+  await open(page, "off");
+  const fullscreen = () => page.evaluate(() => document.fullscreenElement?.id ?? null);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("f");
+  await expect.poll(fullscreen).toBe("center");
+  await page.keyboard.press("f");
+  await expect.poll(fullscreen).toBeNull();
+
+  await page.locator("#media-viewport").dblclick();
+  await expect.poll(fullscreen).toBe("center");
+  await page.locator("#media-viewport").dblclick();
+  await expect.poll(fullscreen).toBeNull();
+  // the player's own buttons keep their clicks
+  await page.locator("#btn-video-info").dblclick();
+  expect(await fullscreen()).toBeNull();
+});
+
 test("with the switch off the HTML player plays as before", async ({ page }) => {
   await open(page, "off");
   const play = page.locator("#btn-play");
