@@ -514,10 +514,13 @@
 @keyframes exports-leave {
   to { opacity: 0; transform: translateY(4px); }
 }
+/* with Retry all showing, the actions don't fit beside the count at 400 px, so they move to a row
+   of their own rather than break the count over two lines */
 .exports-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   padding: 6px 6px 8px 8px;
 }
 .exports-head strong {
@@ -536,6 +539,7 @@
 #exports-count {
   color: var(--dim);
   font: 500 calc(11px * var(--text-scale)) var(--font);
+  white-space: nowrap;
 }
 .exports-head-actions {
   display: flex;

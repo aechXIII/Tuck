@@ -56,3 +56,34 @@ test("waiting exports say Waiting in the Library, like the Exports panel", async
   await page.locator("#qstatus").click();
   await expect(page.locator("#exports-list")).toContainText("Waiting");
 });
+
+test("with a failed export, the count stays on one line and the actions move below it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [A, B];
+  fixture.responses.probeFile = { ok: true, data: { duration: 12, width: 1920, height: 1080, fps: 30, has_audio: true } };
+  await installFakeBackend(page, fixture);
+  await page.addInitScript(([alpha, bravo]) => {
+    const items = [
+      { id: "a", source: "Alpha.mp4", source_path: alpha, state: "running", progress: 40 },
+      { id: "b", source: "Bravo.mp4", source_path: bravo, state: "failed", error: "The encoder couldn't start." },
+    ];
+    const client = window.tuckBackendClient;
+    if (client) client.getQueueState = async () => ({ ok: true, value: { items } }) as never;
+  }, [A, B]);
+  await page.goto("/");
+  // Arial and Liberation Sans share widths, so the fit is the same on Windows and the runners
+  await page.evaluate(() => document.documentElement.style.setProperty("--font", 'Arial, "Liberation Sans"'));
+  await expect(page.locator("#qbar")).toBeVisible();
+  await page.locator("#qstatus").click();
+  const panel = page.getByRole("dialog", { name: "Exports" });
+  await expect(panel.getByRole("button", { name: /Retry all/ })).toBeVisible();
+  const count = await panel.locator("#exports-count").boundingBox();
+  const title = await panel.locator("#exports-title").boundingBox();
+  const cancel = await panel.getByRole("button", { name: "Cancel all" }).boundingBox();
+  expect(count && title && Math.abs(count.y + count.height / 2 - (title.y + title.height / 2))).toBeLessThan(3);
+  expect(count && count.height).toBeLessThan(20);
+  // nothing is cut: the last action still ends inside the panel
+  const box = await panel.boundingBox();
+  expect(cancel && box && cancel.x + cancel.width).toBeLessThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
+});
