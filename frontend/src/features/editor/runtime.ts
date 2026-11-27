@@ -1124,6 +1124,10 @@ export function installEditorRuntime(
         library.openFind();
       },
     });
+    shortcuts.registerAction("library.choose-all", {
+      enabled: () => library.orderedClipKeys().length > 1,
+      execute: () => library.chooseAll(),
+    });
     shortcuts.registerAction("file.paste-videos", {
       enabled: () => hasBackendClient(),
       execute: () => {

@@ -207,6 +207,15 @@ const COMMANDS: CommandDefinition[] = [
     context: "editor",
   },
   {
+    id: "library.choose-all",
+    category: "General",
+    column: 0,
+    label: "Choose all videos",
+    // a text field keeps its own select all
+    bindings: ["Ctrl+A"],
+    context: "editor-no-text-entry",
+  },
+  {
     id: "file.paste-videos",
     category: "General",
     column: 0,

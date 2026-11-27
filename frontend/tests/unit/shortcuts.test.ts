@@ -52,6 +52,7 @@ test("production commands are the source of the existing shortcut guide", () => 
     "file.add-videos": ["Ctrl+O"],
     "file.paste-videos": ["Ctrl+V"],
     "library.find": ["Ctrl+F"],
+    "library.choose-all": ["Ctrl+A"],
     "media.remove-current": ["Ctrl+Delete", "Ctrl+Backspace"],
     "settings.open": ["Ctrl+,"],
     "app.exit": ["Ctrl+Q"],
@@ -118,6 +119,7 @@ test("production commands are the source of the existing shortcut guide", () => 
         items: [
           { label: "Add videos", bindings: "Ctrl + O" },
           { label: "Find a video", bindings: "Ctrl + F" },
+          { label: "Choose all videos", bindings: "Ctrl + A" },
           { label: "Paste videos", bindings: "Ctrl + V" },
           { label: "Remove video", bindings: "Ctrl + Del or Ctrl + Backspace" },
           { label: "Open settings", bindings: "Ctrl + ," },
@@ -841,7 +843,7 @@ test("the production guide renders every physical key with one base keycap style
     ),
   );
 
-  assert.equal(shortcuts.search(shortcuts.sections, "").total, 35);
+  assert.equal(shortcuts.search(shortcuts.sections, "").total, 36);
   assert.deepEqual(
     Array.from(shortcutIds).filter((id) => !renderedIds.has(id)),
     [],

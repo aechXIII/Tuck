@@ -145,6 +145,8 @@ export interface LibraryApi {
   selectedPaths(): string[];
   // only the video on the stage stays chosen; its row takes focus when asked
   clearChoice(focus?: boolean): void;
+  // every video the Library shows joins the one on the stage, as Shift-clicking the ends would
+  chooseAll(): void;
   renderClips(): void;
   browse(): Promise<void>;
   retryProbeClip(path: string): Promise<void>;
@@ -1249,6 +1251,15 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     renderClips();
   }
 
+  function chooseAll(): void {
+    const order = shownOrder();
+    if (!order.length) return;
+    const anchor = session.selPath && order.includes(session.selPath) ? session.selPath : order[0]!;
+    if (anchor !== session.selPath) selectClip(anchor);
+    picked = new Set(order.filter((path) => path !== anchor));
+    renderClips();
+  }
+
   function clearChoice(focus = false): void {
     if (!picked.size) return;
     picked = new Set();
@@ -1673,6 +1684,7 @@ export function createLibrary(host: LibraryHost): LibraryApi {
     },
     selectedPaths,
     clearChoice,
+    chooseAll,
     renderClips,
     browse,
     retryProbeClip,

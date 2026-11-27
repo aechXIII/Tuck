@@ -158,3 +158,20 @@ test("the chosen videos' export button follows the task", async ({ page }) => {
   await page.locator("#wf-l").click();
   await expect(exportChosen).toHaveText("Export cuts");
 });
+
+test("Ctrl+A chooses every video, and a text field keeps its own select all", async ({ page }) => {
+  await open(page);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+a");
+  await expect(page.locator("#lib-join-text")).toHaveText("3 chosen");
+  for (const path of [FIRST, SECOND, THIRD]) await expect(row(page, path)).toHaveAttribute("aria-selected", "true");
+  await page.locator("#lib-join-clear").click();
+  await expect(page.locator("#lib-join-text")).toBeHidden();
+
+  // Find narrows the Library, so only the videos it shows are chosen
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("Round 2");
+  await page.keyboard.press("Control+a");
+  expect(await page.locator("#lib-find-input").evaluate((input: HTMLInputElement) => (input.selectionEnd ?? 0) - (input.selectionStart ?? 0))).toBe(7);
+  await expect(page.locator("#lib-join-text")).toBeHidden();
+});
