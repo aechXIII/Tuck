@@ -519,6 +519,8 @@ test("Inspector content aligns with tabs and footer without empty scrolling", as
     expect(trailing).toBeLessThanOrEqual(16);
     // a readable file is summed up in the header, with no second details block
     await expect(page.locator("#video-selection-meta")).toHaveText(/1920×1080 · .*fps · 0:12/);
+    // the details have a line of their own, so they aren't cut short beside the name
+    expect(await page.locator("#video-selection-meta").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(page.locator("#clip-details-card")).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath(`transform-${width}.png`) });
     await page.locator("#insp-tab-export").click();

@@ -11,6 +11,16 @@
   padding: 0;
   background: var(--panel);
 }
+/* This video's name and its details each take a line of their own, so neither is cut short at
+   the Inspector's width */
+.video-summary {
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+  padding-block: calc(4px * var(--density-scale)) calc(10px * var(--density-scale));
+}
 .inspector-summary-title {
   flex: 0 1 auto;
   min-width: 0;
