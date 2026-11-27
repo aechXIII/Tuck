@@ -427,7 +427,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
         setting: "timeline-preserve-source",
         id: "set-timeline-preserve-source",
         label: "Preserve footage when moving clips",
-        description: "Keep trimmed footage when moving video or source audio. Turn off for the old behavior, where moving changes the selected footage.",
+        description: "Keep trimmed footage when moving video or source audio.",
         checked: s.timeline_preserve_source !== false,
         attributes: { "data-settings-change": "save" },
       }),
