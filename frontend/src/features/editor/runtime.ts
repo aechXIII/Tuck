@@ -1159,6 +1159,7 @@ export function installEditorRuntime(
         !!openExportMenu() ||
         windowRef.document.body.classList.contains("settings-open") ||
         videoInfo.open() ||
+        library.selectedPaths().length > 1 ||
         audio.hasSelection(),
       execute: () => {
         const exportMenu = openExportMenu();
@@ -1171,6 +1172,9 @@ export function installEditorRuntime(
           settings.close();
         } else if (videoInfo.open()) {
           videoInfo.close();
+        } else if (library.selectedPaths().length > 1) {
+          // chosen videos go back to the one on the stage, as the bar's clear button does
+          library.clearChoice();
         } else {
           audio.selectVideoTrack();
         }

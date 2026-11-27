@@ -175,3 +175,22 @@ test("Ctrl+A chooses every video, and a text field keeps its own select all", as
   expect(await page.locator("#lib-find-input").evaluate((input: HTMLInputElement) => (input.selectionEnd ?? 0) - (input.selectionStart ?? 0))).toBe(7);
   await expect(page.locator("#lib-join-text")).toBeHidden();
 });
+
+test("Esc lets go of chosen videos from anywhere, keeping the one on the stage", async ({ page }) => {
+  await open(page);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+a");
+  await expect(page.locator("#lib-join-text")).toHaveText("3 chosen");
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#lib-join-text")).toBeHidden();
+  await expect(row(page, FIRST)).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, SECOND)).toHaveAttribute("aria-selected", "false");
+
+  // with Find open, Esc closes Find first and the choice stays
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+f");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#lib-find-input")).toBeHidden();
+  await expect(page.locator("#lib-join-text")).toHaveText("3 chosen");
+});
