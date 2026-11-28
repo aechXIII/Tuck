@@ -183,9 +183,6 @@
 .lib-find-field[hidden] {
   display: none;
 }
-.lib-find-field:focus-within {
-  box-shadow: inset 0 0 0 1px var(--accent-light);
-}
 .lib-find-field input {
   flex: 1;
   min-width: 0;
@@ -196,6 +193,10 @@
   color: var(--text);
   font: 500 calc(12px * var(--text-scale)) var(--font);
   outline: none;
+}
+:root[data-focus-rings] #lib-find-input:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
 }
 .lib-find-count {
   flex: none;

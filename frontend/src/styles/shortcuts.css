@@ -110,10 +110,10 @@
   background: var(--input-bg);
   border: 1px solid var(--border2);
   border-radius: var(--r-ctl);
-  transition: border-color 0.15s ease-out;
 }
-.kbs-search:focus-within {
-  border-color: var(--accent);
+:root[data-focus-rings] .kbs-search:has(input:focus-visible) {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
 }
 .kbs-search svg {
   flex: none;

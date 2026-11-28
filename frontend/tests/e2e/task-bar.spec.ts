@@ -459,18 +459,23 @@ test("manually enlarging the timeline grows the Video and Source audio rows", as
   expect((await fill()).video).toBeGreaterThan(60);
 });
 
-test("the Inspector's This video and Export switch slides its thumb under the chosen view", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("Inspector switch keeps its size and slides its thumb under the chosen view", async ({ page }) => {
   await open(page, { holdPlans: true });
-  const offset = (id: string) => page.evaluate((tabId) => {
+  const bounds = await page.locator("#insp-tabs").boundingBox();
+  const thumbOffset = (id: string) => page.evaluate(tabId => {
     const group = document.getElementById("insp-tabs")!, tab = document.getElementById(tabId)!.getBoundingClientRect();
     const thumb = getComputedStyle(group, "::before");
     const left = group.getBoundingClientRect().left + parseFloat(thumb.left) + new DOMMatrix(thumb.transform).m41;
     return Math.max(Math.abs(left - tab.left), Math.abs(parseFloat(thumb.width) - tab.width));
   }, id);
-  for (const id of ["insp-tab-edit", "insp-tab-export"]) {
+  for (const id of ["insp-tab-edit", "insp-tab-export", "insp-tab-edit"]) {
     await page.locator(`#${id}`).click();
     await expect(page.locator(`#${id}`)).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(() => offset(id)).toBeLessThanOrEqual(1);
+    const other = id === "insp-tab-edit" ? "insp-tab-export" : "insp-tab-edit";
+    await expect(page.locator(`#${other}`)).toHaveAttribute("aria-pressed", "false");
+    expect(await page.locator("#insp-tabs").boundingBox()).toEqual(bounds);
+    await expect.poll(() => thumbOffset(id)).toBeLessThanOrEqual(1);
+    if (id === "insp-tab-edit") await expect(page.locator("#insp-audio")).toBeVisible();
+    else await expect(page.locator("#insp-audio")).toBeHidden();
   }
 });

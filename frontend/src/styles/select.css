@@ -13,7 +13,7 @@
 .select-popup::backdrop { background: transparent; }
 .select-search { display: flex; align-items: center; gap: 8px; position: sticky; top: -6px; z-index: 1; min-height: var(--control-height); padding: 3px 10px 7px; background: var(--raised); color: var(--muted); }
 .select-search > input { flex: 1; min-width: 0; width: 100%; height: calc(27px * var(--density-scale)); margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); outline: none; box-shadow: none; font: 400 calc(12px * var(--text-scale)) var(--font); }
-.select-search:focus-within { box-shadow: inset 0 -2px var(--accent-light); }
+:root[data-focus-rings] .select-search > input:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }
 .select-search input::placeholder { color: var(--muted); opacity: 1; }
 .select-option { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--density-scale)); box-sizing: border-box; min-height: var(--control-height); padding: calc(6px * var(--density-scale)) calc(10px * var(--density-scale)); border-radius: 6px; cursor: pointer; }
 .select-option-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 calc(12px * var(--text-scale))/1.4 var(--font); }

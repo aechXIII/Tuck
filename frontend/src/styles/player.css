@@ -661,7 +661,6 @@ body:not(.task-cut) #stage-controls [data-cut-only] {
   border-radius: 50%;
   background: var(--accent-light);
   border: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-light) 20%, transparent);
   cursor: pointer;
 }
 #vbar::-moz-range-track {

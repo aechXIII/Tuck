@@ -995,10 +995,10 @@ label.export-toggle {
 .lut-picker-popup { position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 0; width: 280px; max-width: calc(100vw - 16px); color: var(--text); background: var(--raised); border: 0; border-radius: var(--r-ctl); box-shadow: 0 6px 18px rgb(0 0 0 / .25); overflow: auto; }
 .lut-picker-popup::backdrop { background: transparent; }
 .lut-picker-head { display: flex; min-height: 33px; background: transparent; }
-.lut-picker-head:focus-within { box-shadow: inset 0 -2px var(--accent-light); }
 .lut-search-row { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 0 10px; }
 .lut-search-row > svg { flex: none; color: var(--muted); }
 .lut-picker-popup #lut-search { flex: 1; min-width: 0; box-sizing: border-box; height: 33px; padding: 0; margin: 0; border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: var(--text); font: inherit; font-size: calc(12px * var(--text-scale)); caret-color: var(--accent); }
+:root[data-focus-rings] #lut-search:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }
 .lut-picker-popup #lut-search::placeholder { color: var(--muted); opacity: 1; }
 .lut-options { max-height: 208px; padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--raised-2) transparent; }
 .lut-option { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--density-scale)); box-sizing: border-box; min-height: var(--control-height); padding: calc(6px * var(--density-scale)) calc(10px * var(--density-scale)); border-radius: 6px; font-size: calc(12px * var(--text-scale)); line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }

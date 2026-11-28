@@ -16,15 +16,13 @@
   background: transparent;
   transition:
     height 100ms ease,
-    background 100ms ease,
-    box-shadow 100ms ease;
+    background 100ms ease;
 }
 #timeline-resizer:hover::after,
-#timeline-resizer:focus-visible::after,
+:root[data-focus-rings] #timeline-resizer:focus-visible::after,
 body.timeline-resizing #timeline-resizer::after {
   height: 2px;
   background: var(--accent-light);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-light) 12%, transparent);
 }
 #timeline-resizer:focus-visible {
   outline: none;
@@ -240,7 +238,7 @@ body.library-empty #timeline-row > * {
   right: 2px;
 }
 .clip-edge:hover::before,
-.clip-edge:focus-visible::before,
+:root[data-focus-rings] .clip-edge:focus-visible::before,
 .clip-edge.dragging::before {
   background: var(--accent-light);
 }

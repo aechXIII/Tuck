@@ -144,7 +144,6 @@
 .audio-layout-choice button:focus-visible {
   outline: 2px solid var(--accent-light);
   outline-offset: -2px;
-  box-shadow: inset 0 0 0 1px var(--panel);
 }
 .audio-layout-choice button:disabled,
 .audio-master-toggle:disabled {
@@ -227,7 +226,6 @@
 #transform-fields .transform-segment button:focus-visible {
   outline: 2px solid var(--accent-light);
   outline-offset: -2px;
-  box-shadow: inset 0 0 0 1px var(--panel);
 }
 #transform-fields .transform-segment.grid-3 button {
   height: var(--control-small-height);

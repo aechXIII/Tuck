@@ -246,9 +246,11 @@
   cursor: text;
 }
 .gif-custom:focus-within {
+  color: var(--text);
+}
+:root[data-focus-rings] .gif-custom:has(input:focus-visible) {
   outline: 2px solid var(--accent-light);
   outline-offset: -2px;
-  color: var(--text);
 }
 .mod-box .gif-custom input {
   width: 100%;

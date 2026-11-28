@@ -1747,7 +1747,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 input[type="range"]:focus-visible {
   outline: none;
 }
-input[type="range"]:focus-visible::-webkit-slider-thumb {
+:root[data-focus-rings] input[type="range"]:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--accent-light);
   outline-offset: 3px;
 }

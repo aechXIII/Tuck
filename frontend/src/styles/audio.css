@@ -136,9 +136,8 @@
   display: none;
 }
 #audio-fragment-mute.on {
-  border-color: color-mix(in srgb, var(--danger) 62%, transparent);
-  background: color-mix(in srgb, var(--danger) 32%, var(--sink));
-  color: var(--danger);
+  background: var(--raised-2);
+  color: var(--text);
 }
 .transform-segment button.danger {
   color: var(--danger);
