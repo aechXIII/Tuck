@@ -1001,6 +1001,7 @@
                     <p id="prof-sub" class="profile-sub" role="status"></p>
                     <div id="prof-changed" class="profile-changed" role="group" aria-label="Unsaved profile changes" hidden>
                       <button type="button" class="btn2" data-action-click="encoding-reset-profile">Discard</button>
+                      <button type="button" class="btn2" id="prof-save-new" data-action-click="encoding-save-profile-as" aria-label="Save as new profile">Save as new…</button>
                       <button type="button" class="btn2 profile-save" data-action-click="encoding-save-profile" aria-label="Save to profile">Save</button>
                       <button type="button" class="btn2 profile-save" id="prof-import-save" data-action-click="encoding-save-profile-as" hidden>Save as profile</button>
                     </div>
@@ -1019,22 +1020,19 @@
                       aria-label="Search profiles"
                       autocomplete="off"
                       spellcheck="false"
-                      role="combobox"
-                      aria-autocomplete="list"
-                      aria-expanded="true"
                       aria-controls="prof-options"
                     />
-                    <kbd aria-hidden="true">Esc</kbd>
+                    <button type="button" class="profile-manage" data-action-click="settings-open-profiles" aria-label="Manage profiles">Manage…</button>
                   </div>
                   <div class="profile-menu-list">
-                    <div id="prof-options" role="listbox" aria-label="Profiles"></div>
+                    <div id="prof-options" role="list" aria-label="Profiles" data-view="profiles"></div>
                     <p id="prof-empty" class="profile-menu-empty" role="status" hidden></p>
                   </div>
                   <div class="profile-menu-foot">
-                    <button type="button" class="profile-menu-cmd" data-action-click="encoding-save-profile-as">Save current settings as new…</button>
-                    <button type="button" class="profile-menu-cmd" id="prof-import" data-action-click="encoding-import-settings" hidden>Import settings…</button>
-                    <button type="button" class="profile-menu-cmd" id="prof-find" data-keeps-menu hidden>Find smoothie and blur settings…</button>
-                    <button type="button" class="profile-menu-cmd" data-action-click="settings-open-profiles">Manage profiles…</button>
+                    <div id="prof-discovery-actions" class="profile-discovery-actions">
+                      <button type="button" class="profile-menu-cmd" id="prof-import" data-action-click="encoding-import-settings" data-tip="Import smoothie, blur or Tuck export settings">Import settings…</button>
+                      <button type="button" class="profile-menu-cmd" id="prof-find" data-keeps-menu aria-label="Find settings… (smoothie and blur)" data-tip="Find smoothie and blur settings on this computer">Find settings…</button>
+                    </div>
                     <!-- what Find smoothie and blur settings… shows in place of the commands above -->
                     <button type="button" class="profile-menu-cmd profile-menu-go" id="prof-found-add" data-found-view data-keeps-menu hidden disabled>Choose settings to import</button>
                     <button type="button" class="profile-menu-cmd" id="prof-found-back" data-found-view data-keeps-menu hidden>Back to profiles</button>

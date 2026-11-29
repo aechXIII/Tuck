@@ -174,8 +174,9 @@ test("each encoder keeps its own level", async ({ page }) => {
 test("a Quality profile applies its level, and a changed level saves to it", async ({ page }) => {
   await open(page);
   await page.locator("#prof-pick").click();
-  await expect(page.getByRole("option", { name: /Archive/ })).toContainText("CRF 20");
-  await page.getByRole("option", { name: /Archive/ }).click();
+  const archive = page.getByRole("listitem", { name: /Archive/ });
+  await expect(archive).toContainText("CRF 20");
+  await archive.locator(".profile-option-use").click();
   await expect(goal(page).getByRole("radio", { name: "Quality" })).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("#q-badge")).toHaveValue("20");
 

@@ -31,6 +31,7 @@ from .bridge_serialization import queue_item_dict as _item_to_dict
 from .bridge_validation import (
     AUDIO_EXTENSIONS,
     VIDEO_EXTENSIONS,
+    normalize_profile_ui_payload,
     parse_plan_request,
     validate_path,
 )
@@ -65,6 +66,7 @@ from .media_server import get_media_server
 from .media_tools import find_ffmpeg, find_ffprobe
 from .models import (
     FPS_MODE_SOURCE,
+    PROFILE_SCHEMA_VERSION,
     RES_MODE_SOURCE,
     AudioInfo,
     EncodePlan,
@@ -88,6 +90,7 @@ from .models.export_preferences import (
     normalize_output_subfolder,
 )
 from .models.gif import GifSettings
+from .models.motionade import MotionadeSettings
 from .models.ui_preferences import (
     CHOICE_PREFERENCES,
     DEFAULT_CUT_SUFFIX,
@@ -127,6 +130,8 @@ from .queue_store import STORE_NAME, UnfinishedExportStore
 from .request_work import RequestWork
 from .settings import get_settings_manager
 from .settings_backup import SettingsBackupService
+from .settings_code import TASKS as CODE_TASKS
+from .settings_code import UNSHAREABLE, motionade_code, profile_code, read_code
 from .size_estimate import SizeEstimator
 from .timeline_frames import TILE_HEIGHT, TILE_WIDTH, validate_timeline_request
 
@@ -1638,6 +1643,56 @@ class BridgeAPI:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, **motionade_import_dict(imported, path.name)}
+
+    def settings_code(self, task: str, settings: object, name: str) -> BridgeResult:
+        """A code of a task's settings that someone else pastes into their Tuck. Motionade sends
+        its stages; Compress and Upscale send the profile the card would save."""
+        refused: BridgeResult = {"ok": False, "error": UNSHAREABLE}
+        if not isinstance(settings, dict) or task not in CODE_TASKS:
+            return refused
+        try:
+            if task == "motionade":
+                return {
+                    "ok": True,
+                    "code": motionade_code(MotionadeSettings.from_dict(settings), name),
+                }
+            data = normalize_profile_ui_payload(settings)
+            data.update(
+                profile_id="shared", name=name or "Shared", schema_version=PROFILE_SCHEMA_VERSION
+            )
+            profile = Profile.from_dict(data)
+            if profile.workflow != task or profile.is_motionade:
+                return refused
+            return {"ok": True, "code": profile_code(profile, name)}
+        except (ValueError, TypeError):
+            return refused
+
+    def profile_settings_code(self, profile_id: str) -> BridgeResult:
+        """A saved profile's settings as a code, under the profile's name."""
+        profile = find_profile_by_id(self._settings.get_profiles(), profile_id)
+        if profile is None:
+            return {"ok": False, "error": "That profile is gone. Reopen Settings and try again."}
+        try:
+            if profile.motionade is not None:
+                return {"ok": True, "code": motionade_code(profile.motionade, profile.name)}
+            return {"ok": True, "code": profile_code(profile, profile.name)}
+        except ValueError:
+            return {"ok": False, "error": UNSHAREABLE}
+
+    def import_settings_code(self, text: str) -> BridgeResult:
+        """The task, name and settings of a pasted code, for the page to apply like an import."""
+        try:
+            shared = read_code(text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {
+            "ok": True,
+            "source": "code",
+            "task": shared.task,
+            "file": shared.name or "Shared settings",
+            "settings": shared.settings,
+            "changes": list(shared.changes),
+        }
 
     def find_motionade_settings(self) -> BridgeResult:
         """smoothie recipes and blur configs on this computer; a name that's a profile already is

@@ -89,9 +89,12 @@
 }
 .profile-meta {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-height: 28px;
   margin: 0 12px;
 }
@@ -105,6 +108,7 @@
   display: none;
 }
 .profile-sub {
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 16px;
   margin: 0;
@@ -118,6 +122,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-left: auto;
 }
 .profile-changed[hidden] {
   display: none;
@@ -178,7 +187,7 @@
   align-items: center;
   gap: 10px;
   box-sizing: border-box;
-  min-height: 46px;
+  min-height: 42px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--hair-2);
   color: var(--muted);
@@ -187,7 +196,6 @@
   border-top: 1px solid var(--hair-2);
   border-bottom: 0;
 }
-.profile-search-row:focus-within { box-shadow: inset 0 -2px var(--accent-light); }
 .profile-search-row svg {
   width: 15px;
   height: 15px;
@@ -208,7 +216,7 @@
   border-radius: 0;
   background: transparent;
   color: var(--text);
-  font: 400 calc(14px * var(--text-scale)) var(--font);
+  font: 400 calc(13px * var(--text-scale)) var(--font);
   outline: none;
   box-shadow: none;
 }
@@ -224,7 +232,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 2px 6px 4px;
+  padding: 4px 8px 6px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -244,7 +252,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 10px 4px;
+  padding: 8px 8px 4px;
   color: var(--muted);
   font: 600 calc(11px * var(--text-scale))/calc(16px * var(--text-scale)) var(--font);
 }
@@ -346,7 +354,7 @@
 }
 .profile-menu-foot {
   flex: none;
-  padding: 4px 6px 6px;
+  padding: 8px;
   border-top: 1px solid var(--hair-2);
 }
 .profile-menu[data-side="above"] .profile-menu-foot {
@@ -390,6 +398,114 @@
 .profile-option[aria-disabled="true"] .profile-option-name {
   color: var(--disabled-text);
 }
+/* profile choices and Copy are separate buttons; found recipes keep their checkbox list */
+#prof-options[data-view="profiles"] .profile-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 3px 8px 5px;
+}
+#prof-options[data-view="profiles"] .profile-option::before { display: none; }
+#prof-options[data-view="profiles"] .profile-option:is(:hover, [data-active]),
+:where(:root[data-focus-rings]) #prof-options[data-view="profiles"] .profile-option:focus-within { background: var(--panel); }
+#prof-options[data-view="profiles"] .profile-option.selected { background: var(--raised-2); }
+#prof-options[data-view="profiles"] .profile-option.selected .profile-option-name { font-weight: 600; }
+.profile-option-use {
+  display: grid;
+  grid-template-rows: 30px auto;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.profile-option-use .profile-option-line { width: 100%; gap: 8px; }
+.profile-option-use .profile-option-name { flex: 0 1 auto; }
+.profile-option-use .profile-option-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.profile-manage {
+  flex: none;
+  width: auto;
+  padding: 6px 2px 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 400 calc(12px * var(--text-scale)) var(--font);
+  cursor: pointer;
+}
+.profile-manage:hover { color: var(--text); }
+#prof-import { color: var(--muted); font-weight: 400; }
+#prof-import:hover { color: var(--text); }
+.profile-discovery-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.profile-discovery-actions .profile-menu-cmd {
+  width: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.profile-discovery-actions .profile-menu-cmd:hover {
+  background: transparent;
+  color: var(--text);
+}
+.profile-copy-code {
+  display: grid;
+  align-self: center;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur-quick) ease;
+}
+.profile-copy-code:hover { color: var(--accent-light); }
+.profile-copy-code:is(:active, .copy-pressed) { color: var(--text); }
+.profile-copy-code svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.copy-feedback-visual { display: grid; place-items: center; width: 18px; height: 18px; transition: transform var(--dur-surface) var(--ease-out); }
+.profile-copy-code:is(:active, .copy-pressed) .copy-feedback-visual { transform: scale(.95); transition-duration: var(--dur-press); }
+.copy-feedback-icon, .copy-feedback-check { grid-area: 1 / 1; transition: opacity var(--dur-surface) linear; }
+.profile-copy-code .copy-feedback-check { opacity: 0; stroke-width: 1.8; }
+.copy-feedback-check path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: none; }
+.profile-copy-code.copy-confirmed { color: var(--good); }
+.copy-confirmed .copy-feedback-icon { opacity: 0; transition-duration: var(--dur-press); }
+.profile-copy-code.copy-confirmed .copy-feedback-check { opacity: 1; transition: none; }
+.copy-drawn .copy-feedback-check path { stroke-dashoffset: 0; }
+.copy-confirmed .copy-feedback-check path { transition: stroke-dashoffset var(--dur-surface) linear; }
+:root[data-focus-rings] :is(.profile-option-use, .profile-copy-code, .profile-manage, #prof-search, #prof-import):focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
+}
+:root:is([data-keys], [data-motion="off"]) .profile-copy-code .copy-feedback-visual { transform: none; }
+:root[data-keys] .profile-copy-code, :root[data-keys] .profile-copy-code :is(.copy-feedback-icon, .copy-feedback-check),
+:root[data-keys] .profile-copy-code .copy-feedback-check path { transition: none; }
+:root:is([data-keys], [data-motion="off"]) .profile-copy-code .copy-feedback-check path { stroke-dashoffset: 0; }
+@media(pointer: coarse) {
+  #prof-options[data-view="profiles"] .profile-option { grid-template-columns: minmax(0, 1fr) 44px; }
+  .profile-copy-code { width: 44px; height: 44px; }
+  .profile-option-use { min-height: 44px; }
+}
+
 /* the target extends the profile card in Compress; Upscale uses just the header */
 #sz-grp {
   margin: 0 12px;

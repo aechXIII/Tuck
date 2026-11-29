@@ -153,6 +153,19 @@ export interface MotionadeImport {
   changes: string[];
 }
 
+/** the tasks a settings code can be for */
+export type CodeTask = "compression" | "upscale" | "motionade";
+
+/** what a pasted settings code holds: Motionade's stages, or a Compress or Upscale profile
+ * without its id; `file` is the name the code carries */
+export interface SettingsCodeImport {
+  source: "code";
+  task: CodeTask;
+  file: string;
+  settings: JsonObject;
+  changes: string[];
+}
+
 /** a smoothie recipe or blur config Find smoothie and blur settings… came across */
 export interface FoundSettings {
   tool: "smoothie" | "blur";
@@ -335,6 +348,13 @@ export interface DomainBackendClient {
   duplicateProfile(profileId: string): Promise<BackendResult<JsonObject>>;
   importProfilesFromFile(path: string): Promise<BackendResult<JsonObject>>;
   importMotionadeSettings(path: string): Promise<BackendResult<MotionadeImport>>;
+  /** a code of a task's settings and their name, to paste into someone else's Tuck: Motionade
+   * sends its stages, Compress and Upscale the profile the card would save */
+  settingsCode(task: CodeTask, settings: JsonObject, name: string): Promise<BackendResult<{ code: string }>>;
+  /** what a pasted code holds */
+  importSettingsCode(text: string): Promise<BackendResult<SettingsCodeImport>>;
+  /** a saved profile's settings as a code, under the profile's name */
+  profileSettingsCode(profileId: string): Promise<BackendResult<{ code: string }>>;
   /** looks on this computer only when asked: smoothie's shortcuts and folder, and blur's settings */
   findMotionadeSettings(): Promise<BackendResult<FoundSettingsList>>;
   /** Motionade profiles from found files, with the export settings of the profile in use */

@@ -159,7 +159,7 @@ test("the engine plays the timeline and the sound compiled from the export reque
 
 test("the diagnostic report carries the shell's report on the native player", async ({ page }) => {
   await open(page, "engine");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator("#settings-nav-about").click();
   await page.getByRole("button", { name: "Copy diagnostic report" }).click();
 

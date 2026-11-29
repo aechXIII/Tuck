@@ -56,6 +56,8 @@ import type {
   Settings,
   SettingsImport,
   MotionadeImport,
+  SettingsCodeImport,
+  CodeTask,
   FoundSettingsList,
   AddedProfiles,
   SettingsPatch,
@@ -151,6 +153,9 @@ type TauriBackendCommand =
   | { command: "import_profiles_from_file"; payload: { path: string } }
   | { command: "import_motionade_settings"; payload: { path: string } }
   | { command: "find_motionade_settings" }
+  | { command: "settings_code"; payload: { task: CodeTask; settings: JsonObject; name: string } }
+  | { command: "import_settings_code"; payload: { text: string } }
+  | { command: "profile_settings_code"; payload: { profile_id: string } }
   | { command: "add_motionade_profiles"; payload: { items: { path: string; name: string }[]; base_profile_id: string } }
   | { command: "export_profile_to_file"; payload: { path: string; profile_id: string } }
   | { command: "export_settings_to_file"; payload: { path: string } }
@@ -180,6 +185,12 @@ function isSettingsImport(value: unknown): value is SettingsImport {
 
 function isMotionadeImport(value: unknown): value is MotionadeImport {
   return isJsonObject(value) && (value.source === "smoothie" || value.source === "blur" || value.source === "tuck")
+    && typeof value.file === "string" && isJsonObject(value.settings) && isStringArray(value.changes);
+}
+
+function isSettingsCodeImport(value: unknown): value is SettingsCodeImport {
+  return isJsonObject(value) && value.source === "code"
+    && (value.task === "compression" || value.task === "upscale" || value.task === "motionade")
     && typeof value.file === "string" && isJsonObject(value.settings) && isStringArray(value.changes);
 }
 
@@ -894,6 +905,30 @@ class TauriTransport implements TauriBackendClient {
       "importMotionadeSettings",
       { command: "import_motionade_settings", payload: { path } },
       isMotionadeImport,
+    );
+  }
+
+  settingsCode(task: CodeTask, settings: JsonObject, name: string): Promise<BackendResult<{ code: string }>> {
+    return this.#request(
+      "settingsCode",
+      { command: "settings_code", payload: { task, settings, name } },
+      (value): value is { code: string } => isJsonObject(value) && typeof value.code === "string",
+    );
+  }
+
+  profileSettingsCode(profileId: string): Promise<BackendResult<{ code: string }>> {
+    return this.#request(
+      "profileSettingsCode",
+      { command: "profile_settings_code", payload: { profile_id: profileId } },
+      (value): value is { code: string } => isJsonObject(value) && typeof value.code === "string",
+    );
+  }
+
+  importSettingsCode(text: string): Promise<BackendResult<SettingsCodeImport>> {
+    return this.#request(
+      "importSettingsCode",
+      { command: "import_settings_code", payload: { text } },
+      isSettingsCodeImport,
     );
   }
 

@@ -471,6 +471,24 @@ def _import_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> obj
     return api.import_motionade_settings(_string(params, "path"))
 
 
+def _settings_code(api: BridgeAPI, params: dict[str, object]) -> object:
+    if (
+        set(params) != {"task", "settings", "name"}
+        or not isinstance(params["task"], str)
+        or not isinstance(params["name"], str)
+    ):
+        raise _ParameterError
+    return api.settings_code(params["task"], params["settings"], params["name"])
+
+
+def _profile_settings_code(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.profile_settings_code(_string(params, "profile_id"))
+
+
+def _import_settings_code(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.import_settings_code(_string(params, "text"))
+
+
 def _find_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> object:
     _empty(params)
     return api.find_motionade_settings()
@@ -707,6 +725,9 @@ _HANDLERS: dict[str, Handler] = {
     "import_profiles_from_file": _import_profiles_from_file,
     "import_motionade_settings": _import_motionade_settings,
     "find_motionade_settings": _find_motionade_settings,
+    "settings_code": _settings_code,
+    "import_settings_code": _import_settings_code,
+    "profile_settings_code": _profile_settings_code,
     "add_motionade_profiles": _add_motionade_profiles,
     "export_profile_to_file": _export_profile_to_file,
     "install_generic_sendto": _install_generic_sendto,

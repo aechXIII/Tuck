@@ -751,3 +751,36 @@ test("Find smoothie and blur settings lists what it found and makes profiles of 
   await expect(options).not.toHaveAttribute("aria-multiselectable");
   await expect(page.locator("#prof-find")).toBeVisible();
 });
+
+const CODE = "TuckCS2MontageM17Xq2mPz9KcTb";
+const WITH_PROFILE = {
+  getSettings: { ...(healthyBackendFixture().responses.getSettings as object), motionade_available: true, profiles: [QUALITY_18] },
+};
+
+test("a changed Motionade profile copies its current settings from the menu", async ({ page }) => {
+  await openForImport(page, {}, { ...WITH_PROFILE, settingsCode: { ok: true, code: CODE } });
+  await chooseMotionade(page);
+  await page.getByRole("radio", { name: "Size", exact: true }).click();
+  await page.locator("#sz-badge").fill("25");
+  await page.locator("#sz-badge").dispatchEvent("change");
+  await page.locator("#prof-pick").click();
+  const copy = page.locator('.profile-option[data-profile-id="motionade-quality-18"] .profile-copy-code');
+  await expect(copy).toHaveAccessibleName("Copy current settings for Motionade - Quality 18");
+  await copy.click();
+  await expect(copy).toHaveClass(/copy-confirmed/);
+  const [made] = await callsOf(page, "settingsCode");
+  expect(made?.[0]).toBe("motionade");
+  expect(made?.[2]).toBe("Motionade - Quality 18");
+  expect((made?.[1] as { interpolation?: unknown }).interpolation).toBeTruthy();
+  expect(await callsOf(page, "copyText")).toEqual([[CODE]]);
+});
+
+test("the card keeps the chevron in its corner and sharing lives in the menu", async ({ page }) => {
+  await openForImport(page, {});
+  await expect(page.locator("#prof-copy-code, #prof-paste-code")).toHaveCount(0);
+  const card = await page.locator("#prof-card").boundingBox();
+  const chevron = await page.locator("#prof-pick svg").boundingBox();
+  expect(card!.x + card!.width - (chevron!.x + chevron!.width)).toBeLessThan(16);
+  await page.locator("#prof-pick").click();
+  await expect(page.locator("#prof-search")).toHaveAttribute("placeholder", "Search profiles");
+});

@@ -97,15 +97,15 @@ for (const count of [7, 8]) {
     await page.locator("#prof-pick").click();
     await expect(profiles).toBeVisible();
     await expect(page.locator("#prof-options")).toHaveAccessibleName("Profiles");
-    const search = page.getByRole("combobox", { name: "Search profiles", exact: true });
+    const search = page.getByRole("searchbox", { name: "Search profiles", exact: true });
     await expect(search).toBeFocused();
     if (count === 8) {
       await search.fill("Profile 1");
     } else {
       // a click opens with nothing lit; the first arrow press lands on the chosen profile
       await page.keyboard.press("ArrowDown");
-      const first = profiles.getByRole("option", { name: "Profile 0", exact: true });
-      await expect(search).toHaveAttribute("aria-activedescendant", (await first.getAttribute("id"))!);
+      const first = profiles.getByRole("listitem", { name: "Profile 0", exact: true });
+      await expect(first.locator(".profile-option-use")).toBeFocused();
       await page.keyboard.press("ArrowDown");
     }
     await page.keyboard.press("Enter");
@@ -127,7 +127,7 @@ test("Quiet profile search still finds the settings shown in tooltips", async ({
   await page.goto("/");
   await page.locator("#prof-pick").click();
   await page.locator("#prof-search").fill("20 MB");
-  await expect(page.locator("#prof-options").getByRole("option")).toHaveAccessibleName("Profile 1");
+  await expect(page.locator("#prof-options").getByRole("listitem")).toHaveAccessibleName("Profile 1");
   await page.locator("#prof-search").press("Enter");
   await expect(page.locator("#prof-sel")).toHaveValue("profile-1");
 });
@@ -145,9 +145,7 @@ test("short Quiet profile lists filter as you type", async ({ page }) => {
   await page.goto("/");
   await page.locator("#prof-pick").click();
   const options = page.locator("#prof-options");
-  const search = page.locator("#prof-search");
-  const lit = async (name: string) => expect(search).toHaveAttribute("aria-activedescendant",
-    (await options.getByRole("option", { name, exact: true }).getAttribute("id"))!);
+  const lit = async (name: string) => expect(options.getByRole("listitem", { name, exact: true })).toHaveAttribute("data-active", "");
   const names = options.locator(".profile-option-name");
   await page.keyboard.press("d");
   await page.keyboard.press("a");

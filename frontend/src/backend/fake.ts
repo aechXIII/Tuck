@@ -10,6 +10,7 @@ import type {
   DataPayload,
   HardwarePlayback,
   InterfaceSize,
+  CodeTask,
   JsonObject,
   TaskbarProgressState,
   PlanRequest,
@@ -511,6 +512,30 @@ class DeterministicFakeBackend implements BackendClient {
       "importMotionadeSettings",
       [path],
       this.#responses.importMotionadeSettings ?? notConfigured("No settings to import in the test backend"),
+    );
+  }
+
+  settingsCode(task: CodeTask, settings: JsonObject, name: string) {
+    return this.#record(
+      "settingsCode",
+      [task, settings, name],
+      this.#responses.settingsCode ?? notConfigured("No settings codes in the test backend"),
+    );
+  }
+
+  profileSettingsCode(profileId: string) {
+    return this.#record(
+      "profileSettingsCode",
+      [profileId],
+      this.#responses.profileSettingsCode ?? notConfigured("No settings codes in the test backend"),
+    );
+  }
+
+  importSettingsCode(text: string) {
+    return this.#record(
+      "importSettingsCode",
+      [text],
+      this.#responses.importSettingsCode ?? notConfigured("No settings codes in the test backend"),
     );
   }
 

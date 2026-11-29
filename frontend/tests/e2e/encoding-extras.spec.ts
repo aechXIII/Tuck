@@ -34,7 +34,7 @@ async function open(page: Page, options: { tenBit?: boolean } = {}) {
 
 async function useProfile(page: Page, name: string) {
   await page.locator("#prof-pick").click();
-  await page.getByRole("option", { name: new RegExp(name) }).click();
+  await page.getByRole("listitem", { name: new RegExp(name) }).locator(".profile-option-use").click();
   await expect(page.locator("#prof-name")).toHaveText(name);
 }
 

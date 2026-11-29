@@ -10,13 +10,18 @@ from ..models.motionade import MotionadeSettings
 PREFIX = "Tuck Motionade "
 
 
-def export_comment(settings: MotionadeSettings) -> str:
+def shareable_dict(settings: MotionadeSettings) -> dict[str, object]:
+    """The settings as they may leave this computer, in a video or a shared code."""
     data = settings.to_dict()
     masking = data.get("masking")
-    # a mask picture's path says where someone keeps their files, so it never goes into a video
+    # a mask picture's path says where someone keeps their files, so it never goes out
     if isinstance(masking, dict):
         data["masking"] = {**masking, "mask_image": ""}
-    return PREFIX + json.dumps(data, separators=(",", ":"))
+    return data
+
+
+def export_comment(settings: MotionadeSettings) -> str:
+    return PREFIX + json.dumps(shareable_dict(settings), separators=(",", ":"))
 
 
 def settings_from_comment(comment: str, name: str) -> MotionadeSettings:

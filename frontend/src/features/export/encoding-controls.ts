@@ -5,7 +5,14 @@ import { installCutControls } from "./cut-controls.ts";
 import { createCutState } from "./cut-state.ts";
 import type { CutPlanPreview } from "../../backend/cutting-types.ts";
 import { isJsonObject } from "../../backend/tauri.ts";
-import type { BackendClient, FoundSettings, MotionadeImport, PlanRequest } from "../../backend/types.ts";
+import type {
+  BackendClient,
+  CodeTask,
+  FoundSettings,
+  JsonObject,
+  MotionadeImport,
+  PlanRequest,
+} from "../../backend/types.ts";
 import type { LutSettingsJSON } from "../../backend/types.ts";
 import { isProbeReady, probeSummary } from "../../state/probe.ts";
 import * as InspectorUi from "../panels/inspector-ui.ts";
@@ -13,10 +20,11 @@ import { cropForAspect, isFullCrop, type CropTransform } from "../transform/crop
 import { SegmentEditing } from "../timeline/segments.ts";
 import { hiddenFor, launchTask, taskAt, taskIndex, visibleTasks } from "../settings/visibility.ts";
 import { legacyBackendResult } from "../editor/backend-compat.ts";
-import { closeMod, confirmToast, showMod, toast } from "../editor/toast.ts";
+import { announce, closeMod, confirmToast, showMod, toast } from "../editor/toast.ts";
 import { lowSpaceOf, lowSpaceQuestion } from "./space-check.ts";
 import { reasonSentence, withReason } from "../editor/format.ts";
 import { profileChangeSummary, profileSummary } from "../profiles/profile-summary.ts";
+import { createCopyButton, installCopyFeedback } from "../../ui/copy-feedback.ts";
 import { formatMbps, keyframeLabel, maxBitrateRow, parseMaxBitrate, tenBitRow } from "./encoding-extras.ts";
 import { pickerProfiles } from "../profiles/profile-list.ts";
 import {
@@ -214,6 +222,11 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   let lastMotionade = "";
   let previewRequestId = 0;
   let previewSettingsKey = "";
+  // settings imported from smoothie, blur or a Tuck export name the card until they're saved or
+  // a profile is chosen; `task` is the task they were imported into
+  let imported: { file: string; source: MotionadeImport["source"]; changes: string[]; task: number } | null =
+    null;
+  let importError = "";
   let profileSnapshot = "";
   let platformCapabilities: PlatformCapabilities | null = null;
   // Compress's goal; each encoder keeps its own level, since CRF 23 and CQ 23 differ
@@ -313,6 +326,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function setWf(idx: number): void {
     if (wf === idx || ![0,1,2,3].includes(idx)) return;
+    // Compress and Upscale share their controls, so an import is gone once its task is left
+    if (imported && imported.task !== idx) forgetImport();
     const previous = wf;
     if (idx === 2) encodingWf = wf;
     document.body.classList.toggle("task-cut",idx === 2);
@@ -2176,40 +2191,87 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     syncExportSummary();
   }
 
-  // settings imported from smoothie or blur name the card until they're saved or a profile is chosen
-  let imported: { file: string; source: MotionadeImport["source"]; changes: string[] } | null = null;
-  let importError = "";
+  function codeTask(): CodeTask | null {
+    return wf === 0 ? "compression" : wf === 1 ? "upscale" : wf === 3 ? "motionade" : null;
+  }
 
   async function importSettings(): Promise<void> {
-    closeProfileMenu(false);
+    closeProfileMenu(true);
     const picked = await client().pickImportFile("motionade");
-    if (!picked.ok || !picked.value.path) return;
+    if (!picked.ok) {
+      showImportError(picked.error.message);
+      return;
+    }
+    if (!picked.value.path) return;
     await importSettingsFile(picked.value.path);
   }
 
   // a task hidden in Settings, or a build without Motionade, takes no settings from a drop
+  function taskShown(tab: string): boolean {
+    const button = el(tab);
+    return !button.hidden && !button.classList.contains("user-hidden");
+  }
+
   function canImportSettings(): boolean {
-    const tab = el("wf-m");
-    return !tab.hidden && !tab.classList.contains("user-hidden");
+    return taskShown("wf-m");
   }
 
   // a recipe dropped on any task opens Motionade, so the card shows what came of it
   async function importSettingsFile(path: string): Promise<void> {
-    setWf(3);
     const result = await client().importMotionadeSettings(path);
     if (!result.ok) {
-      importError = result.error.message;
-      renderProfileCard();
+      showImportError(result.error.message);
       return;
     }
     const { file, source, settings, changes } = result.value;
-    imported = { file, source, changes };
-    importError = "";
+    setWf(3);
     motionade.apply(motionadeFrom(settings));
     // Save as profile offers the file's name
-    profileNameDraft = file.replace(/^\./, "").replace(/\.[^.]+$/, "");
+    finishImport({ file, source, changes, task: 3 }, file.replace(/^\./, "").replace(/\.[^.]+$/, ""));
+  }
+
+  function showImportError(message: string): void {
+    importError = message;
+    renderProfileCard();
+    if (!el("prof-import-note").getClientRects().length) toast(message, "err");
+  }
+
+  function finishImport(next: NonNullable<typeof imported>, name: string): void {
+    imported = next;
+    importError = "";
+    profileNameDraft = name;
     updateDirty();
     void reqPreview();
+  }
+
+  // the selected profile's unsaved values travel; other rows copy their saved profile
+  async function copySettingsCode(button?: HTMLButtonElement, profileId?: string): Promise<void> {
+    if (copyingProfile) return;
+    copyingProfile = true;
+    if (button) copyFeedback.start(button);
+    try {
+      const current = !profileId || (profileId === select("prof-sel").value && !imported && isProfileChanged());
+      let made;
+      if (current) {
+        const task = codeTask();
+        if (!task) return;
+        const name = imported?.file ?? currentProfileName();
+        const settings = task === "motionade" ? motionade.read() : profilePayload(name);
+        made = await client().settingsCode(task, settings as unknown as JsonObject, name);
+      } else made = await client().profileSettingsCode(profileId);
+      const copied = made.ok ? await client().copyText(made.value.code) : made;
+      if (!copied.ok) {
+        toast(copied.error.message, "err");
+        return;
+      }
+      if (button) copyFeedback.succeed(button);
+      announce("Settings code copied.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn’t copy the settings code. Try again.", "err");
+    } finally {
+      copyingProfile = false;
+      if (button) copyFeedback.finish(button);
+    }
   }
 
   function forgetImport(): void {
@@ -2229,8 +2291,12 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const note = el("prof-import-note");
     note.textContent = importError;
     note.hidden = !importError;
-    if (wf === 3 && imported) {
-      const from = { smoothie: "From smoothie", blur: "From blur", tuck: "From a Tuck export" }[imported.source];
+    if (imported && imported.task === wf) {
+      const from = {
+        smoothie: "From smoothie",
+        blur: "From blur",
+        tuck: "From a Tuck export",
+      }[imported.source];
       const count = imported.changes.length;
       el("prof-name").textContent = imported.file;
       el("prof-pick").setAttribute("aria-label", `Profile: ${imported.file}`);
@@ -2247,7 +2313,11 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     const name = currentProfileName() || "No profile";
     const changed = !!profile && isProfileChanged();
     const changes = el("prof-changed");
-    const returnFocus = !changed && changes.contains(document.activeElement);
+    if (!profile) {
+      changes.querySelector<HTMLButtonElement>('[data-action-click="encoding-reset-profile"]')!.hidden = true;
+      changes.querySelector<HTMLButtonElement>('[data-action-click="encoding-save-profile"]')!.hidden = true;
+    }
+    const returnFocus = !changed && !!profile && changes.contains(document.activeElement);
     el("prof-name").textContent = name;
     el("prof-pick").setAttribute("aria-label", `Profile: ${name}`);
     el("prof-card").classList.toggle("changed", changed);
@@ -2256,7 +2326,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       : profile ? profileSummary(profile, { includeTargetSize: false }) : "Current settings";
     el("prof-sub").textContent = changed ? "Unsaved changes" : summary.charAt(0).toUpperCase() + summary.slice(1);
     el("prof-sub").title = summary;
-    changes.hidden = !changed;
+    changes.hidden = !changed && !!profile;
     if (returnFocus) el("prof-pick").focus({ preventScroll: true });
   }
 
@@ -2266,6 +2336,8 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   const profileSearch = el<HTMLInputElement>("prof-search");
   const profileSearchRow = profileSearch.parentElement!;
   const profileList = profileMenu.querySelector<HTMLElement>(".profile-menu-list")!;
+  const copyFeedback = installCopyFeedback(profileMenu);
+  let copyingProfile = false;
   // worked out when the menu opens; typing only filters these
   let profileGroups: ProfileMenuGroup<ProfileRecord>[] = [];
 
@@ -2288,11 +2360,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function profileOptionRows(): HTMLElement[] {
-    return [...el("prof-options").querySelectorAll<HTMLElement>('[role="option"]')];
+    return [...el("prof-options").querySelectorAll<HTMLElement>('.profile-option')];
   }
 
-  // focus stays in the search field and one row is lit at a time; a row lit by the pointer goes
-  // dark when it leaves, one lit by the keyboard stays, and the checkmark alone marks the chosen profile
+  // the current profile keeps its selected surface; navigation and hover are independent
   let profileActiveId = "";
   let profilePointerActive = false;
   let profilePointerX = NaN;
@@ -2301,7 +2372,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     profilePointerActive = byPointer && row !== null;
     profileActiveId = row?.dataset.profileId ?? row?.dataset.found ?? "";
     for (const item of profileOptionRows()) item.toggleAttribute("data-active", item === row);
-    if (row) profileSearch.setAttribute("aria-activedescendant", row.id);
+    if (row && profileView === "found") profileSearch.setAttribute("aria-activedescendant", row.id);
     else profileSearch.removeAttribute("aria-activedescendant");
     if (row && !byPointer) revealProfileRow(row);
   }
@@ -2337,7 +2408,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function renderProfileMenu(): void {
     paintMenuFoot();
+    copyFeedback.reset();
     const options = el("prof-options");
+    options.dataset.view = profileView;
+    options.setAttribute("role", profileView === "found" ? "listbox" : "list");
     if (profileView === "found") options.setAttribute("aria-multiselectable", "true");
     else options.removeAttribute("aria-multiselectable");
     options.setAttribute("aria-label", profileView === "found" ? "Found settings" : "Profiles");
@@ -2362,12 +2436,12 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
         const name = profile.name ?? "";
         const summary = profileSummary(profile);
         if (!profileMatches(name, summary, query)) continue;
-        const selected = !group.switches && pid === current;
+        const selected = !imported && !group.switches && pid === current;
         const row = document.createElement("div");
         row.className = "profile-option";
         row.id = `prof-option-${index++}`;
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", String(selected));
+        row.setAttribute("role", "listitem");
+        row.classList.toggle("selected", selected);
         row.dataset.actionClick = "profile-choose";
         row.dataset.profileId = pid;
         row.title = `${name}: ${summary}`;
@@ -2379,20 +2453,21 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
         if (selected && changed) note.prepend("Changed, not saved · ");
         row.setAttribute("aria-labelledby", nameText.id);
         row.setAttribute("aria-describedby", note.id);
-        // the default's tag shares the name's line, so the details keep the full width
+        const use = document.createElement("button");
+        use.type = "button";
+        use.className = "profile-option-use";
+        use.setAttribute("aria-labelledby", nameText.id);
+        use.setAttribute("aria-describedby", note.id);
+        if (selected) use.setAttribute("aria-current", "true");
         const line = document.createElement("span");
         line.className = "profile-option-line";
         line.append(nameText);
         if (pid === defaultId) {
-          const side = document.createElement("span");
-          side.className = "profile-option-side";
-          side.textContent = "Default";
-          line.append(side);
+          note.prepend("Default · ");
         }
-        const copy = document.createElement("span");
-        copy.className = "profile-option-copy";
-        copy.append(line, note);
-        row.append(copy);
+        use.append(line, note);
+        const label = selected && changed ? `Copy current settings for ${name}` : `Copy saved profile code for ${name}`;
+        row.append(use, createCopyButton(document, label));
         rows.push(row);
       }
       // pinned profiles lead their group; a rule sets them apart from the rest
@@ -2509,11 +2584,13 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function paintMenuFoot(): void {
     const found = profileView === "found";
+    // outside the found view only Motionade has commands here
+    profileMenu.querySelector<HTMLElement>(".profile-menu-foot")!.hidden = !found && wf !== 3;
+    el("prof-discovery-actions").hidden = found || wf !== 3;
+    el("prof-find").hidden = found || wf !== 3;
     for (const command of profileMenu.querySelectorAll<HTMLButtonElement>(".profile-menu-foot > button")) {
       const forFound = command.hasAttribute("data-found-view");
-      // Motionade's settings can come from smoothie or blur
-      const motionadeOnly = command.id === "prof-import" || command.id === "prof-find";
-      command.hidden = forFound !== found || (motionadeOnly && wf !== 3);
+      command.hidden = forFound !== found;
     }
     const add = el<HTMLButtonElement>("prof-found-add");
     const count = foundPicked.size;
@@ -2522,12 +2599,16 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   }
 
   function searchPlaceholder(): void {
-    if (profileView === "found") {
-      profileSearch.placeholder = "Search found settings";
-      return;
+    const found = profileView === "found";
+    profileSearch.placeholder = found ? "Search found settings" : "Search profiles";
+    profileSearch.setAttribute("aria-label", profileSearch.placeholder);
+    if (found) {
+      profileSearch.setAttribute("role", "combobox");
+      profileSearch.setAttribute("aria-autocomplete", "list");
+      profileSearch.setAttribute("aria-expanded", "true");
+    } else {
+      for (const attr of ["role", "aria-autocomplete", "aria-expanded", "aria-activedescendant"]) profileSearch.removeAttribute(attr);
     }
-    const count = profileGroups.reduce((total, group) => total + group.profiles.length, 0);
-    profileSearch.placeholder = count > 1 ? `Search ${count} profiles` : "Search profiles";
   }
 
   async function findSettings(byKeyboard: boolean): Promise<void> {
@@ -2644,7 +2725,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     profileSearch.focus({ preventScroll: true });
     // a click opens with nothing lit, the keyboard opens on the chosen profile
     const rows = profileOptionRows();
-    if (!byPointer) setProfileActive(rows.find((row) => row.getAttribute("aria-selected") === "true") ?? rows[0] ?? null, false);
+    if (!byPointer) setProfileActive(rows.find((row) => row.classList.contains("selected") || row.getAttribute("aria-selected") === "true") ?? rows[0] ?? null, false);
   }
 
   function closeProfileMenu(returnFocus: boolean): void {
@@ -2668,39 +2749,47 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     openProfileMenu();
   });
   profileMenu.addEventListener("keydown", (event) => {
-    const rows = profileOptionRows();
-    const index = rows.findIndex((row) => row.hasAttribute("data-active"));
-    const inField = event.target === profileSearch;
-    const handled = (): void => { event.preventDefault(); event.stopPropagation(); };
+    const handled = (): void => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
     if (event.key === "Escape") {
       handled();
       closeProfileMenu(true);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      return;
+    }
+    const rows = profileOptionRows();
+    const inField = event.target === profileSearch;
+    const onCopy = event.target instanceof Element && !!event.target.closest(".profile-copy-code");
+    const targetRow = event.target instanceof Element ? event.target.closest<HTMLElement>(".profile-option") : null;
+    const index = targetRow ? rows.indexOf(targetRow) : rows.findIndex(row => row.hasAttribute("data-active"));
+    const light = (row: HTMLElement | undefined): void => {
+      setProfileActive(row ?? null, false);
+      if (profileView === "profiles") row?.querySelector<HTMLButtonElement>(onCopy ? ".profile-copy-code" : ".profile-option-use")?.focus({ preventScroll: true });
+      else profileSearch.focus({ preventScroll: true });
+    };
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       handled();
-      if (!inField) profileSearch.focus({ preventScroll: true });
       const step = event.key === "ArrowDown" ? 1 : -1;
-      const chosen = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
-      const next = index < 0
-        ? (chosen >= 0 ? chosen : step === 1 ? 0 : rows.length - 1)
-        : Math.max(0, Math.min(rows.length - 1, index + step));
-      setProfileActive(rows[next] ?? null, false);
-    } else if (inField && !profileSearch.value && (event.key === "Home" || event.key === "End")) {
-      // with nothing typed there is no text to move through, so these jump through the list
+      const chosen = rows.findIndex(row => row.classList.contains("selected") || row.getAttribute("aria-selected") === "true");
+      const next = index >= 0 ? Math.max(0, Math.min(rows.length - 1, index + step))
+        : chosen >= 0 ? chosen : step === 1 ? 0 : rows.length - 1;
+      light(rows[next]);
+    } else if ((!inField || !profileSearch.value) && (event.key === "Home" || event.key === "End")) {
       handled();
-      setProfileActive(rows[event.key === "Home" ? 0 : rows.length - 1] ?? null, false);
+      light(rows[event.key === "Home" ? 0 : rows.length - 1]);
     } else if (inField && event.key === "Enter") {
       handled();
       const lit = rows[index];
       if (lit && profileView === "found") toggleFound(lit);
-      else if (lit) chooseProfile(lit.dataset.profileId ?? "");
-    }
+      else lit?.querySelector<HTMLButtonElement>(".profile-option-use")?.click();
+    } else if (!inField && (event.key === "Enter" || event.key === " ")) event.stopPropagation();
   });
   profileSearch.addEventListener("input", () => {
     renderProfileMenu();
     profileList.scrollTop = 0;
     const rows = profileOptionRows();
-    // typing lights the first match so Enter picks it; clearing goes back to the chosen profile
-    const lit = profileSearch.value.trim() ? rows[0] : rows.find((row) => row.getAttribute("aria-selected") === "true");
+    const lit = profileSearch.value.trim() ? rows[0] : rows.find(row => row.classList.contains("selected") || row.getAttribute("aria-selected") === "true");
     setProfileActive(lit ?? null, false);
     positionProfileMenu();
   });
@@ -2709,19 +2798,19 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     if (event.clientX === profilePointerX && event.clientY === profilePointerY) return;
     profilePointerX = event.clientX;
     profilePointerY = event.clientY;
-    const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="option"]') : null;
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>(".profile-option") : null;
     if (!row) {
       if (profilePointerActive) setProfileActive(null, false);
       return;
     }
-    if (!row.hasAttribute("data-active")) setProfileActive(row, true);
+    if (!row.hasAttribute("data-active") || !profilePointerActive) setProfileActive(row, true);
   });
   profileMenu.addEventListener("pointerleave", () => {
     if (profilePointerActive) setProfileActive(null, false);
   });
   // picking a row with the pointer leaves focus in the search field
   profileMenu.addEventListener("mousedown", (event) => {
-    if (event.target instanceof Element && event.target.closest('[role="option"], .profile-group-head')) event.preventDefault();
+    if (event.target instanceof Element && (event.target.closest('.profile-group-head') || profileView === "found" && event.target.closest('[role="option"]'))) event.preventDefault();
   });
   profileMenu.addEventListener("toggle", () => {
     if (!profileMenu.matches(":popover-open") && !profileMenu.hidden) closeProfileMenu(false);
@@ -2730,12 +2819,25 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   document.addEventListener("scroll", event => {
     if (!profileMenu.hidden && event.target instanceof Node && !profileMenu.contains(event.target)) positionProfileMenu();
   }, true);
-  // a command closes the menu; choosing a profile closes it in chooseProfile
+  let pointerStartedOnCopy = false;
+  profileMenu.addEventListener("pointerdown", event => { pointerStartedOnCopy = event.target instanceof Element && !!event.target.closest(".profile-copy-code"); });
+  // a command closes the menu; Copy and the import field keep it open
   profileMenu.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;
+    const copy = event.target.closest<HTMLButtonElement>(".profile-copy-code");
+    if (event.detail && pointerStartedOnCopy && !copy) {
+      pointerStartedOnCopy = false;
+      event.stopPropagation();
+      return;
+    }
+    if (copy) {
+      event.stopPropagation();
+      void copySettingsCode(copy, copy.closest<HTMLElement>("[data-profile-id]")?.dataset.profileId);
+      return;
+    }
     const found = event.target.closest<HTMLElement>("[data-found]");
     if (found) toggleFound(found);
-    else if (event.target.closest(".profile-menu-cmd:not([data-keeps-menu])")) closeProfileMenu(false);
+    else if (event.target.closest(".profile-menu-cmd:not([data-keeps-menu]), .profile-manage")) closeProfileMenu(false);
   });
   profileMenu.addEventListener("focusout", (event) => {
     const next = event.relatedTarget;

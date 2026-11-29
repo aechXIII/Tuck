@@ -43,12 +43,9 @@ async function open(page: Page, video = { width: 1920, height: 1080, fps: 30 }, 
   await expect(page.locator("#prof-name")).toHaveText(profileName);
 }
 
-// focus stays in the menu's search field; the lit row is the field's active descendant
-async function expectLit(page: Page, option: Locator) {
-  const search = page.locator("#prof-search");
-  await expect(search).toBeFocused();
+// navigation highlights one row; the separate keyboard checks cover its native buttons
+async function expectLit(_page: Page, option: Locator) {
   await expect(option).toHaveAttribute("data-active", "");
-  await expect(search).toHaveAttribute("aria-activedescendant", (await option.getAttribute("id"))!);
 }
 
 async function setSize(page: Page, mb: string) {
@@ -167,9 +164,9 @@ for (const width of [1240, 960]) {
     const videoTop = (await page.locator("#export-video-panel").boundingBox())!.y;
     expect(upscaleBounds.height).toBeLessThan(compressHeight - 80);
     await page.locator("#prof-pick").click();
-    await expect(page.locator("#prof-options").getByRole("group", { name: "Upscale", exact: true }).getByRole("option")).toHaveCount(1);
-    await expect(page.locator("#prof-options").getByRole("group", { name: "Compress, switches the task", exact: true }).getByRole("option")).toHaveCount(2);
-    await expect(page.locator("#prof-options").getByRole("option", { name: "4K", exact: true })).toHaveAccessibleDescription("4K · source frame rate");
+    await expect(page.locator("#prof-options").getByRole("group", { name: "Upscale", exact: true }).getByRole("listitem")).toHaveCount(1);
+    await expect(page.locator("#prof-options").getByRole("group", { name: "Compress, switches the task", exact: true }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.locator("#prof-options").getByRole("listitem", { name: "4K", exact: true })).toHaveAccessibleDescription("4K · source frame rate");
     await page.keyboard.press("Escape");
     await page.locator("#export-res-select-trigger").click();
     await page.locator("#export-res-select-popup").getByRole("option", { name: "1920 × 1080", exact: true }).click();
@@ -199,18 +196,17 @@ for (const width of [1240, 960]) {
   });
 }
 
-test("an empty Upscale profile list keeps the picker commands without save or target-size controls", async ({ page }) => {
+test("an empty Upscale profile list keeps create and import actions without target-size controls", async ({ page }) => {
   await installFakeBackend(page, withVideo(healthyBackendFixture()));
   await page.goto("/");
   await page.locator("#wf-u").click();
   await expect(page.locator("#prof-name")).toHaveText("No profile");
   await expect(page.locator("#prof-sub")).toHaveText("Current settings");
-  await expect(page.locator("#prof-changed")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Save as new profile", exact: true })).toBeVisible();
   await expect(page.locator("#sz-grp")).toBeHidden();
   await page.locator("#prof-pick").click();
   await expect(page.locator("#prof-empty")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save current settings as new…", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Manage profiles…", exact: true }).click();
+  await page.getByRole("button", { name: "Manage profiles", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
 });
 
@@ -245,12 +241,12 @@ for (const width of [1240, 960]) {
     });
     expect(surfaces.header).toBe(surfaces.popup);
     expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await expect(page.getByRole("combobox", { name: "Search profiles", exact: true })).toBeFocused();
-    await expect(page.locator("#prof-search")).toHaveAttribute("placeholder", "Search 3 profiles");
+    await expect(page.getByRole("searchbox", { name: "Search profiles", exact: true })).toBeFocused();
+    await expect(page.locator("#prof-search")).toHaveAttribute("placeholder", "Search profiles");
     await expect(page.locator("#prof-search")).not.toHaveAttribute("aria-activedescendant");
     // a click opens with nothing lit; the first arrow press lands on the chosen profile
     await page.keyboard.press("ArrowDown");
-    await expectLit(page, menu.getByRole("option", { name: "Discord", exact: true }));
+    await expectLit(page, menu.getByRole("listitem", { name: "Discord", exact: true }));
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(page.locator("#prof-name")).toHaveText("Email");
@@ -273,9 +269,9 @@ test("the card says what the profile does and its menu switches profile", async 
   await page.locator("#prof-pick").click();
   await expect(page.locator("#prof-menu")).toBeVisible();
   await expect(page.locator("#prof-pick")).toHaveAttribute("aria-expanded", "true");
-  const options = page.getByRole("group", { name: "Compress", exact: true }).getByRole("option");
+  const options = page.getByRole("group", { name: "Compress", exact: true }).getByRole("listitem");
   await expect(options).toHaveCount(2);
-  await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(0).locator(".profile-option-use")).toHaveAttribute("aria-current", "true");
   await expect(options.nth(1)).toHaveAccessibleName("Email");
   await expect(options.nth(1)).toHaveAttribute("title", "Email: 20 MB · source size and frame rate");
   await options.nth(1).click();
@@ -349,6 +345,8 @@ for (const width of [1240, 960]) {
     expect(layout.fits).toBe(true);
     expect(layout.buttons.every(button => button.fits && button.inside)).toBe(true);
     await card.getByRole("button", { name: "Discard", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(card.getByRole("button", { name: "Save as new profile", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card.getByRole("button", { name: "Save to profile", exact: true })).toBeFocused();
     await card.getByRole("button", { name: "Discard", exact: true }).click();
@@ -427,10 +425,10 @@ test("an Upscale profile picked from the keyboard in Compress switches the task"
   await page.keyboard.press("ArrowDown");
   const upscale = page.getByRole("group", { name: "Upscale, switches the task", exact: true });
   await expect(upscale.locator(".profile-group-head")).toHaveText("Upscaleswitches the task");
-  await expect(upscale.getByRole("option")).toHaveCount(1);
+  await expect(upscale.getByRole("listitem")).toHaveCount(1);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await expectLit(page, upscale.getByRole("option", { name: "4K", exact: true }));
+  await expectLit(page, upscale.getByRole("listitem", { name: "4K", exact: true }));
   await page.keyboard.press("Enter");
   await expect(page.locator("#prof-menu")).toBeHidden();
   await expect(page.locator("#wf-u")).toHaveAttribute("aria-pressed", "true");
@@ -446,7 +444,7 @@ test("an Upscale profile picked from the keyboard in Compress switches the task"
   await page.locator("#prof-pick").click();
   const compress = page.getByRole("group", { name: "Compress, switches the task", exact: true });
   await expect(page.locator("#prof-options > [role=group]").first()).toHaveAccessibleName("Upscale");
-  await expect(compress.getByRole("option", { name: "Discord", exact: true })).toHaveAttribute("aria-selected", "false");
+  await expect(compress.getByRole("listitem", { name: "Discord", exact: true }).locator(".profile-option-use")).not.toHaveAttribute("aria-current");
   await page.keyboard.press("Escape");
   await page.locator("#wf-c").click();
   await expect(page.locator("#prof-name")).toHaveText("Discord");
@@ -455,12 +453,12 @@ test("an Upscale profile picked from the keyboard in Compress switches the task"
 test("searching finds a profile of the other task by its details and marks the match", async ({ page }) => {
   await open(page);
   await page.locator("#prof-pick").click();
-  const search = page.getByRole("combobox", { name: "Search profiles", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search profiles", exact: true });
   await expect(search).toHaveAttribute("aria-controls", "prof-options");
   const option = page.locator('#prof-options [data-profile-id="upscale-4k"]');
   // the name is only "4K"; the details carry the rest
   await search.pressSequentially("4k ·");
-  await expect(page.locator("#prof-options").getByRole("option")).toHaveCount(1);
+  await expect(page.locator("#prof-options").getByRole("listitem")).toHaveCount(1);
   await expect(page.getByRole("group", { name: "Compress", exact: true })).toHaveCount(0);
   await expectLit(page, option);
   const marks = option.locator("mark");
@@ -481,9 +479,8 @@ test("an empty search says what found nothing and Escape puts the card back", as
   const search = page.locator("#prof-search");
   await search.fill("tiktok");
   await expect(page.locator("#prof-empty")).toHaveText("No profile matches “tiktok”.");
-  await expect(page.locator("#prof-options").getByRole("option")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Save current settings as new…", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Manage profiles…", exact: true })).toBeVisible();
+  await expect(page.locator("#prof-options").getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Manage profiles", exact: true })).toBeVisible();
   await search.press("Escape");
   await expect(page.locator("#prof-menu")).toBeHidden();
   await expect(page.locator("#prof-pick")).toBeFocused();
@@ -492,7 +489,7 @@ test("an empty search says what found nothing and Escape puts the card back", as
   // it opens fresh next time
   await page.locator("#prof-pick").click();
   await expect(search).toHaveValue("");
-  await expect(page.locator("#prof-options").getByRole("option")).toHaveCount(3);
+  await expect(page.locator("#prof-options").getByRole("listitem")).toHaveCount(3);
 });
 
 test("a hidden task's profiles stay out of the profile menu", async ({ page }) => {
@@ -532,8 +529,8 @@ for (const width of [1240, 960]) {
     const trigger = page.locator("#prof-pick");
     const menu = page.locator("#prof-menu");
     const list = menu.locator(".profile-menu-list");
-    const first = menu.getByRole("option", { name: "Profile 0", exact: true });
-    const last = menu.getByRole("option", { name: "Zebra", exact: true });
+    const first = menu.getByRole("listitem", { name: "Profile 0", exact: true });
+    const last = menu.getByRole("listitem", { name: "Zebra", exact: true });
     const inspectorScroll = await page.locator("#right-scroll").evaluate(element => element.scrollTop);
     const expectVisible = async (option: Locator) => {
       await expectLit(page, option);
@@ -594,10 +591,10 @@ test("clicking outside closes the profile menu without changing profile", async 
 test("profiles can be searched without losing the menu commands", async ({ page }) => {
   await open(page, undefined, 8);
   await page.locator("#prof-pick").click();
-  await page.getByRole("combobox", { name: "Search profiles", exact: true }).fill("EMAIL");
+  await page.getByRole("searchbox", { name: "Search profiles", exact: true }).fill("EMAIL");
   await expect(page.locator('#prof-options [data-profile-id="discord"]')).toBeHidden();
   await expect(page.locator('#prof-options [data-profile-id="email"]')).toBeVisible();
-  await expect(page.getByRole("button", { name: "Manage profiles…", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Manage profiles", exact: true })).toBeVisible();
   await page.locator("#prof-search").fill("no matching profile");
   await expect(page.locator("#prof-empty")).toHaveText("No profile matches “no matching profile”.");
   await page.locator("#prof-search").fill("Email");
@@ -609,7 +606,7 @@ test("profiles can be searched without losing the menu commands", async ({ page 
 test("Enter on an empty profile search keeps the menu and current profile", async ({ page }) => {
   await open(page, undefined, 8);
   await page.locator("#prof-pick").click();
-  const search = page.getByRole("combobox", { name: "Search profiles", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search profiles", exact: true });
   await search.fill("no matching profile");
   await expect(page.locator("#prof-empty")).toBeVisible();
   await search.press("Enter");
@@ -651,8 +648,8 @@ test("discarding unsaved changes can be undone, the video's transform included",
 
 test("saving as a new profile is a labelled dialog that keeps a dismissed name", async ({ page }) => {
   await open(page);
-  await page.locator("#prof-pick").click();
-  await page.getByRole("button", { name: "Save current settings as new…" }).click();
+  await setSize(page, "25");
+  await page.getByRole("button", { name: "Save as new profile", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Save profile as" });
   const name = dialog.getByRole("textbox", { name: "Profile name" });
   await expect(name).toBeFocused();
@@ -663,13 +660,11 @@ test("saving as a new profile is a labelled dialog that keeps a dismissed name",
   await name.fill("Small clips");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator("#prof-pick")).toBeFocused();
-  await page.locator("#prof-pick").click();
-  await page.getByRole("button", { name: "Save current settings as new…" }).click();
+  await expect(page.getByRole("button", { name: "Save as new profile", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Save as new profile", exact: true }).click();
   await expect(name).toHaveValue("Small clips");
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.locator("#prof-pick").click();
-  await page.getByRole("button", { name: "Save current settings as new…" }).click();
+  await page.getByRole("button", { name: "Save as new profile", exact: true }).click();
   await expect(name).toHaveValue("");
 });
 
@@ -704,16 +699,16 @@ test("the plan's warnings show quietly under the profile card", async ({ page })
 test("the profile menu lights one row: the pointer's row goes dark when it leaves, the keyboard's stays", async ({ page }) => {
   await open(page, undefined, 3);
   await page.locator("#prof-pick").click();
-  const options = page.locator("#prof-options [role=option]");
+  const options = page.locator("#prof-options .profile-option");
   await expect(options).toHaveCount(4);
   const lit = () => options.evaluateAll(rows => rows.map(row => getComputedStyle(row).backgroundColor !== "rgba(0, 0, 0, 0)"));
-  // a click opens with nothing lit; the checkmark alone shows the chosen profile
-  expect(await lit()).toEqual([false, false, false, false]);
+  // the selected surface stays visible independently of hover and keyboard navigation
+  expect(await lit()).toEqual([true, false, false, false]);
   await options.nth(1).hover();
-  expect(await lit()).toEqual([false, true, false, false]);
-  await expect(page.locator("#prof-search")).toHaveAttribute("aria-activedescendant", (await options.nth(1).getAttribute("id"))!);
+  expect(await lit()).toEqual([true, true, false, false]);
+  await expect(options.nth(1)).toHaveAttribute("data-active", "");
   await page.mouse.move(5, 5);
-  expect(await lit()).toEqual([false, false, false, false]);
+  expect(await lit()).toEqual([true, false, false, false]);
   await expect(page.locator("#prof-search")).not.toHaveAttribute("aria-activedescendant");
   // with nothing lit, the arrow keys start from the chosen profile, and that row stays lit
   await page.keyboard.press("ArrowDown");
@@ -721,7 +716,7 @@ test("the profile menu lights one row: the pointer's row goes dark when it leave
   expect(await lit()).toEqual([true, false, false, false]);
   await page.keyboard.press("ArrowDown");
   await expectLit(page, options.nth(1));
-  expect(await lit()).toEqual([false, true, false, false]);
+  expect(await lit()).toEqual([true, true, false, false]);
   // a click on a row keeps focus out of the list and picks it
   await options.nth(2).click();
   await expect(page.locator("#prof-menu")).toBeHidden();
