@@ -446,8 +446,46 @@
   cursor: pointer;
 }
 .profile-manage:hover { color: var(--text); }
+.profile-code-form { display: grid; gap: 8px; margin: 0; }
+.profile-code-entry { display: flex; align-items: center; min-height: var(--control-height); border-radius: var(--r-ctl); background: var(--raised); }
+#prof-code-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--control-height);
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-ctl) 0 0 var(--r-ctl);
+  background: transparent;
+  color: var(--text);
+  font: 400 calc(12px * var(--text-scale)) var(--font);
+  outline: none;
+  box-shadow: none;
+}
+#prof-code-input::placeholder { color: var(--muted); opacity: 1; }
+.profile-code-action {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  min-height: var(--control-height);
+  padding: 0 calc(9px * var(--density-scale));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 500 calc(12px * var(--text-scale)) var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.profile-code-action:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
+.profile-code-action::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: var(--raised-2); }
 #prof-import { color: var(--muted); font-weight: 400; }
 #prof-import:hover { color: var(--text); }
+#prof-code-submit:disabled { color: var(--disabled-text); cursor: default; }
+#prof-code-submit:hover:not(:disabled) { color: var(--accent-light); }
+.profile-code-error { margin: 0; color: var(--danger); font: 400 calc(12px * var(--text-scale))/17px var(--font); }
 .profile-discovery-actions {
   display: flex;
   align-items: center;
@@ -492,7 +530,7 @@
 .profile-copy-code.copy-confirmed .copy-feedback-check { opacity: 1; transition: none; }
 .copy-drawn .copy-feedback-check path { stroke-dashoffset: 0; }
 .copy-confirmed .copy-feedback-check path { transition: stroke-dashoffset var(--dur-surface) linear; }
-:root[data-focus-rings] :is(.profile-option-use, .profile-copy-code, .profile-manage, #prof-search, #prof-import):focus-visible {
+:root[data-focus-rings] :is(.profile-option-use, .profile-copy-code, .profile-manage, #prof-search, #prof-code-input, #prof-code-submit, #prof-import):focus-visible {
   outline: 2px solid var(--accent-light);
   outline-offset: -2px;
 }

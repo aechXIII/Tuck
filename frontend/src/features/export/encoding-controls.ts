@@ -24,6 +24,7 @@ import { announce, closeMod, confirmToast, showMod, toast } from "../editor/toas
 import { lowSpaceOf, lowSpaceQuestion } from "./space-check.ts";
 import { reasonSentence, withReason } from "../editor/format.ts";
 import { profileChangeSummary, profileSummary } from "../profiles/profile-summary.ts";
+import { settingsCodeText } from "../profiles/settings-code-input.ts";
 import { createCopyButton, installCopyFeedback } from "../../ui/copy-feedback.ts";
 import { formatMbps, keyframeLabel, maxBitrateRow, parseMaxBitrate, tenBitRow } from "./encoding-extras.ts";
 import { pickerProfiles } from "../profiles/profile-list.ts";
@@ -93,6 +94,7 @@ import {
 } from "../../platform/capabilities.ts";
 
 export interface EncodingControlsDeps {
+  showProfileImport?: () => Promise<void>;
   syncFrameExport?: () => void;
   syncSelects: () => void;
   session: EditorSession;
@@ -179,6 +181,8 @@ export interface EncodingControlsApi {
   saveProfileAs: () => Promise<void>;
   importSettings: () => Promise<void>;
   importSettingsFile: (path: string) => Promise<void>;
+  // a code from the clipboard or a drop, added as a profile
+  offerSettingsCode: (code: string) => Promise<void>;
   canImportSettings: () => boolean;
   onSize: (value: string) => void;
   onBadgeSize: (value: string) => void;
@@ -2191,6 +2195,12 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     syncExportSummary();
   }
 
+  const CODE_TASKS: Record<CodeTask, { index: number; tab: string; label: string }> = {
+    compression: { index: 0, tab: "wf-c", label: "Compress" },
+    upscale: { index: 1, tab: "wf-u", label: "Upscale" },
+    motionade: { index: 3, tab: "wf-m", label: "Motionade" },
+  };
+
   function codeTask(): CodeTask | null {
     return wf === 0 ? "compression" : wf === 1 ? "upscale" : wf === 3 ? "motionade" : null;
   }
@@ -2228,6 +2238,65 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     motionade.apply(motionadeFrom(settings));
     // Save as profile offers the file's name
     finishImport({ file, source, changes, task: 3 }, file.replace(/^\./, "").replace(/\.[^.]+$/, ""));
+  }
+
+  // a pasted code becomes a profile of its own and goes on the card, as a dropped profile file
+  // does; an equal profile already here is chosen instead, and Undo takes a new one away again.
+  // Gives why the code can't be added, or null once it is added or `current` says it's no longer wanted
+  async function addCode(text: string, current: () => boolean): Promise<string | null> {
+    const code = settingsCodeText(text) || text;
+    const read = await client().importSettingsCode(code);
+    if (!current()) return null;
+    if (!read.ok) return read.error.message;
+    const target = CODE_TASKS[read.value.task];
+    if (!taskShown(target.tab)) return `This code is for ${target.label}, which is hidden in Settings.`;
+    const before = select("prof-sel").value;
+    // a Motionade code carries only Motionade's stages; the export settings come from the profile in use
+    const result = await client().addSettingsCode(code, lastMotionade);
+    if (!result.ok) return result.error.message;
+    const { profile_id: pid, name, added, changes } = result.value;
+    await reloadProfiles();
+    useProfile(pid);
+    const note = changes.length ? ` ${changes.join(" ")}` : "";
+    if (!added) toast(`${name} is already in your profiles.${note}`, "ok");
+    else toast(`Added ${name}.${note}`, "ok", { label: "Undo", run: () => void takeBackCode(pid, before) });
+    return null;
+  }
+
+  async function takeBackCode(pid: string, before: string): Promise<void> {
+    const removed = await client().deleteProfile(pid);
+    if (!removed.ok) {
+      toast(withReason("Couldn’t take the profile back.", removed.error), "err");
+      return;
+    }
+    await reloadProfiles();
+    if (before) useProfile(before);
+  }
+
+  let offeredCodeRun = 0;
+  // Ctrl+V anywhere, a paste into the search and a dropped code add the code at once; one that
+  // can't be added opens the menu with it in the field and says why there
+  async function offerSettingsCode(code: string): Promise<void> {
+    const run = ++offeredCodeRun;
+    const refused = await addCode(code, () => run === offeredCodeRun);
+    if (run !== offeredCodeRun) return;
+    if (refused === null) {
+      closeProfileMenu(profileMenu.contains(document.activeElement));
+      return;
+    }
+    await deps.showProfileImport?.();
+    if (run !== offeredCodeRun) return;
+    openProfileMenu();
+    if (profileMenu.hidden) {
+      toast(refused, "err");
+      return;
+    }
+    if (profileView !== "profiles") showProfilesView();
+    cancelCodeImport();
+    profileCodeInput.value = code.replace(/\r?\n/g, " ");
+    syncCodeSubmit();
+    showCodeError(refused);
+    profileCodeInput.focus({ preventScroll: true });
   }
 
   function showImportError(message: string): void {
@@ -2336,10 +2405,92 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   const profileSearch = el<HTMLInputElement>("prof-search");
   const profileSearchRow = profileSearch.parentElement!;
   const profileList = profileMenu.querySelector<HTMLElement>(".profile-menu-list")!;
+  const profileCodeForm = el<HTMLFormElement>("prof-code-form");
+  const profileCodeInput = el<HTMLInputElement>("prof-code-input");
+  const profileCodeSubmit = el<HTMLButtonElement>("prof-code-submit");
+  const profileCodeError = el("prof-code-error");
   const copyFeedback = installCopyFeedback(profileMenu);
   let copyingProfile = false;
+  let codeImportRun = 0;
+  let codeImportBusy = false;
   // worked out when the menu opens; typing only filters these
   let profileGroups: ProfileMenuGroup<ProfileRecord>[] = [];
+
+  function syncCodeSubmit(): void {
+    profileCodeSubmit.disabled = codeImportBusy || !profileCodeInput.value.trim();
+  }
+
+  function clearCodeError(): void {
+    profileCodeError.hidden = true;
+    profileCodeError.textContent = "";
+    profileCodeInput.removeAttribute("aria-invalid");
+  }
+
+  function cancelCodeImport(): void {
+    codeImportRun++;
+    codeImportBusy = false;
+    profileCodeInput.disabled = false;
+    profileCodeForm.removeAttribute("aria-busy");
+    syncCodeSubmit();
+  }
+
+  function showCodeError(message: string): void {
+    profileCodeError.textContent = message;
+    profileCodeError.hidden = false;
+    profileCodeInput.setAttribute("aria-invalid", "true");
+  }
+
+  async function importCode(): Promise<void> {
+    const text = profileCodeInput.value;
+    if (codeImportBusy || !text.trim()) return;
+    const run = ++codeImportRun;
+    // keep Escape in the menu while the field and Use are disabled
+    if (profileCodeForm.contains(document.activeElement)) profileMenu.focus({ preventScroll: true });
+    codeImportBusy = true;
+    profileCodeInput.disabled = true;
+    syncCodeSubmit();
+    clearCodeError();
+    profileCodeForm.setAttribute("aria-busy", "true");
+    try {
+      const refused = await addCode(text, () => run === codeImportRun);
+      if (run !== codeImportRun) return;
+      if (refused === null) {
+        profileCodeInput.value = "";
+        closeProfileMenu(true);
+        return;
+      }
+      showCodeError(refused);
+    } catch (error) {
+      if (run !== codeImportRun) return;
+      showCodeError(error instanceof Error ? error.message : "Couldn’t add this code. Copy it again.");
+    } finally {
+      if (run === codeImportRun) {
+        codeImportBusy = false;
+        profileCodeInput.disabled = false;
+        syncCodeSubmit();
+        profileCodeForm.removeAttribute("aria-busy");
+        positionProfileMenu();
+        if (!profileCodeError.hidden) profileCodeInput.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  profileCodeInput.addEventListener("input", () => {
+    clearCodeError();
+    syncCodeSubmit();
+  });
+  profileCodeInput.addEventListener("paste", (event) => {
+    const code = settingsCodeText(event.clipboardData?.getData("text/plain") ?? "");
+    if (!code) return;
+    event.preventDefault();
+    profileCodeInput.value = code.replace(/\r?\n/g, " ");
+    clearCodeError();
+    syncCodeSubmit();
+  });
+  profileCodeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void importCode();
+  });
 
   function shownProfileTasks(): ProfileTask[] {
     return visibleTasks(hiddenFor(appSettings())).filter((task): task is ProfileTask => task !== "cut");
@@ -2584,8 +2735,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   function paintMenuFoot(): void {
     const found = profileView === "found";
-    // outside the found view only Motionade has commands here
-    profileMenu.querySelector<HTMLElement>(".profile-menu-foot")!.hidden = !found && wf !== 3;
+    profileCodeForm.hidden = found;
     el("prof-discovery-actions").hidden = found || wf !== 3;
     el("prof-find").hidden = found || wf !== 3;
     for (const command of profileMenu.querySelectorAll<HTMLButtonElement>(".profile-menu-foot > button")) {
@@ -2734,6 +2884,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     profileMenu.hidden = true;
     profilePick.setAttribute("aria-expanded", "false");
     profileSearch.removeAttribute("aria-activedescendant");
+    cancelCodeImport();
     if (returnFocus) profilePick.focus();
   }
 
@@ -2756,6 +2907,10 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     if (event.key === "Escape") {
       handled();
       closeProfileMenu(true);
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest("#prof-code-form")) {
+      event.stopPropagation();
       return;
     }
     const rows = profileOptionRows();
@@ -2784,6 +2939,13 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
       if (lit && profileView === "found") toggleFound(lit);
       else lit?.querySelector<HTMLButtonElement>(".profile-option-use")?.click();
     } else if (!inField && (event.key === "Enter" || event.key === " ")) event.stopPropagation();
+  });
+  profileSearch.addEventListener("paste", event => {
+    if (profileView !== "profiles") return;
+    const code = settingsCodeText(event.clipboardData?.getData("text/plain") ?? "");
+    if (!code) return;
+    event.preventDefault();
+    void offerSettingsCode(code);
   });
   profileSearch.addEventListener("input", () => {
     renderProfileMenu();
@@ -3090,6 +3252,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     saveProfileAs,
     importSettings,
     importSettingsFile,
+    offerSettingsCode,
     canImportSettings,
     onSize,
     onBadgeSize,

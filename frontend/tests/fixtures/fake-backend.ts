@@ -47,6 +47,7 @@ export function healthyBackendFixture(): FakeBackendFixture {
       },
       listLuts: {luts:[]},
       readClipboardFiles: { files: [] },
+      readClipboardCode: { code: null },
       listFolderVideos: { folders: [], videos: [], truncated: false },
       clearLutHistory: {cleared:true},
       getIpcFiles: [],
@@ -240,6 +241,7 @@ export async function installFakeBackend(
         settingsCode: (task: string, settings: unknown, name: string) =>
           respond("settingsCode", [task, settings, name]),
         importSettingsCode: (text: string) => respond("importSettingsCode", [text]),
+        addSettingsCode: (text: string, baseProfileId: string) => respond("addSettingsCode", [text, baseProfileId]),
         profileSettingsCode: (profileId: string) => respond("profileSettingsCode", [profileId]),
         addMotionadeProfiles: (items: unknown, baseProfileId: string) =>
           respond("addMotionadeProfiles", [items, baseProfileId]),
@@ -270,6 +272,7 @@ export async function installFakeBackend(
         closeWindow: () => respond("closeWindow", []),
         pickFiles: () => respond("pickFiles", []),
         readClipboardFiles: () => respond("readClipboardFiles", []),
+        readClipboardCode: () => respond("readClipboardCode", []),
         pickAudioFiles: () => respond("pickAudioFiles", []),
         pickFolder: () => respond("pickFolder", []),
         listFolderVideos: (paths: readonly string[]) => respond("listFolderVideos", [paths]),

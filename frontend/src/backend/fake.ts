@@ -539,6 +539,14 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  addSettingsCode(text: string, baseProfileId: string) {
+    return this.#record(
+      "addSettingsCode",
+      [text, baseProfileId],
+      this.#responses.addSettingsCode ?? notConfigured("No settings codes in the test backend"),
+    );
+  }
+
   findMotionadeSettings() {
     return this.#record(
       "findMotionadeSettings",
@@ -748,6 +756,14 @@ class DeterministicFakeBackend implements BackendClient {
       "readClipboardFiles",
       [],
       this.#responses.readClipboardFiles ?? success({ files: [] }),
+    );
+  }
+
+  readClipboardCode() {
+    return this.#record(
+      "readClipboardCode",
+      [],
+      this.#responses.readClipboardCode ?? success({ code: null }),
     );
   }
 

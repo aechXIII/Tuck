@@ -753,6 +753,14 @@ test("Find smoothie and blur settings lists what it found and makes profiles of 
 });
 
 const CODE = "TuckCS2MontageM17Xq2mPz9KcTb";
+const FROM_CODE = {
+  ok: true,
+  source: "code",
+  task: "motionade",
+  file: "CS2 Montage",
+  settings: { interpolation: { enabled: true, fps: 1800, speed: "fast", tuning: "weak", gpu: true, half_size: false } },
+  changes: [],
+};
 const WITH_PROFILE = {
   getSettings: { ...(healthyBackendFixture().responses.getSettings as object), motionade_available: true, profiles: [QUALITY_18] },
 };
@@ -775,6 +783,22 @@ test("a changed Motionade profile copies its current settings from the menu", as
   expect(await callsOf(page, "copyText")).toEqual([[CODE]]);
 });
 
+async function pasteIntoSearch(page: Page, text: string): Promise<void> {
+  await page.locator("#prof-search").evaluate((field, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", value);
+    field.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, text);
+}
+
+const MONTAGE = { ...QUALITY_18, profile_id: "cs2-montage", name: "CS2 Montage" };
+const WITH_MONTAGE = {
+  getSettings: { ...(healthyBackendFixture().responses.getSettings as object), motionade_available: true, profiles: [QUALITY_18, MONTAGE] },
+  importSettingsCode: FROM_CODE,
+  addSettingsCode: { ok: true, profile_id: "cs2-montage", name: "CS2 Montage", added: true, task: "motionade", changes: [] },
+  deleteProfile: { ok: true },
+};
+
 test("the card keeps the chevron in its corner and sharing lives in the menu", async ({ page }) => {
   await openForImport(page, {});
   await expect(page.locator("#prof-copy-code, #prof-paste-code")).toHaveCount(0);
@@ -783,4 +807,52 @@ test("the card keeps the chevron in its corner and sharing lives in the menu", a
   expect(card!.x + card!.width - (chevron!.x + chevron!.width)).toBeLessThan(16);
   await page.locator("#prof-pick").click();
   await expect(page.locator("#prof-search")).toHaveAttribute("placeholder", "Search profiles");
+  await expect(page.getByPlaceholder("Paste a settings code", { exact: true })).toBeVisible();
+});
+
+test("a Motionade code becomes a profile with the export settings in use", async ({ page }) => {
+  await openForImport(page, {}, WITH_MONTAGE);
+  await chooseMotionade(page);
+  await page.locator("#wf-c").click();
+  await page.locator("#prof-pick").click();
+  await pasteIntoSearch(page, CODE);
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("CS2 Montage");
+  expect(await callsOf(page, "addSettingsCode")).toEqual([[CODE, "motionade-quality-18"]]);
+  await expect(page.locator(".toast").filter({ hasText: "Added CS2 Montage." })).toBeVisible();
+});
+
+test("every code in a pasted message reaches the backend", async ({ page }) => {
+  await openForImport(page, {}, WITH_MONTAGE);
+  await page.locator("#prof-pick").click();
+  await pasteIntoSearch(page, `Old TuckBadM1abcd or try ${CODE}`);
+  await expect(page.locator("#prof-name")).toHaveText("CS2 Montage");
+  const sent = `TuckBadM1abcd\nTuckBadM1abcdor\n${CODE}`;
+  expect(await callsOf(page, "importSettingsCode")).toEqual([[sent]]);
+  expect((await callsOf(page, "addSettingsCode"))[0]?.[0]).toBe(sent);
+});
+
+test("a code for a hidden task says so in the menu and adds nothing", async ({ page }) => {
+  await openForImport(page, {}, {
+    ...WITH_MONTAGE,
+    getSettings: { ...WITH_MONTAGE.getSettings, motionade_available: false },
+    readClipboardCode: { ok: true, code: CODE },
+  });
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#prof-code-error")).toContainText("This code is for Motionade");
+  await expect(page.locator("#prof-code-input")).toHaveValue(CODE);
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  expect(await callsOf(page, "addSettingsCode")).toEqual([]);
+});
+
+test("a code pasted while editing is added without leaving Edit", async ({ page }) => {
+  await openForImport(page, {}, { ...WITH_MONTAGE, readClipboardCode: { ok: true, code: CODE } });
+  await page.locator("#insp-tab-edit").click();
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".toast").filter({ hasText: "Added CS2 Montage." })).toBeVisible();
+  await expect(page.locator("#insp-tab-edit")).toHaveAttribute("aria-pressed", "true");
 });

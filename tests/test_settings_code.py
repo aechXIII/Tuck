@@ -327,3 +327,67 @@ def test_a_name_the_capitals_already_spell_costs_nothing() -> None:
     # the second has to say its words start lowercase; the first says nothing extra
     assert len(shaped) > len(plain)
     assert read_code(plain).name == "Valorant Clips"
+
+
+def _api(tmp_path, monkeypatch):
+    import tuck.settings as settings_mod
+    from tuck.bridge import BridgeAPI
+
+    for name in ("_config_dir", "_data_dir", "_cache_dir"):
+        monkeypatch.setattr(settings_mod, name, lambda: tmp_path)
+    # each test starts from its own empty data folder, not another test's profiles
+    monkeypatch.setattr(settings_mod, "_settings_manager", None)
+    return BridgeAPI()
+
+
+def test_a_pasted_code_becomes_a_profile_of_its_own(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    code = profile_code(_compress(), "Valorant clips")
+    added = api.add_settings_code(f"try this {code}", "")
+    assert added["ok"] and added["added"] and added["task"] == "compression"
+    profile = next(p for p in api._settings.get_profiles() if p.profile_id == added["profile_id"])
+    assert profile.name == "Valorant clips" and profile.video_encoder == "h264_nvenc"
+
+
+def test_a_code_for_a_profile_you_have_selects_yours(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    first = api.add_settings_code(profile_code(_compress(), "Valorant clips"), "")
+    count = len(api._settings.get_profiles())
+    again = api.add_settings_code(profile_code(_compress(), "Valorant clips"), "")
+    assert again == {**first, "added": False}
+    assert len(api._settings.get_profiles()) == count
+
+
+def test_a_taken_name_gets_the_next_number(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    api.add_settings_code(profile_code(_compress(), "CS2 Montage"), "")
+    other = api.add_settings_code(
+        profile_code(_compress(target_size_bytes=8 * 1024 * 1024), "CS2 Montage"), ""
+    )
+    third = api.add_settings_code(
+        profile_code(_compress(target_size_bytes=9 * 1024 * 1024), "CS2 Montage"), ""
+    )
+    assert (other["name"], third["name"]) == ("CS2 Montage 2", "CS2 Montage 3")
+
+
+def test_a_damaged_code_adds_nothing(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    count = len(api._settings.get_profiles())
+    code = profile_code(_compress(), "Valorant clips")
+    damaged = code[:-4] + ("2" if code[-4] != "2" else "3") + code[-3:]
+    assert api.add_settings_code(damaged, "") == {"ok": False, "error": DAMAGED}
+    assert len(api._settings.get_profiles()) == count
+
+
+def test_a_motionade_code_keeps_the_export_settings_in_use(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    base = next(p for p in api._settings.get_profiles() if p.is_motionade)
+    added = api.add_settings_code(settings_code(_tuned(), "Smooth 1800"), base.profile_id)
+    assert added["ok"] and added["task"] == "motionade"
+    profile = next(p for p in api._settings.get_profiles() if p.profile_id == added["profile_id"])
+    assert (
+        profile.is_motionade
+        and profile.cq == base.cq
+        and profile.video_encoder == base.video_encoder
+    )
+    assert profile.motionade is not None and profile.motionade.interpolation.fps == 1800

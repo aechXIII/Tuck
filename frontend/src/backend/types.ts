@@ -166,6 +166,16 @@ export interface SettingsCodeImport {
   changes: string[];
 }
 
+/** a pasted settings code saved as a profile: `added` is false when an equal profile was already
+ * there, and `profile_id` is then that profile */
+export interface CodeProfile {
+  profile_id: string;
+  name: string;
+  added: boolean;
+  task: CodeTask;
+  changes: string[];
+}
+
 /** a smoothie recipe or blur config Find smoothie and blur settings… came across */
 export interface FoundSettings {
   tool: "smoothie" | "blur";
@@ -353,6 +363,8 @@ export interface DomainBackendClient {
   settingsCode(task: CodeTask, settings: JsonObject, name: string): Promise<BackendResult<{ code: string }>>;
   /** what a pasted code holds */
   importSettingsCode(text: string): Promise<BackendResult<SettingsCodeImport>>;
+  /** a pasted code as a profile; a Motionade code keeps the export settings of `baseProfileId` */
+  addSettingsCode(text: string, baseProfileId: string): Promise<BackendResult<CodeProfile>>;
   /** a saved profile's settings as a code, under the profile's name */
   profileSettingsCode(profileId: string): Promise<BackendResult<{ code: string }>>;
   /** looks on this computer only when asked: smoothie's shortcuts and folder, and blur's settings */
@@ -401,6 +413,8 @@ export interface NativeBackendClient {
   pickFiles(): Promise<BackendResult<FileSelection>>;
   /** existing files copied in a file manager or as absolute paths; an empty list when there are none */
   readClipboardFiles(): Promise<BackendResult<FileSelection>>;
+  /** settings-code candidates in copied text, or null; the rest of the clipboard stays native */
+  readClipboardCode(): Promise<BackendResult<{ code: string | null }>>;
   pickAudioFiles(): Promise<BackendResult<FileSelection>>;
   pickFolder(): Promise<BackendResult<PathSelection>>;
   listFolderVideos(paths: readonly string[]): Promise<BackendResult<FolderVideos>>;

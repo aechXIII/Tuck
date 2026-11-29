@@ -856,6 +856,7 @@ impl BackendCommand {
             | Self::FindMotionadeSettings
             | Self::SettingsCode { .. }
             | Self::ImportSettingsCode { .. }
+            | Self::AddSettingsCode { .. }
             | Self::ProfileSettingsCode { .. }
             | Self::AddMotionadeProfiles { .. }
             | Self::ExportProfileToFile { .. }

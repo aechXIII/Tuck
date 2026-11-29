@@ -57,6 +57,7 @@ import type {
   SettingsImport,
   MotionadeImport,
   SettingsCodeImport,
+  CodeProfile,
   CodeTask,
   FoundSettingsList,
   AddedProfiles,
@@ -155,6 +156,7 @@ type TauriBackendCommand =
   | { command: "find_motionade_settings" }
   | { command: "settings_code"; payload: { task: CodeTask; settings: JsonObject; name: string } }
   | { command: "import_settings_code"; payload: { text: string } }
+  | { command: "add_settings_code"; payload: { text: string; base_profile_id: string } }
   | { command: "profile_settings_code"; payload: { profile_id: string } }
   | { command: "add_motionade_profiles"; payload: { items: { path: string; name: string }[]; base_profile_id: string } }
   | { command: "export_profile_to_file"; payload: { path: string; profile_id: string } }
@@ -192,6 +194,12 @@ function isSettingsCodeImport(value: unknown): value is SettingsCodeImport {
   return isJsonObject(value) && value.source === "code"
     && (value.task === "compression" || value.task === "upscale" || value.task === "motionade")
     && typeof value.file === "string" && isJsonObject(value.settings) && isStringArray(value.changes);
+}
+
+function isCodeProfile(value: unknown): value is CodeProfile {
+  return isJsonObject(value) && typeof value.profile_id === "string" && typeof value.name === "string"
+    && typeof value.added === "boolean" && isStringArray(value.changes)
+    && (value.task === "compression" || value.task === "upscale" || value.task === "motionade");
 }
 
 function isFoundSettingsList(value: unknown): value is FoundSettingsList {
@@ -932,6 +940,14 @@ class TauriTransport implements TauriBackendClient {
     );
   }
 
+  addSettingsCode(text: string, baseProfileId: string): Promise<BackendResult<CodeProfile>> {
+    return this.#request(
+      "addSettingsCode",
+      { command: "add_settings_code", payload: { text, base_profile_id: baseProfileId } },
+      isCodeProfile,
+    );
+  }
+
   findMotionadeSettings(): Promise<BackendResult<FoundSettingsList>> {
     return this.#request(
       "findMotionadeSettings",
@@ -1215,6 +1231,19 @@ class TauriTransport implements TauriBackendClient {
     } catch (error) {
       if (isBackendError(error)) return { ok: false, error };
       return backendFailure("TAURI_INVOKE_FAILED", errorMessage(error, "Could not read the clipboard. Try again."), { method: "readClipboardFiles" });
+    }
+  }
+
+  async readClipboardCode(): Promise<BackendResult<{ code: string | null }>> {
+    try {
+      const code: unknown = await this.#invoke("read_clipboard_code", {});
+      if (code !== null && typeof code !== "string") {
+        return backendFailure("TAURI_INVOKE_FAILED", "Could not read the clipboard. Try again.", { method: "readClipboardCode" });
+      }
+      return { ok: true, value: { code } };
+    } catch (error) {
+      if (isBackendError(error)) return { ok: false, error };
+      return backendFailure("TAURI_INVOKE_FAILED", errorMessage(error, "Could not read the clipboard. Try again."), { method: "readClipboardCode" });
     }
   }
 

@@ -2,6 +2,16 @@ import { expect, test, type Page } from "@playwright/test";
 import { healthyBackendFixture, installFakeBackend, withVideo, type FakeBackendFixture } from "../fixtures/fake-backend";
 
 const CODE = "TuckFourKUpscaleU1SUMLKBtqRNTz";
+const READ = {
+  ok: true,
+  source: "code",
+  task: "upscale",
+  file: "4K Upscale",
+  settings: { workflow: "upscale", resolution_mode: "custom", custom_width: 3840, custom_height: 2160, fps_mode: "source", video_encoder: "libx264", crf: 18 },
+  changes: [],
+};
+const ADDED = { ok: true, profile_id: "4k", name: "4K Upscale", added: true, task: "upscale", changes: [] };
+
 async function open(page: Page, configure?: (fixture: FakeBackendFixture) => void, expectedName = "Discord"): Promise<void> {
   const fixture = withVideo(healthyBackendFixture());
   const base = { workflow: "compression", resolution_mode: "source", fps_mode: "source", video_encoder: "libx264", preset: "medium", audio_bitrate: 128000 };
@@ -11,12 +21,16 @@ async function open(page: Page, configure?: (fixture: FakeBackendFixture) => voi
     profiles: [
       { ...base, profile_id: "discord", name: "Discord", target_size_bytes: 10 * 1048576, builtin: true },
       { ...base, profile_id: "email", name: "Email", target_size_bytes: 20 * 1048576 },
+      // stands in for the profile a code adds, since the fake backend's profile list doesn't change
       { ...base, profile_id: "4k", name: "4K Upscale", workflow: "upscale", resolution_mode: "custom", custom_width: 3840, custom_height: 2160 },
     ],
   };
   fixture.responses.createPlan = { ok: true, data: { video_bitrate_kbps: 1200, segment_count: 1, selected_duration: 12 } };
   fixture.responses.profileSettingsCode = { ok: true, code: CODE };
   fixture.responses.settingsCode = { ok: true, code: CODE };
+  fixture.responses.importSettingsCode = READ;
+  fixture.responses.addSettingsCode = ADDED;
+  fixture.responses.deleteProfile = { ok: true };
   configure?.(fixture);
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
@@ -27,17 +41,159 @@ async function open(page: Page, configure?: (fixture: FakeBackendFixture) => voi
 const calls = (page: Page, method: string) =>
   page.evaluate((name) => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).map((call) => call.args), method);
 
-test("the profile menu marks the profile in use", async ({ page }) => {
+test("the profile menu lines up its code field with the names and marks the profile in use", async ({ page }) => {
   await open(page);
   await page.locator("#prof-pick").click();
   await expect(page.getByRole("searchbox", { name: "Search profiles", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Manage profiles", exact: true })).toBeVisible();
+  await expect(page.getByPlaceholder("Paste a settings code", { exact: true })).toBeVisible();
+  await expect(page.locator("#prof-code-submit")).toBeDisabled();
   const current = page.locator('.profile-option[data-profile-id="discord"]');
   await expect(current.locator(".profile-option-use")).toHaveAttribute("aria-current", "true");
   await expect(current.locator(".profile-option-name")).toHaveCSS("font-weight", "600");
   await expect(current).toHaveCSS("background-color", "rgb(52, 53, 58)");
   await page.locator('.profile-option[data-profile-id="email"]').hover();
   await expect(current).toHaveCSS("background-color", "rgb(52, 53, 58)");
+  const alignment = await page.evaluate(() => {
+    const field = document.getElementById("prof-code-input")!;
+    const name = document.querySelector(".profile-option-name")!;
+    return {
+      text: field.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(field).paddingLeft),
+      name: name.getBoundingClientRect().left,
+    };
+  });
+  expect(Math.abs(alignment.text - alignment.name)).toBeLessThan(1);
+});
+
+test("Use adds a code as a profile, puts it on the card, and Undo takes it back", async ({ page }) => {
+  await open(page);
+  await page.locator("#prof-pick").click();
+  const input = page.getByPlaceholder("Paste a settings code", { exact: true });
+  await input.fill(CODE);
+  expect(await calls(page, "importSettingsCode")).toEqual([]);
+  await expect(page.locator("#prof-code-submit")).toBeEnabled();
+  await input.press("Enter");
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await expect(page.locator("#prof-pick")).toBeFocused();
+  await expect(page.locator("#wf-u")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+  expect(await calls(page, "addSettingsCode")).toEqual([[CODE, ""]]);
+  const note = page.locator(".toast").filter({ hasText: "Added 4K Upscale." });
+  await expect(note).toBeVisible();
+  await note.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => calls(page, "deleteProfile")).toEqual([["4k"]]);
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+  await page.locator("#prof-pick").click();
+  await expect(input).toHaveValue("");
+});
+
+test("a code for a profile you already have chooses yours", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.addSettingsCode = { ...ADDED, added: false };
+  });
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-code-input").fill(CODE);
+  await page.locator("#prof-code-submit").click();
+  await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+  const note = page.locator(".toast").filter({ hasText: "4K Upscale is already in your profiles." });
+  await expect(note).toBeVisible();
+  await expect(note.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("what a code leaves out is named when it's added", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.addSettingsCode = { ...ADDED, changes: ["Uses the LUT Kodak 2383, which isn't in the code."] };
+  });
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-code-input").fill(CODE);
+  await page.locator("#prof-code-submit").click();
+  await expect(page.locator(".toast")).toContainText("Added 4K Upscale. Uses the LUT Kodak 2383, which isn't in the code.");
+});
+
+test("a damaged code stays in the field with the reason under it", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.importSettingsCode = { ok: false, error: "This code is damaged. Copy it again." };
+  });
+  await page.locator("#prof-pick").click();
+  const input = page.getByPlaceholder("Paste a settings code", { exact: true });
+  await input.fill("broken code");
+  await expect(page.locator("#prof-code-error")).toBeHidden();
+  await page.locator("#prof-code-submit").click();
+  await expect(page.locator("#prof-code-error")).toHaveText("This code is damaged. Copy it again.");
+  await expect(input).toHaveValue("broken code");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(input).toBeFocused();
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  expect(await calls(page, "addSettingsCode")).toEqual([]);
+  await input.fill(CODE);
+  await expect(page.locator("#prof-code-error")).toBeHidden();
+});
+
+test("Ctrl+V anywhere and a dropped code add the code straight away", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.readClipboardCode = { ok: true, code: CODE };
+  });
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await expect(page.locator(".toast")).toContainText("Added 4K Upscale.");
+  await page.locator("#wf-c").click();
+  await page.locator("#stage").evaluate((stage, code) => {
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", code);
+    stage.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  }, CODE);
+  await expect(page.locator("#wf-u")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => calls(page, "addSettingsCode")).toHaveLength(2);
+});
+
+test("a pasted code that can't be added opens the menu with it and the reason", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.readClipboardCode = { ok: true, code: CODE };
+    fixture.responses.importSettingsCode = { ok: false, error: "This code is from a newer Tuck. Update Tuck to use it." };
+  });
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#prof-menu")).toBeVisible();
+  await expect(page.locator("#prof-code-input")).toHaveValue(CODE);
+  await expect(page.locator("#prof-code-input")).toBeFocused();
+  await expect(page.locator("#prof-code-error")).toHaveText("This code is from a newer Tuck. Update Tuck to use it.");
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+});
+
+test("a code pasted into the search is added like Use", async ({ page }) => {
+  await open(page);
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-search").evaluate((search, code) => {
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", `try this ${code}`);
+    search.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }));
+  }, CODE);
+  await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await expect(page.locator("#prof-search")).toHaveValue("");
+});
+
+test("closing the menu while a code is read adds nothing", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.holdMethods = ["importSettingsCode"];
+  });
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-code-input").fill(CODE);
+  await page.locator("#prof-code-submit").click();
+  await expect.poll(() => calls(page, "importSettingsCode")).toHaveLength(1);
+  await expect(page.locator("#prof-menu")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await page.evaluate(() => window.__tuckReleaseHeld?.("importSettingsCode"));
+  await page.locator("#prof-pick").click();
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+  await expect(page.locator("#prof-code-input")).toHaveValue(CODE);
+  await expect(page.locator("#prof-code-input")).toBeEnabled();
+  expect(await calls(page, "addSettingsCode")).toEqual([]);
 });
 
 test("copying another profile's code confirms on its button without choosing it", async ({ page }) => {
@@ -81,7 +237,7 @@ test("a pointer copy leaves no focus ring or stuck highlight, while Tab still sh
   await expect(copy).toBeFocused();
   await copy.click();
   await expect(copy).toHaveClass(/copy-confirmed/);
-  await page.locator("#prof-search").hover();
+  await page.locator("#prof-code-input").hover();
   await expect(copy).toBeFocused();
   await expect(copy).toHaveCSS("box-shadow", "none");
   await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -96,7 +252,7 @@ test("a pointer copy leaves no focus ring or stuck highlight, while Tab still sh
   await expect(copy).toHaveCSS("outline-style", "solid");
   await expect(copy).toHaveCSS("outline-width", "2px");
   await page.emulateMedia({ forcedColors: "none" });
-  await page.locator("#prof-search").click();
+  await page.locator("#prof-code-input").click();
   await expect(copy).toHaveCSS("box-shadow", "none");
   await expect(copy).toHaveCSS("outline-style", "none");
 });
@@ -235,7 +391,7 @@ test("with Animations off, Copy still shows its check, with no press or drawing"
   await expect(copy.locator(".copy-feedback-check path")).toHaveCSS("transition-duration", "0s");
 });
 
-test("the menu fits at 960 wide with larger text", async ({ page }) => {
+test("the menu and code field fit at 960 wide with larger text", async ({ page }) => {
   await open(page);
   await page.setViewportSize({ width: 960, height: 720 });
   await page.getByRole("button", { name: "Inspector", exact: true }).click();
@@ -246,9 +402,16 @@ test("the menu fits at 960 wide with larger text", async ({ page }) => {
   await page.locator("#prof-pick").click();
   const fit = await page.evaluate(() => {
     const menu = document.getElementById("prof-menu")!;
-    return { overflow: menu.scrollWidth > menu.clientWidth, bottom: menu.getBoundingClientRect().bottom };
+    const field = document.getElementById("prof-code-input")!;
+    return {
+      overflow: menu.scrollWidth > menu.clientWidth,
+      text: field.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(field).paddingLeft),
+      name: menu.querySelector(".profile-option-name")!.getBoundingClientRect().left,
+      bottom: menu.getBoundingClientRect().bottom,
+    };
   });
   expect(fit.overflow).toBe(false);
+  expect(Math.abs(fit.text - fit.name)).toBeLessThan(1);
   expect(fit.bottom).toBeLessThanOrEqual(712);
-  await expect(page.locator("#prof-search")).toBeVisible();
+  await expect(page.locator("#prof-code-input")).toBeVisible();
 });

@@ -409,6 +409,74 @@ pub async fn read_clipboard_files(
     .map_err(|_| paste_error())
 }
 
+// a settings code is a few hundred characters at most; a longer run can't be one
+const MAX_CODE_CHARS: usize = 1024;
+// a pasted chat can hold several codes, or words that only look like one
+const MOST_CODES: usize = 8;
+
+// a code's settings and 3-byte check come after its task letter, never fewer than this
+const LEAST_CODE_TAIL: usize = 5;
+
+fn code_shaped(word: &str, least_tail: usize) -> bool {
+    word.chars().count() <= MAX_CODE_CHARS
+        && word.strip_prefix("Tuck").is_some_and(|rest| {
+            let bytes = rest.as_bytes();
+            (0..bytes.len().saturating_sub(1)).any(|at| {
+                b"CUM".contains(&bytes[at])
+                    && bytes[at + 1].is_ascii_digit()
+                    && bytes.len() - at - 2 >= least_tail
+            })
+        })
+}
+
+/// The words in copied text that could be settings codes, one per line, or nothing: a code is
+/// one word of letters and digits that starts with `Tuck` and has a task letter (C, U or M) and
+/// a digit after it. The sidecar checks them; this only keeps the rest of the clipboard here.
+/// Chat apps sometimes slip an invisible character into a code or wrap it over two lines, so
+/// those characters are dropped and a `Tuck` word is also passed joined to the word after it
+/// when the two make a whole code.
+fn settings_code(text: &str) -> Option<String> {
+    let visible: String = text
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{00ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}'
+            )
+        })
+        .collect();
+    let pieces: Vec<&str> = visible
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|piece| !piece.is_empty())
+        .collect();
+    let mut words = Vec::new();
+    for (at, piece) in pieces.iter().enumerate() {
+        if !piece.starts_with("Tuck") {
+            continue;
+        }
+        if code_shaped(piece, 0) {
+            words.push((*piece).to_string());
+        }
+        if let Some(next) = pieces.get(at + 1).filter(|next| !next.starts_with("Tuck")) {
+            let joined = format!("{piece}{next}");
+            if code_shaped(&joined, LEAST_CODE_TAIL) {
+                words.push(joined);
+            }
+        }
+    }
+    words.truncate(MOST_CODES);
+    (!words.is_empty()).then(|| words.join("\n"))
+}
+
+#[tauri::command]
+pub async fn read_clipboard_code(app: tauri::AppHandle) -> Option<String> {
+    // an empty or non-text clipboard reads as an error, which only means no code
+    app.clipboard()
+        .read_text()
+        .ok()
+        .and_then(|text| settings_code(&text))
+}
+
 #[cfg(windows)]
 async fn copied_paths(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, PublicBackendError> {
     use crate::platform::file_clipboard::{paths_from_text, read_copied_files};
@@ -730,6 +798,42 @@ pub async fn close_window(window: tauri::Window) -> Result<(), PublicBackendErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_code_leaves_the_clipboard() {
+        // a code is passed with the word after it too, in case a wrap split it; the sidecar's
+        // check turns the pair down
+        assert_eq!(
+            settings_code("try mine: **TuckCS2MontageM12vsC5** thanks\nor TuckŁukaszM1abc")
+                .as_deref(),
+            Some("TuckCS2MontageM12vsC5\nTuckCS2MontageM12vsC5thanks\nTuckŁukaszM1abc")
+        );
+        assert_eq!(settings_code("Tuck is great, my PIN is 1234"), None);
+        assert_eq!(settings_code("Tuckerman M1 TuckM"), None);
+        let long = format!("TuckM1{}", "a".repeat(MAX_CODE_CHARS));
+        assert_eq!(settings_code(&long), None);
+        let many = "TuckM1a ".repeat(MOST_CODES * 2);
+        assert_eq!(settings_code(&many).unwrap().lines().count(), MOST_CODES);
+    }
+
+    #[test]
+    fn a_wrapped_code_or_one_with_an_invisible_character_still_leaves_whole() {
+        let code = "TuckValorantClipsC1Kog9gtMGqBncEFRE754diHd";
+        for text in [
+            format!("{}\u{200b}{}", &code[..12], &code[12..]),
+            format!("{}\n{}", &code[..9], &code[9..]),
+            format!("{} {}", &code[..24], &code[24..]),
+        ] {
+            let found = settings_code(&text).unwrap_or_default();
+            assert!(
+                found.lines().any(|line| line == code),
+                "{text:?} gave {found:?}"
+            );
+        }
+        // joining never turns ordinary words into something that leaves
+        assert_eq!(settings_code("Tuckerman M1 is here"), None);
+        assert_eq!(settings_code("Tuck is great"), None);
+    }
 
     #[test]
     fn frame_save_dialog_starts_in_the_source_directory() {

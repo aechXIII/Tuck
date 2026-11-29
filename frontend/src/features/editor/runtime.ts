@@ -26,6 +26,7 @@ import { createLibrary, type LibraryApi } from "../library/library.ts";
 import { installAddMenu } from "../library/add-menu.ts";
 import { addFolderVideos, FOLDER_READ_ERROR, importPaths, type ImportDeps } from "../library/folder-import.ts";
 import { isSettingsDrop } from "./drop-routing.ts";
+import { settingsCodeText } from "../profiles/settings-code-input.ts";
 import { installRowMenu } from "../library/row-menu.ts";
 import { installHoverPreview } from "../library/hover-preview.ts";
 import { fileBusyReason, installFileActions, renameBusyReason, type FileActionsApi, type TrashPlatform } from "../library/file-actions.ts";
@@ -755,6 +756,13 @@ export function installEditorRuntime(
     session,
     byId,
     getBackendClient,
+    showProfileImport: async () => {
+      if (encoding.workflow() === 2) return;
+      panels?.setInspectorTab("export");
+      const right = byId("right");
+      if (right?.inert) panels?.toggleWorkspacePanel("inspector");
+      await Promise.all(right?.getAnimations().map(animation => animation.finished.catch(() => undefined)) ?? []);
+    },
     syncFrameExport: () => {
       frameExport?.sync();
       refreshMix(false);
@@ -1102,14 +1110,20 @@ export function installEditorRuntime(
     addFolderVideos(listed.value, importDeps);
   }
 
-  // a clipboard without files adds nothing and says nothing, like pasting into an empty field
+  // a clipboard without files adds nothing and says nothing, like pasting into an empty field;
+  // a settings code in copied text is taken as settings
   async function pasteFiles(): Promise<void> {
     const result = await getBackendClient().readClipboardFiles();
     if (!result.ok) {
       toast(withReason("Couldn’t paste videos.", result.error.message), "err");
       return;
     }
-    importFiles(result.value.files);
+    if (result.value.files.length) {
+      importFiles(result.value.files);
+      return;
+    }
+    const code = await getBackendClient().readClipboardCode();
+    if (code.ok && code.value.code !== null) await encoding.offerSettingsCode(code.value.code);
   }
 
   function installEditorShortcuts(): void {
@@ -1283,6 +1297,10 @@ export function installEditorRuntime(
     let dragDepth = 0;
     const isFileDrag = (event: DragEvent): boolean =>
       Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const isTextDrag = (event: DragEvent): boolean =>
+      Array.from(event.dataTransfer?.types ?? []).includes("text/plain") && !isFileDrag(event);
+    const isTextField = (event: DragEvent): boolean =>
+      event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]:not([contenteditable='false'])") !== null;
     const overlay = byId("drag-overlay");
     const overlayTitle = overlay?.querySelector("h2");
     const dropZone = byId("drop-z");
@@ -1304,6 +1322,10 @@ export function installEditorRuntime(
       showOverlay();
     });
     windowRef.document.body.addEventListener("dragover", (event) => {
+      if (isTextDrag(event) && !isTextField(event)) {
+        event.preventDefault();
+        return;
+      }
       if (!isFileDrag(event)) return;
       event.preventDefault();
       showOverlay();
@@ -1319,6 +1341,11 @@ export function installEditorRuntime(
       overlay?.classList.remove("show");
       dropZone?.classList.remove("over");
       if (isFileDrag(event)) event.preventDefault();
+      else if (isTextDrag(event) && !isTextField(event)) {
+        event.preventDefault();
+        const code = settingsCodeText(event.dataTransfer?.getData("text/plain") ?? "");
+        if (code) void encoding.offerSettingsCode(code);
+      }
     });
     dropZone?.addEventListener("dragover", (event) => {
       if (!isFileDrag(event)) return;

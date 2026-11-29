@@ -489,6 +489,14 @@ def _import_settings_code(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.import_settings_code(_string(params, "text"))
 
 
+def _add_settings_code(api: BridgeAPI, params: dict[str, object]) -> object:
+    if set(params) != {"text", "base_profile_id"} or not all(
+        isinstance(params[key], str) for key in ("text", "base_profile_id")
+    ):
+        raise _ParameterError
+    return api.add_settings_code(str(params["text"]), str(params["base_profile_id"]))
+
+
 def _find_motionade_settings(api: BridgeAPI, params: dict[str, object]) -> object:
     _empty(params)
     return api.find_motionade_settings()
@@ -727,6 +735,7 @@ _HANDLERS: dict[str, Handler] = {
     "find_motionade_settings": _find_motionade_settings,
     "settings_code": _settings_code,
     "import_settings_code": _import_settings_code,
+    "add_settings_code": _add_settings_code,
     "profile_settings_code": _profile_settings_code,
     "add_motionade_profiles": _add_motionade_profiles,
     "export_profile_to_file": _export_profile_to_file,

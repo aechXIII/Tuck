@@ -216,6 +216,10 @@ pub enum BackendCommand {
     ImportSettingsCode {
         text: String,
     },
+    AddSettingsCode {
+        text: String,
+        base_profile_id: String,
+    },
     ProfileSettingsCode {
         profile_id: String,
     },
@@ -442,6 +446,13 @@ impl BackendCommand {
                 json!({ "task": task, "settings": settings, "name": name }),
             ),
             Self::ImportSettingsCode { text } => ("import_settings_code", json!({ "text": text })),
+            Self::AddSettingsCode {
+                text,
+                base_profile_id,
+            } => (
+                "add_settings_code",
+                json!({ "text": text, "base_profile_id": base_profile_id }),
+            ),
             Self::ProfileSettingsCode { profile_id } => {
                 ("profile_settings_code", json!({ "profile_id": profile_id }))
             }
@@ -564,6 +575,17 @@ mod tests {
         let envelope = read.to_sidecar_request("code-2").unwrap();
         assert_eq!(envelope["method"], "import_settings_code");
         assert_eq!(envelope["params"], json!({ "text": "TuckCS2MontageM1abc" }));
+        let add: BackendCommand = serde_json::from_value(json!({
+            "command": "add_settings_code",
+            "payload": { "text": "TuckCS2MontageM1abc", "base_profile_id": "motionade-quality-18" },
+        }))
+        .expect("adding a code as a profile is allowlisted");
+        let envelope = add.to_sidecar_request("code-4").unwrap();
+        assert_eq!(envelope["method"], "add_settings_code");
+        assert_eq!(
+            envelope["params"],
+            json!({ "text": "TuckCS2MontageM1abc", "base_profile_id": "motionade-quality-18" })
+        );
         let saved: BackendCommand = serde_json::from_value(json!({
             "command": "profile_settings_code",
             "payload": { "profile_id": "discord-20" },

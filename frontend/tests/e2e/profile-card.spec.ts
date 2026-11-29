@@ -206,6 +206,7 @@ test("an empty Upscale profile list keeps create and import actions without targ
   await expect(page.locator("#sz-grp")).toBeHidden();
   await page.locator("#prof-pick").click();
   await expect(page.locator("#prof-empty")).toBeVisible();
+  await expect(page.locator("#prof-code-input")).toBeVisible();
   await page.getByRole("button", { name: "Manage profiles", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
 });
@@ -480,6 +481,7 @@ test("an empty search says what found nothing and Escape puts the card back", as
   await search.fill("tiktok");
   await expect(page.locator("#prof-empty")).toHaveText("No profile matches “tiktok”.");
   await expect(page.locator("#prof-options").getByRole("listitem")).toHaveCount(0);
+  await expect(page.locator("#prof-code-input")).toBeVisible();
   await expect(page.getByRole("button", { name: "Manage profiles", exact: true })).toBeVisible();
   await search.press("Escape");
   await expect(page.locator("#prof-menu")).toBeHidden();

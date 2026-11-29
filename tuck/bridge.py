@@ -1707,6 +1707,9 @@ class BridgeAPI:
     def add_motionade_profiles(self, items: object, base_profile_id: str) -> BridgeResult:
         return self._profile_service.add_motionade(items, base_profile_id)
 
+    def add_settings_code(self, text: str, base_profile_id: str) -> BridgeResult:
+        return self._profile_service.add_from_code(text, base_profile_id)
+
     def export_profile_to_file(self, file_path: str, profile_id: str) -> BridgeResult:
         return self._profile_service.export_to_file(file_path, profile_id)
 

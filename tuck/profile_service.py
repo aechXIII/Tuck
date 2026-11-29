@@ -24,6 +24,7 @@ from .models import (
 from .motionade.finder import MOST_FOUND
 from .motionade.imports import read_settings_file
 from .settings import ProfilesUnreadableError, SettingsManager
+from .settings_code import read_code
 
 # longer than any name a shortcut or file gives, short enough for the profile menu's rows
 MOST_NAME = 200
@@ -142,6 +143,69 @@ class ProfileService:
         if refused := self._store(profiles + added):
             return refused
         return {"ok": True, "profile_ids": [profile.profile_id for profile in added]}
+
+    def add_from_code(self, text: str, base_profile_id: str) -> BridgeResult:
+        """A pasted settings code as a profile of its own.
+
+        A code whose settings equal a profile here selects that profile instead of adding a copy,
+        and a name that's taken gets the next free number ("CS2 Montage 2"). A Motionade code
+        carries only Motionade's stages, so it keeps the export settings of the Motionade profile
+        in use, as found smoothie and blur settings do.
+        """
+        try:
+            shared = read_code(text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        profiles = self._settings.get_profiles()
+        if shared.task == "motionade":
+            base = find_profile_by_id(profiles, base_profile_id) if base_profile_id else None
+            if base is None or not base.is_motionade:
+                base = default_motionade_profiles()[0]
+            data = {**base.to_dict(), "motionade": shared.settings}
+        else:
+            data = dict(shared.settings)
+        name = shared.name or "Shared settings"
+        data.update(profile_id="shared", name=name, schema_version=PROFILE_SCHEMA_VERSION)
+        try:
+            candidate = Profile.from_dict(data)
+        except (ValueError, TypeError) as exc:
+            logger.info("Settings code refused as a profile: %s", exc)
+            return {"ok": False, "error": "These settings can't be added as a profile."}
+
+        def settings_of(profile: Profile) -> dict[str, object]:
+            found = profile.to_dict()
+            for key in ("profile_id", "name", "schema_version"):
+                found.pop(key, None)
+            return found
+
+        wanted = settings_of(candidate)
+        same = next((p for p in profiles if settings_of(p) == wanted), None)
+        if same is not None:
+            return {
+                "ok": True,
+                "profile_id": same.profile_id,
+                "name": same.name,
+                "added": False,
+                "task": shared.task,
+                "changes": list(shared.changes),
+            }
+        taken = {p.name.casefold() for p in profiles}
+        unique, number = name, 2
+        while unique.casefold() in taken:
+            unique = f"{name} {number}"
+            number += 1
+        data.update(profile_id=uuid.uuid4().hex[:12], name=unique)
+        added = Profile.from_dict(data)
+        if refused := self._store([*profiles, added]):
+            return refused
+        return {
+            "ok": True,
+            "profile_id": added.profile_id,
+            "name": unique,
+            "added": True,
+            "task": shared.task,
+            "changes": list(shared.changes),
+        }
 
     def duplicate(self, profile_id: str) -> BridgeResult:
         profiles = self._settings.get_profiles()
