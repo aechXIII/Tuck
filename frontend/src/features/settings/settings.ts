@@ -53,6 +53,7 @@ import {
   type PlatformCapabilities,
 } from "../../platform/capabilities.ts";
 import { confirmToast, discardChangesIntent, toast } from "../editor/toast.ts";
+import { withReason } from "../editor/format.ts";
 import { lutSettings } from "../export/lut-controls.ts";
 import { checkedAtText } from "../editor/time-format.ts";
 import { sizePresets as targetSizePresets } from "../panels/inspector-ui.ts";
@@ -1635,10 +1636,22 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
               { title: "LUT file isn’t included", confirmLabel: "Export profile", cancelLabel: "Cancel" },
             );
           } else void exportProfile(profileId);
-        } else if (action === "duplicate") void duplicateProfile(profileId);
+        } else if (action === "copy-code") void copyProfileCode(profileId);
+        else if (action === "duplicate") void duplicateProfile(profileId);
         else if (action === "delete") deleteProfile(profileId, name);
       });
     }
+  }
+
+  // shares a saved profile without switching to it, like Copy in the profile menu
+  async function copyProfileCode(profileId: string): Promise<void> {
+    const made = await client().profileSettingsCode(profileId);
+    const copied = made.ok ? await client().copyText(made.value.code) : made;
+    if (!copied.ok) {
+      toast(withReason("Couldn’t copy the settings code.", copied.error), "err");
+      return;
+    }
+    toast("Settings code copied.", "ok");
   }
 
   // the Inspector shows the profile once Settings closes, so focus lands on its card there

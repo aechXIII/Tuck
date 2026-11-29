@@ -106,6 +106,7 @@ export function renderProfileList(
       hidden
         ? actionButton(documentRef, "Show in picker", "show", profile)
         : actionButton(documentRef, "Hide from picker", "hide", profile),
+      actionButton(documentRef, "Copy settings code", "copy-code", profile),
       actionButton(documentRef, "Export…", "export", profile),
       actionButton(documentRef, "Delete", "delete", profile, "danger"),
     ];

@@ -362,6 +362,19 @@ test("a build without Motionade has no Motionade filter", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Motionade", exact: true })).toHaveCount(0);
 });
 
+test("a profile's menu copies its settings code without switching to it", async ({ page }) => {
+  await start(page, {}, { profileSettingsCode: { ok: true, code: "TuckSharingC1abc" } });
+  await openSettings(page, "profiles");
+  await page.getByLabel("More actions for Sharing", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy settings code" }).click();
+  await expect(page.locator(".toast").filter({ hasText: "Settings code copied." })).toBeVisible();
+  const calls = (method: string) => page.evaluate((name) =>
+    (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).map((call) => call.args), method);
+  expect(await calls("profileSettingsCode")).toEqual([["sharing"]]);
+  expect(await calls("copyText")).toEqual([["TuckSharingC1abc"]]);
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
+});
+
 test("Esc closes an open profile menu before it closes Settings", async ({ page }) => {
   await start(page);
   await openSettings(page, "profiles");

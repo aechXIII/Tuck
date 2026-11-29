@@ -125,8 +125,8 @@ test("profile rows open the editor and offer Set as default only for other profi
   const rows = list.children;
   assert.equal(rows.length, 2);
   const actions = (row: FakeElement) => descendants(row).map((element) => element.dataset.profileAction).filter(Boolean);
-  assert.deepEqual(actions(rows[0]!), ["edit", "use", "edit", "duplicate", "pin", "show", "export", "delete"]);
-  assert.deepEqual(actions(rows[1]!), ["edit", "use", "edit", "duplicate", "default", "unpin", "hide", "export", "delete"]);
+  assert.deepEqual(actions(rows[0]!), ["edit", "use", "edit", "duplicate", "pin", "show", "copy-code", "export", "delete"]);
+  assert.deepEqual(actions(rows[1]!), ["edit", "use", "edit", "duplicate", "default", "unpin", "hide", "copy-code", "export", "delete"]);
   const tags = (row: FakeElement) => descendants(row).map((element) => element.textContent);
   assert.ok(tags(rows[0]!).includes("Default") && tags(rows[0]!).includes("Hidden"));
   assert.ok(!tags(rows[1]!).includes("Default") && tags(rows[1]!).includes("Pinned"));
