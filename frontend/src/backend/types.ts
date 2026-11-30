@@ -420,7 +420,7 @@ export interface NativeBackendClient {
   listFolderVideos(paths: readonly string[]): Promise<BackendResult<FolderVideos>>;
   pickFfmpegFile(): Promise<BackendResult<PathSelection>>;
   pickFfprobeFile(): Promise<BackendResult<PathSelection>>;
-  pickImportFile(kind?: "profiles" | "motionade"): Promise<BackendResult<PathSelection>>;
+  pickImportFile(kind?: "profiles" | "motionade" | "profile-settings"): Promise<BackendResult<PathSelection>>;
   pickSaveFile(defaultName?: string, format?: "json" | "png"): Promise<BackendResult<PathSelection>>;
   setInterfaceSize(size: InterfaceSize): Promise<BackendResult<EmptyPayload>>;
   hardwarePlayback(): Promise<BackendResult<HardwarePlayback>>;

@@ -145,12 +145,18 @@ pub async fn pick_import_file(
 pub enum ImportFileKind {
     Profiles,
     Motionade,
+    #[serde(rename = "profile-settings")]
+    ProfileSettings,
 }
 
 // Motionade imports smoothie's recipes and blur's config, whose name ends in .cfg
 fn import_file_filter(kind: Option<ImportFileKind>) -> (&'static str, &'static [&'static str]) {
     match kind.unwrap_or(ImportFileKind::Profiles) {
         ImportFileKind::Profiles => ("JSON profiles", &["json"]),
+        ImportFileKind::ProfileSettings => (
+            "Profiles and Motionade settings",
+            &["json", "ini", "cfg", "mp4"],
+        ),
         // a Tuck export carries its Motionade settings in its comment
         ImportFileKind::Motionade => ("smoothie, blur and Tuck settings", &["ini", "cfg", "mp4"]),
     }
@@ -910,6 +916,19 @@ mod tests {
             )
         );
         assert!(serde_json::from_value::<ImportFileKind>(serde_json::json!("exe")).is_err());
+    }
+
+    #[test]
+    fn profile_settings_dialog_accepts_exported_profiles_recipes_and_video_settings() {
+        let kind = serde_json::from_value::<ImportFileKind>(serde_json::json!("profile-settings"))
+            .unwrap();
+        assert_eq!(
+            import_file_filter(Some(kind)),
+            (
+                "Profiles and Motionade settings",
+                &["json", "ini", "cfg", "mp4"][..]
+            )
+        );
     }
 
     struct ExportFile(PathBuf);

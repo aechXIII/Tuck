@@ -802,7 +802,7 @@ test("Motionade exports save their settings unless turned off, and only a build 
   await page.locator(".set-result", { hasText: "Save Motionade settings in exports" }).click();
   const option = page.getByRole("switch", { name: "Save Motionade settings in exports" });
   await expect(option).toBeChecked();
-  await expect(page.getByText("Import settings… reads them back from the video.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Import file… reads them back from the video.", { exact: true })).toBeVisible();
   await page.getByText("Save Motionade settings in exports", { exact: true }).click();
   await expect(option).not.toBeChecked();
   await savedWith(page, "motionade_settings_in_exports", false);

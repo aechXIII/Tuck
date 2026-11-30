@@ -39,6 +39,7 @@ import {
   type ProfileTask,
 } from "../profiles/profile-menu.ts";
 import type { EditorClip } from "../editor/types.ts";
+import { isProfilePath } from "../editor/drop-routing.ts";
 import { isQueueActive, queuedVideoLabel } from "../queue/queue-view.ts";
 import { swapLabel } from "../../ui/motion.ts";
 import type { EditorSession } from "../editor/session.ts";
@@ -2208,7 +2209,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   async function importSettings(): Promise<void> {
     closeProfileMenu(true);
-    const picked = await client().pickImportFile("motionade");
+    const picked = await client().pickImportFile(canImportSettings() ? "profile-settings" : "profiles");
     if (!picked.ok) {
       showImportError(picked.error.message);
       return;
@@ -2229,6 +2230,14 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
 
   // a recipe dropped on any task opens Motionade, so the card shows what came of it
   async function importSettingsFile(path: string): Promise<void> {
+    if (isProfilePath(path)) {
+      await importProfileFiles([path]);
+      return;
+    }
+    if (!canImportSettings()) {
+      showImportError("Motionade is unavailable or hidden in Settings.");
+      return;
+    }
     const result = await client().importMotionadeSettings(path);
     if (!result.ok) {
       showImportError(result.error.message);
@@ -2766,7 +2775,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
   function paintMenuFoot(): void {
     const found = profileView === "found";
     profileCodeForm.hidden = found;
-    el("prof-discovery-actions").hidden = found || wf !== 3;
+    el("prof-discovery-actions").hidden = found;
     el("prof-find").hidden = found || wf !== 3;
     for (const command of profileMenu.querySelectorAll<HTMLButtonElement>(".profile-menu-foot > button")) {
       const forFound = command.hasAttribute("data-found-view");

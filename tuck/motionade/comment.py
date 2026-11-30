@@ -1,4 +1,4 @@
-"""Motionade's settings in an export's comment, so Import settings… can read a Tuck export back."""
+"""Motionade's settings in an export's comment, so Import file… can read a Tuck export back."""
 
 from __future__ import annotations
 

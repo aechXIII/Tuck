@@ -710,7 +710,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
         setting: "motionade-settings",
         id: "set-motionade-settings",
         label: "Save Motionade settings in exports",
-        description: "Import settings… reads them back from the video.",
+        description: "Import file… reads them back from the video.",
         checked: s.motionade_settings_in_exports !== false,
         attributes: { "data-settings-change": "save" },
       }) : null,

@@ -41,6 +41,128 @@ async function open(page: Page, configure?: (fixture: FakeBackendFixture) => voi
 const calls = (page: Page, method: string) =>
   page.evaluate((name) => (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === name).map((call) => call.args), method);
 
+const withMotionade = (available: boolean) => (fixture: FakeBackendFixture) => {
+  fixture.responses.getSettings = { ...(fixture.responses.getSettings as object), motionade_available: available };
+};
+
+for (const task of ["c", "u", "m"] as const) {
+  test(`Import file is offered on ${task} and opens an exported profile in its task`, async ({ page }) => {
+    await open(page, (fixture) => {
+      withMotionade(true)(fixture);
+      fixture.responses.pickImportFile = { ok: true, path: "C:\\Downloads\\4K Upscale.JSON" };
+      fixture.responses.importProfilesFromFile = { ok: true, count: 0, profile_ids: ["4k"] };
+    });
+    await page.locator(`#wf-${task}`).click();
+    await page.locator("#prof-pick").click();
+    await expect(page.locator("#prof-find")).toBeVisible({ visible: task === "m" });
+    await page.getByRole("button", { name: "Import file…", exact: true }).click();
+    await expect(page.locator("#wf-u")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+    await expect(page.locator(".toast")).toContainText("4K Upscale is already in your profiles.");
+    expect(await calls(page, "pickImportFile")).toEqual([["profile-settings"]]);
+    expect(await calls(page, "importProfilesFromFile")).toEqual([["C:\\Downloads\\4K Upscale.JSON"]]);
+    expect(await calls(page, "importMotionadeSettings")).toEqual([]);
+  });
+}
+
+test("Import file still takes exported profiles when Motionade is unavailable", async ({ page }) => {
+  await open(page, (fixture) => {
+    withMotionade(false)(fixture);
+    fixture.responses.pickImportFile = { ok: true, path: "C:\\Downloads\\4K.json" };
+    fixture.responses.importProfilesFromFile = { ok: true, count: 0, profile_ids: ["4k"] };
+  });
+  await page.locator("#prof-pick").click();
+  await expect(page.locator("#prof-find")).toBeHidden();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-name")).toHaveText("4K Upscale");
+  expect(await calls(page, "pickImportFile")).toEqual([["profiles"]]);
+});
+
+for (const [task, path, source] of [
+  ["c", "C:\\recipes\\Montage.ini", "smoothie"],
+  ["u", "C:\\Exports\\Montage.mp4", "tuck"],
+] as const) {
+  test(`Import file opens Motionade settings from ${source} while on ${task}`, async ({ page }) => {
+    await open(page, (fixture) => {
+      withMotionade(true)(fixture);
+      fixture.responses.pickImportFile = { ok: true, path };
+      fixture.responses.importMotionadeSettings = {
+        ok: true,
+        source,
+        file: "Montage",
+        settings: { blend: { enabled: true, amount: 0.75, weighting: "equal", gamma: 1, custom_weights: [] } },
+        changes: [],
+      };
+    });
+    await page.locator(`#wf-${task}`).click();
+    await page.locator("#prof-pick").click();
+    await page.locator("#prof-import").click();
+    await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#prof-name")).toHaveText("Montage");
+    await expect(page.locator("#prof-sub")).toHaveText(source === "tuck" ? "From a Tuck export" : "From smoothie");
+    expect(await calls(page, "importMotionadeSettings")).toEqual([[path]]);
+    expect(await calls(page, "importProfilesFromFile")).toEqual([]);
+  });
+}
+
+test("a recipe chosen through All files doesn't turn on a missing Motionade", async ({ page }) => {
+  await open(page, (fixture) => {
+    withMotionade(false)(fixture);
+    fixture.responses.pickImportFile = { ok: true, path: "C:\\recipes\\Montage.ini" };
+  });
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-import-note")).toContainText("Motionade is unavailable");
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+  expect(await calls(page, "importMotionadeSettings")).toEqual([]);
+});
+
+test("Import file reads a Motionade export from Upscale without adding it as a video", async ({ page }) => {
+  await open(page, (fixture) => {
+    withMotionade(true)(fixture);
+    fixture.responses.pickImportFile = { ok: true, path: "C:\\Downloads\\Replay_motionade.mp4" };
+    fixture.responses.importMotionadeSettings = { ok: true, source: "tuck", file: "Replay_motionade.mp4", settings: {}, changes: [] };
+  });
+  await page.locator("#wf-u").click();
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Replay_motionade.mp4");
+  await expect(page.locator("#prof-sub")).toHaveText("From a Tuck export");
+  await expect(page.locator("#clips .clip")).toHaveCount(1);
+  expect(await calls(page, "importProfilesFromFile")).toEqual([]);
+});
+
+test("a file that isn't settings keeps the task and profile", async ({ page }) => {
+  await open(page, (fixture) => {
+    withMotionade(true)(fixture);
+    fixture.responses.pickImportFile = { ok: true, path: "C:\\Downloads\\notes.ini" };
+    fixture.responses.importMotionadeSettings = { ok: false, error: "notes.ini isn't a smoothie recipe or a blur config." };
+  });
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-import-note")).toContainText("isn't a smoothie recipe");
+  await expect(page.locator("#wf-c")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+});
+
+test("canceling Import file keeps the profile and settings", async ({ page }) => {
+  await open(page, (fixture) => {
+    fixture.responses.pickImportFile = { ok: true, path: "" };
+  });
+  await page.locator("#sz-badge").fill("25");
+  await page.locator("#sz-badge").press("Enter");
+  await page.locator("#prof-pick").click();
+  await page.locator("#prof-import").click();
+  await expect(page.locator("#prof-menu")).toBeHidden();
+  await expect(page.locator("#prof-pick")).toBeFocused();
+  await expect(page.locator("#prof-name")).toHaveText("Discord");
+  await expect(page.locator("#sz-badge")).toHaveValue("25");
+  expect(await calls(page, "importProfilesFromFile")).toEqual([]);
+  expect(await calls(page, "importMotionadeSettings")).toEqual([]);
+});
+
 test("the profile menu lines up its code field with the names and marks the profile in use", async ({ page }) => {
   await open(page);
   await page.locator("#prof-pick").click();
@@ -63,6 +185,10 @@ test("the profile menu lines up its code field with the names and marks the prof
     };
   });
   expect(Math.abs(alignment.text - alignment.name)).toBeLessThan(1);
+  // Import file sits at the start of its line, under the field
+  const importLeft = await page.locator("#prof-import").evaluate((button) => button.getBoundingClientRect().left);
+  const fieldLeft = await page.locator("#prof-code-input").evaluate((field) => field.getBoundingClientRect().left);
+  expect(Math.abs(importLeft - fieldLeft)).toBeLessThan(1);
 });
 
 test("Use adds a code as a profile, puts it on the card, and Undo takes it back", async ({ page }) => {

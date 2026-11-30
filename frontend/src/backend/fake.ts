@@ -807,7 +807,7 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
-  pickImportFile(kind?: "profiles" | "motionade") {
+  pickImportFile(kind?: "profiles" | "motionade" | "profile-settings") {
     return this.#record(
       "pickImportFile",
       kind ? [kind] : [],

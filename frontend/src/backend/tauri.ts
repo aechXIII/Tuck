@@ -1300,7 +1300,7 @@ class TauriTransport implements TauriBackendClient {
     }
   }
 
-  async pickImportFile(kind?: "profiles" | "motionade"): Promise<BackendResult<PathSelection>> {
+  async pickImportFile(kind?: "profiles" | "motionade" | "profile-settings"): Promise<BackendResult<PathSelection>> {
     try {
       const path = (await this.#invoke("pick_import_file", kind ? { kind } : {})) as string | null;
       return { ok: true, value: { path: path ?? "" } };

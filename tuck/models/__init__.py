@@ -1723,7 +1723,7 @@ class AppSettings:
     output_location: str = OUTPUT_LOCATION_SOURCE
     output_subfolder: str = DEFAULT_OUTPUT_SUBFOLDER
     keep_file_dates: bool = False
-    # a Motionade export carries its settings in its comment, so Import settings… reads them back
+    # a Motionade export carries its settings in its comment, so Import file… reads them back
     motionade_settings_in_exports: bool = True
     notify_when_done: bool = True
     # a finished export started on its own (not Compress all) goes on the clipboard, off by default

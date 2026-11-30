@@ -572,9 +572,10 @@ test("Import settings reads a smoothie recipe, names it on the card and counts w
     changes: ["Color grading isn't in Tuck yet, so it's off."],
   });
 
-  // Compress has nothing to import
+  // every task can import a file, and only Motionade finds settings on this computer
   await page.locator("#prof-pick").click();
-  await expect(page.locator("#prof-import")).toBeHidden();
+  await expect(page.locator("#prof-import")).toBeVisible();
+  await expect(page.locator("#prof-find")).toBeHidden();
   await page.keyboard.press("Escape");
 
   await chooseMotionade(page);
@@ -589,7 +590,7 @@ test("Import settings reads a smoothie recipe, names it on the card and counts w
   const actions = page.locator("#prof-changed");
   await expect(actions.getByRole("button", { name: "Discard" })).toBeHidden();
   await expect(page.locator("#prof-import-note")).toBeHidden();
-  expect((await callsOf(page, "pickImportFile")).at(-1)).toEqual(["motionade"]);
+  expect((await callsOf(page, "pickImportFile")).at(-1)).toEqual(["profile-settings"]);
   expect((await callsOf(page, "importMotionadeSettings")).at(-1)).toEqual(["C:\\recipes\\cs_premiere.ini"]);
   await expect.poll(async () => ((await plans(page)).at(-1)?.["motionade"] as { blend?: { custom_weights: number[] } } | undefined)?.blend?.custom_weights)
     .toEqual([0.025, 0.05, 0.05, 0.025]);
