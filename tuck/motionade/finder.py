@@ -12,6 +12,7 @@ import re
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
 from .imports import read_settings_file
@@ -153,14 +154,18 @@ def _shortcut_files(folders: Iterable[ShortcutFolder]) -> Iterable[tuple[str, Pa
             continue
         found = place.folder.rglob("*.lnk") if place.recursive else place.folder.glob("*.lnk")
         try:
-            for path in found:
-                count += 1
-                if count > MOST_SHORTCUTS:
-                    return
-                if _mentions_smoothie(path):
-                    yield place.where, path
+            # by name, as Explorer lists them: Linux file systems hand them over in no set order
+            paths = sorted(
+                islice(found, MOST_SHORTCUTS + 1 - count), key=lambda path: str(path).casefold()
+            )
         except OSError:
             continue
+        for path in paths:
+            count += 1
+            if count > MOST_SHORTCUTS:
+                return
+            if _mentions_smoothie(path):
+                yield place.where, path
 
 
 def _mentions_smoothie(path: Path) -> bool:
