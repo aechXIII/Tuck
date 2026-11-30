@@ -1632,10 +1632,10 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
             const selection = lut.name ? `“${lut.name}”` : "a color LUT";
             confirmToast(
               `This profile references ${selection}. To use it on another computer, import that LUT separately and select it in the profile.`,
-              () => void exportProfile(profileId),
+              () => void exportProfile(profileId, name),
               { title: "LUT file isn’t included", confirmLabel: "Export profile", cancelLabel: "Cancel" },
             );
-          } else void exportProfile(profileId);
+          } else void exportProfile(profileId, name);
         } else if (action === "copy-code") void copyProfileCode(profileId);
         else if (action === "duplicate") void duplicateProfile(profileId);
         else if (action === "delete") deleteProfile(profileId, name);
@@ -1775,8 +1775,15 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
     }
   }
 
-  async function exportProfile(pid: string): Promise<void> {
-    const picked = await legacyBackendResult(client().pickSaveFile(`${pid}.json`));
+  // the file is named after the profile, since it's passed around and dropped on another Tuck;
+  // characters Windows doesn't allow in a name are left out
+  function profileFileName(name: string, pid: string): string {
+    const safe = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().replace(/[. ]+$/, "");
+    return `${safe || pid}.json`;
+  }
+
+  async function exportProfile(pid: string, name: string): Promise<void> {
+    const picked = await legacyBackendResult(client().pickSaveFile(profileFileName(name, pid)));
     if (!picked.ok || typeof picked.path !== "string") return;
     const result = await legacyBackendResult(client().exportProfileToFile(picked.path, pid));
     if (result.ok) toast("Profile exported.", "ok");

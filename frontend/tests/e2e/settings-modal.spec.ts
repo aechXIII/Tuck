@@ -375,6 +375,16 @@ test("a profile's menu copies its settings code without switching to it", async 
   await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
 });
 
+test("an exported profile file is named after the profile", async ({ page }) => {
+  await start(page, {}, { pickSaveFile: { path: "" } });
+  await openSettings(page, "profiles");
+  await page.getByLabel("More actions for Sharing", { exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Export/ }).click();
+  const calls = await page.evaluate(() =>
+    (window.__tuckFakeBackendCalls ?? []).filter((call) => call.method === "pickSaveFile").map((call) => call.args));
+  expect(calls[0]?.[0]).toBe("Sharing.json");
+});
+
 test("Esc closes an open profile menu before it closes Settings", async ({ page }) => {
   await start(page);
   await openSettings(page, "profiles");
