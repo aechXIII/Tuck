@@ -856,3 +856,45 @@ test("a code pasted while editing is added without leaving Edit", async ({ page 
   await expect(page.locator(".toast").filter({ hasText: "Added CS2 Montage." })).toBeVisible();
   await expect(page.locator("#insp-tab-edit")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("an exported profile dropped anywhere is added and goes on the card", async ({ page }) => {
+  const shell = await fakeDragShell(page);
+  await openForImport(page, {}, {
+    ...WITH_PROFILE,
+    importProfilesFromFile: { ok: true, count: 1, profile_ids: ["motionade-quality-18"] },
+  });
+  const file = "C:\\Downloads\\Motionade - Quality 18.json";
+  const position = { x: 400, y: 300 };
+  await shell("tauri://drag-enter", { paths: [file], position });
+  await expect(page.locator("#drag-overlay h2")).toHaveText("Drop to import profiles");
+  await shell("tauri://drag-drop", { paths: [file], position });
+  await expect(page.locator("#wf-m")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#prof-name")).toHaveText("Motionade - Quality 18");
+  await expect(page.locator(".toast").filter({ hasText: "Added Motionade - Quality 18." })).toBeVisible();
+  expect(await callsOf(page, "importProfilesFromFile")).toEqual([[file]]);
+  await expect(page.locator("#clips .clip")).toHaveCount(1);
+});
+
+test("a dropped file that isn't a profile says so under the card", async ({ page }) => {
+  const shell = await fakeDragShell(page);
+  await openForImport(page, {}, {
+    importProfilesFromFile: { ok: false, error: "notes.json isn't a Tuck profile file." },
+  });
+  const file = "C:\\Downloads\\notes.json";
+  const position = { x: 400, y: 300 };
+  await shell("tauri://drag-enter", { paths: [file], position });
+  await shell("tauri://drag-drop", { paths: [file], position });
+  await expect(page.locator("#prof-import-note")).toHaveText("notes.json isn't a Tuck profile file.");
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("dropping a profile that is already present says so", async ({ page }) => {
+  const shell = await fakeDragShell(page);
+  await openForImport(page, {}, {
+    ...WITH_PROFILE,
+    importProfilesFromFile: { ok: true, count: 0, profile_ids: ["motionade-quality-18"] },
+  });
+  await shell("tauri://drag-drop", { paths: ["C:\\Downloads\\Quality 18.json"], position: { x: 400, y: 300 } });
+  await expect(page.locator(".toast")).toContainText("Motionade - Quality 18 is already in your profiles.");
+  await expect(page.locator("#prof-name")).toHaveText("Motionade - Quality 18");
+});

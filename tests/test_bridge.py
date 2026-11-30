@@ -1920,6 +1920,106 @@ class TestBridgeImportExportFromFile:
         resp = api.import_profiles_from_file(str(tmp_path / "nonexistent.json"))
         assert not resp["ok"]
 
+    def test_the_same_file_imported_twice_adds_one_profile(self, tmp_path, monkeypatch):
+        import tuck.settings as settings_mod
+
+        monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+
+        from tuck.models import export_profiles_json
+
+        api = BridgeAPI()
+        api._settings.load()
+        export_path = tmp_path / "CS2 Montage.json"
+        export_profiles_json([Profile(name="CS2 Montage", profile_id="cs2")], export_path)
+
+        first = api.import_profiles_from_file(str(export_path))
+        count = len(api._settings.get_profiles())
+        again = api.import_profiles_from_file(str(export_path))
+        assert first["profile_ids"] == again["profile_ids"] == ["cs2"]
+        assert (first["count"], again["count"]) == (1, 0)
+        assert len(api._settings.get_profiles()) == count
+
+    def test_a_changed_profile_with_a_taken_id_gets_its_own(self, tmp_path, monkeypatch):
+        import tuck.settings as settings_mod
+
+        monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+
+        from tuck.models import export_profiles_json
+
+        api = BridgeAPI()
+        api._settings.load()
+        export_path = tmp_path / "friend.json"
+        export_profiles_json(
+            [Profile(name="Friend's", profile_id=PROFILE_ID_DISCORD_FREE)], export_path
+        )
+
+        resp = api.import_profiles_from_file(str(export_path))
+        [added] = resp["profile_ids"]
+        assert added != PROFILE_ID_DISCORD_FREE
+        names = {p.profile_id: p.name for p in api._settings.get_profiles()}
+        assert names[added] == "Friend's"
+
+        # the file still has its original id when it is dropped again
+        count = len(api._settings.get_profiles())
+        again = api.import_profiles_from_file(str(export_path))
+        assert again == {"ok": True, "count": 0, "profile_ids": [added]}
+        assert len(api._settings.get_profiles()) == count
+
+    def test_a_file_that_isnt_a_profile_is_named_in_the_error(self, tmp_path, monkeypatch):
+        import json
+
+        import tuck.settings as settings_mod
+
+        monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+
+        api = BridgeAPI()
+        api._settings.load()
+        notes = tmp_path / "notes.json"
+        notes.write_text('{"todo": []}', encoding="utf-8")
+        newer = tmp_path / "newer.json"
+        newer.write_text(json.dumps({"version": 999, "profiles": [{}]}), encoding="utf-8")
+
+        assert api.import_profiles_from_file(str(notes)) == {
+            "ok": False,
+            "error": "notes.json isn't a Tuck profile file.",
+        }
+        assert api.import_profiles_from_file(str(newer)) == {
+            "ok": False,
+            "error": "newer.json is from a newer Tuck. Update Tuck to import it.",
+        }
+
+    def test_motionade_profile_file_keeps_stages_and_export_settings(self, tmp_path, monkeypatch):
+        import tuck.settings as settings_mod
+        from tuck.models import default_motionade_profiles
+
+        monkeypatch.setattr(settings_mod, "_config_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(settings_mod, "_cache_dir", lambda: tmp_path)
+
+        api = BridgeAPI()
+        api._settings.load()
+        [profile] = default_motionade_profiles()
+        profile.name = "Shared Motionade"
+        profile.profile_id = "shared-motionade"
+        profile.target_size_bytes = 12 * 1024 * 1024
+        api._settings.set_profiles([profile])
+        path = tmp_path / "Shared Motionade.json"
+        assert api.export_profile_to_file(str(path), profile.profile_id) == {"ok": True}
+
+        api._settings.set_profiles([])
+        assert api.import_profiles_from_file(str(path)) == {
+            "ok": True,
+            "count": 1,
+            "profile_ids": [profile.profile_id],
+        }
+        assert api._settings.get_profiles() == [profile]
+
     def test_export_single_profile_to_file(self, tmp_path, monkeypatch):
         import tuck.settings as settings_mod
 

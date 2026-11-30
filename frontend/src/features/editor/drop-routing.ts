@@ -67,6 +67,16 @@ export function isSettingsDrop(paths: readonly string[]): boolean {
   return paths.length > 0 && paths.every(isSettingsPath);
 }
 
+/** A profile file from Export…, as far as a name can tell; Python reads it and refuses others. */
+export function isProfilePath(path: string): boolean {
+  return extension(path) === ".json";
+}
+
+/** Whether every dragged file is a profile file, so the drop overlay can say it imports them. */
+export function isProfileDrop(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(isProfilePath);
+}
+
 export interface RoutedDropPaths {
   readonly videoPaths: string[];
   readonly audioPaths: string[];

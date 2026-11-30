@@ -1891,6 +1891,10 @@ def export_profiles_json(profiles: list[Profile], path: Path) -> None:
         raise
 
 
+class NewerProfileFileError(ValueError):
+    """a profile file written by a newer Tuck, which this one may read wrong"""
+
+
 def import_profiles_json(path: Path) -> list[Profile]:
     profiles, _ = read_profiles_json(path)
     return profiles
@@ -1908,7 +1912,7 @@ def read_profiles_json(path: Path) -> tuple[list[Profile], dict[str, str]]:
         raise ValueError("Profile file must be a JSON object")
     file_version = data.get("version", 1)
     if file_version > PROFILE_SCHEMA_VERSION:
-        raise ValueError(
+        raise NewerProfileFileError(
             f"Profile schema version {file_version} is newer than "
             f"supported version {PROFILE_SCHEMA_VERSION}"
         )

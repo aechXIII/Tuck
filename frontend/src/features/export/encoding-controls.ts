@@ -183,6 +183,7 @@ export interface EncodingControlsApi {
   importSettingsFile: (path: string) => Promise<void>;
   // a code from the clipboard or a drop, added as a profile
   offerSettingsCode: (code: string) => Promise<void>;
+  importProfileFiles: (paths: readonly string[]) => Promise<void>;
   canImportSettings: () => boolean;
   onSize: (value: string) => void;
   onBadgeSize: (value: string) => void;
@@ -2299,6 +2300,35 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     profileCodeInput.focus({ preventScroll: true });
   }
 
+  // exported profile files dropped on Tuck join the profiles, and the first goes on the card
+  async function importProfileFiles(paths: readonly string[]): Promise<void> {
+    const added: string[] = [];
+    let addedCount = 0;
+    let refused = "";
+    for (const path of paths) {
+      const result = await client().importProfilesFromFile(path);
+      const ids = result.ok && result.value.ok !== false ? result.value.profile_ids : null;
+      if (Array.isArray(ids)) {
+        added.push(...ids.filter((id): id is string => typeof id === "string"));
+        const count = result.ok ? result.value.count : null;
+        addedCount += typeof count === "number" ? count : ids.length;
+      }
+      else if (!refused) refused = result.ok ? String(result.value.error ?? "") : result.error.message;
+    }
+    if (added.length) {
+      await reloadProfiles();
+      const first = profiles().find((profile) => profile.profile_id === added[0]);
+      useProfile(added[0] ?? "");
+      const message = addedCount === 0
+        ? added.length === 1 && first?.name ? `${first.name} is already in your profiles.` : "They're already in your profiles."
+        : addedCount === 1 && added.length === 1 && first?.name
+          ? `Added ${first.name}.`
+          : `Added ${addedCount} ${addedCount === 1 ? "profile" : "profiles"}.`;
+      toast(message, "ok");
+    }
+    if (refused) showImportError(refused);
+  }
+
   function showImportError(message: string): void {
     importError = message;
     renderProfileCard();
@@ -3253,6 +3283,7 @@ export function installEncodingControls(deps: EncodingControlsDeps): EncodingCon
     importSettings,
     importSettingsFile,
     offerSettingsCode,
+    importProfileFiles,
     canImportSettings,
     onSize,
     onBadgeSize,

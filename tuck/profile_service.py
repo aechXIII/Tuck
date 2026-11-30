@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -13,6 +14,7 @@ from .models import (
     PROFILE_ID_DISCORD_FREE,
     PROFILE_SCHEMA_VERSION,
     SCALER_LANCZOS,
+    NewerProfileFileError,
     Profile,
     default_motionade_profiles,
     export_profiles_json,
@@ -53,18 +55,49 @@ class ProfileService:
         ]
 
     def import_from_file(self, file_path: str) -> BridgeResult:
+        """Adds a file's profiles. A profile that's already here unchanged isn't added again, so
+        dropping one file twice gives one profile; `profile_ids` are the file's profiles as they
+        are now listed, in the file's order. Errors name the file for someone who dropped it."""
         path = Path(file_path)
         if not path.is_file():
-            return {"ok": False, "error": f"File not found: {file_path}"}
+            return {"ok": False, "error": f"{path.name} wasn't found."}
         try:
             imported = import_profiles_json(path)
+        except NewerProfileFileError:
+            return {
+                "ok": False,
+                "error": f"{path.name} is from a newer Tuck. Update Tuck to import it.",
+            }
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            logger.info("Profile file %s refused: %s", path.name, exc)
+            return {"ok": False, "error": f"{path.name} isn't a Tuck profile file."}
 
-        merged = merge_imported_profiles(self._settings.get_profiles(), imported)
-        if refused := self._store(merged):
+        existing = self._settings.get_profiles()
+        merged = list(existing)
+        profile_ids: list[str | None] = []
+        added = 0
+        for profile in imported:
+            same = next(
+                (
+                    saved
+                    for saved in merged
+                    if replace(profile, profile_id=saved.profile_id) == saved
+                ),
+                None,
+            )
+            if same is not None:
+                profile_ids.append(same.profile_id)
+                continue
+            merged = merge_imported_profiles(merged, [profile])
+            profile_ids.append(profile.profile_id)
+            added += 1
+        if added and (refused := self._store(merged)):
             return refused
-        return {"ok": True, "count": len(imported)}
+        return {
+            "ok": True,
+            "count": added,
+            "profile_ids": profile_ids,
+        }
 
     def export_to_file(self, file_path: str, profile_id: str) -> BridgeResult:
         profile = find_profile_by_id(self._settings.get_profiles(), profile_id)

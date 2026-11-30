@@ -25,7 +25,7 @@ import * as ClipDetails from "../library/clip-details.ts";
 import { createLibrary, type LibraryApi } from "../library/library.ts";
 import { installAddMenu } from "../library/add-menu.ts";
 import { addFolderVideos, FOLDER_READ_ERROR, importPaths, type ImportDeps } from "../library/folder-import.ts";
-import { isSettingsDrop } from "./drop-routing.ts";
+import { isProfileDrop, isSettingsDrop } from "./drop-routing.ts";
 import { settingsCodeText } from "../profiles/settings-code-input.ts";
 import { installRowMenu } from "../library/row-menu.ts";
 import { installHoverPreview } from "../library/hover-preview.ts";
@@ -1088,9 +1088,11 @@ export function installEditorRuntime(
 
   // dropped and pasted files go to the same places (the clipboard is filtered already)
   function importFiles(paths: readonly string[]): void {
-    const deps: ImportDeps = encoding.canImportSettings()
-      ? { ...importDeps, importSettings: (path) => void encoding.importSettingsFile(path) }
-      : importDeps;
+    const deps: ImportDeps = {
+      ...importDeps,
+      importProfiles: (paths) => void encoding.importProfileFiles(paths),
+      ...(encoding.canImportSettings() ? { importSettings: (path: string) => void encoding.importSettingsFile(path) } : {}),
+    };
     void importPaths(paths, deps);
   }
 
@@ -1313,7 +1315,9 @@ export function installEditorRuntime(
       if (!overlayTitle) return;
       overlayTitle.textContent = isSettingsDrop(paths) && encoding.canImportSettings()
         ? "Drop to import settings"
-        : "Drop videos or audio anywhere";
+        : isProfileDrop(paths)
+          ? "Drop to import profiles"
+          : "Drop videos or audio anywhere";
     };
     windowRef.document.body.addEventListener("dragenter", (event) => {
       if (!isFileDrag(event)) return;

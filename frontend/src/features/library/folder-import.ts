@@ -1,6 +1,6 @@
 import type { ConfirmIntent } from "../editor/toast.ts";
 import type { BackendResult, FolderVideos } from "../../backend/types.ts";
-import { isSettingsPath, routeDroppedPaths, skippedDropMessage } from "../editor/drop-routing.ts";
+import { isProfilePath, isSettingsPath, routeDroppedPaths, skippedDropMessage } from "../editor/drop-routing.ts";
 
 // the shell's only failure here is its worker stopping, which has no reason worth showing
 export const FOLDER_READ_ERROR = "Couldn’t read the folder. Try again.";
@@ -17,6 +17,8 @@ export interface ImportDeps {
   toast(message: string, kind?: string): void;
   /** imports a smoothie recipe or blur config into Motionade; absent while Motionade can't be used */
   importSettings?: (path: string) => void;
+  /** adds profiles from files Export… wrote */
+  importProfiles?: (paths: readonly string[]) => void;
 }
 
 function folderName(path: string): string {
@@ -67,6 +69,11 @@ export async function importPaths(paths: readonly string[], deps: ImportDeps): P
   if (settingsPath !== undefined) {
     skippedPaths = skippedPaths.filter((path) => path !== settingsPath);
     deps.importSettings?.(settingsPath);
+  }
+  const profilePaths = deps.importProfiles ? skippedPaths.filter(isProfilePath) : [];
+  if (profilePaths.length) {
+    skippedPaths = skippedPaths.filter((path) => !isProfilePath(path));
+    deps.importProfiles?.(profilePaths);
   }
   if (videoPaths.length) deps.addVideos(videoPaths);
   if (audioPaths.length) deps.addAudio(audioPaths);
