@@ -86,6 +86,21 @@ class TestSendToDispatch:
         assert app.main() == 0
         assert requests == [(["clip.mp4"], None, "upscale")]
 
+    def test_packaged_cli_runs_motionades_worker(self, monkeypatch):
+        # a Motionade export from Send To or the command line starts TuckCli.exe again as its worker
+        import sys
+
+        from tuck import cli_entry
+        from tuck.motionade import worker
+
+        jobs = []
+        monkeypatch.setattr(worker, "main", lambda: jobs.append(list(sys.argv)))
+        monkeypatch.setattr("tuck.cli.main", lambda args: pytest.fail(f"ran the CLI with {args}"))
+        monkeypatch.setattr("sys.argv", ["TuckCli.exe", "--motionade-worker", "job.json"])
+
+        assert cli_entry.main() == 0
+        assert jobs == [["TuckCli.exe", "--motionade-worker", "job.json"]]
+
     def test_packaged_cli_routes_upscale_task(self, monkeypatch):
         from tuck import app, cli_entry
 

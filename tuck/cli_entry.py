@@ -13,6 +13,14 @@ import sys
 def main() -> int:
     argv = sys.argv
 
+    # Motionade's worker is the running executable started again with its job file, so an
+    # export from the command line or Send To starts it through this one
+    if len(argv) == 3 and argv[1] == "--motionade-worker":
+        from tuck.motionade.worker import main as motionade_worker
+
+        motionade_worker()
+        return 0
+
     from tuck.app import _is_sendto_invocation, _parse_sendto_args, run_sendto_console
     from tuck.cli import main as cli_main
 
