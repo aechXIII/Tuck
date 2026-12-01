@@ -10,23 +10,20 @@ for (const width of [1240, 960]) {
     if (width === 960) await page.getByRole("button", { name: "Inspector", exact: true }).click();
     await page.locator("#frame-blending-panel > summary").click();
     await page.locator("#frame-blending-panel").getByText("Advanced settings", { exact: true }).click();
-    const blend = page.getByRole("switch", { name: "Enable frame blending", exact: true });
     const linear = page.getByRole("switch", { name: "Blend in linear light", exact: true });
-    await expect(linear).toBeDisabled();
     // focus rings only show after Tab, so reach the switch the way a keyboard user would
-    await page.locator("#frame-blending-panel > summary").focus();
+    await page.locator("#blend-weights").focus();
     await page.keyboard.press("Tab");
-    await expect(blend).toBeFocused();
+    await expect(linear).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(blend).toBeChecked();
-    await expect(linear).toBeEnabled();
-    await expect(page.locator("#blend-enabled + .toggle-track")).toHaveCSS("outline-style", "solid");
+    await expect(linear).toBeChecked();
+    await expect(page.locator("#blend-linear + .toggle-track")).toHaveCSS("outline-style", "solid");
     const thumbMotion = (id: string) => page.locator(`#${id} + .toggle-track`).evaluate((track) =>
       getComputedStyle(track, "::after").transitionDuration);
     // a change from the keyboard lands at once; one from a click slides
-    expect(await thumbMotion("blend-enabled")).toBe("0s");
+    expect(await thumbMotion("blend-linear")).toBe("0s");
     await page.getByText("Blend in linear light", { exact: true }).click();
-    await expect(linear).toBeChecked();
+    await expect(linear).not.toBeChecked();
     expect(await thumbMotion("blend-linear")).toBe("0.12s, 0.12s, 0.12s, 0.08s");
     await page.screenshot({ path: testInfo.outputPath(`effects-${width}.png`) });
     await page.locator("#lut-panel > summary").click();
@@ -60,10 +57,9 @@ test("a switch can be dragged to either stop, and a short drag lands back where 
   await installFakeBackend(page, withVideo(healthyBackendFixture()));
   await page.goto("/");
   await page.locator("#frame-blending-panel > summary").click();
-  const blend = page.getByRole("switch", { name: "Enable frame blending", exact: true });
-  // inside the closed Advanced settings, so found by id
-  const linear = page.locator("#blend-linear");
-  const track = page.locator("#blend-enabled + .toggle-track");
+  await page.locator("#frame-blending-panel").getByText("Advanced settings", { exact: true }).click();
+  const linear = page.getByRole("switch", { name: "Blend in linear light", exact: true });
+  const track = page.locator("#blend-linear + .toggle-track");
   const thumbAt = () => track.evaluate((element) => new DOMMatrix(getComputedStyle(element, "::after").transform).m41);
   const drag = async (from: number, to: number) => {
     const box = (await track.boundingBox())!;
@@ -77,19 +73,19 @@ test("a switch can be dragged to either stop, and a short drag lands back where 
     await page.mouse.up();
   };
   await drag(6, 28);
-  await expect(blend).toBeChecked();
-  // the drag went through the switch's own change, so what depends on it follows
-  await expect(linear).toBeEnabled();
+  await expect(linear).toBeChecked();
+  // the drag went through the switch's own change, so what depends on it follows: changing a
+  // setting of an off Frame blending turns it on
+  await expect(page.locator("#blend-act")).toHaveText("Turn off");
   await drag(24, 18);
-  await expect(blend).toBeChecked();
+  await expect(linear).toBeChecked();
   await drag(24, 2);
-  await expect(blend).not.toBeChecked();
-  await expect(linear).toBeDisabled();
+  await expect(linear).not.toBeChecked();
   await expect(track).not.toHaveClass(/dragging/);
   // pressing without moving is an ordinary click
   const box = (await track.boundingBox())!;
   await page.mouse.click(box.x + 6, box.y + box.height / 2);
-  await expect(blend).toBeChecked();
+  await expect(linear).toBeChecked();
 });
 
 test("the audio switches drag and click like the others", async ({ page }) => {

@@ -90,8 +90,11 @@ export function installFrameBlending(
   };
   const curve = root.querySelector<HTMLSelectElement>("#blend-curve")!;
   const options = root.querySelector<HTMLFieldSetElement>("#blend-options")!;
+  const act = root.querySelector<HTMLButtonElement>("#blend-act")!;
+  // on and off are words in the panel's header, as in Motionade's stages
+  let enabled = false;
   const rawRead = (): FrameBlendingSettings => ({
-    enabled: field("enabled").checked,
+    enabled,
     amount: field("amount").valueAsNumber,
     curve: curve.value,
     sigma: field("sigma").valueAsNumber,
@@ -114,7 +117,10 @@ export function installFrameBlending(
   };
   function sync(): void {
     const value = rawRead();
-    options.disabled = !value.enabled;
+    root.classList.toggle("m-off", !value.enabled);
+    act.textContent = value.enabled ? "Turn off" : "Turn on";
+    act.dataset.on = String(value.enabled);
+    act.setAttribute("aria-label", `${value.enabled ? "Turn off" : "Turn on"} frame blending`);
     for (const name of ["sigma", "peak", "power"]) {
       const active = !value.custom_weights.length && (name === "sigma" ? value.curve === "gaussian"
         : name === "peak" ? value.curve === "triangular"
@@ -135,8 +141,8 @@ export function installFrameBlending(
     errorNode.textContent = invalid ? error || "Use a value within the displayed range." : value.enabled ? backendError : "";
     errorNode.hidden = !errorNode.textContent;
     field("weights").setAttribute("aria-invalid", String(!!error));
-    root.querySelector<HTMLElement>("#blend-summary")!.textContent = value.enabled
-      ? `${Number.isFinite(value.amount) ? value.amount : "—"}× blur` : "Off";
+    root.querySelector<HTMLElement>("#blend-summary")!.textContent = !value.enabled
+      ? "" : Number.isFinite(value.amount) ? `${value.amount}× blur` : "On";
     const chart = root.querySelector<SVGElement>("#blend-chart")!;
     const rate = rates();
     updateWeightPreview<Element>(chart, weightPreview(value, rate.source, rate.output));
@@ -146,7 +152,7 @@ export function installFrameBlending(
   }
   function apply(raw: unknown): void {
     const data = raw && typeof raw === "object" ? raw as Partial<FrameBlendingSettings> : {};
-    field("enabled").checked = data.enabled === true;
+    enabled = data.enabled === true;
     field("linear").checked = data.linear_light === true;
     for (const [name, value] of Object.entries({amount: data.amount ?? 1, sigma: data.sigma ?? .25,
       peak: data.peak ?? .5, power: data.power ?? 1})) field(name).value = String(value);
@@ -154,7 +160,7 @@ export function installFrameBlending(
     field("weights").value = Array.isArray(data.custom_weights) ? data.custom_weights.join(", ") : "";
     sync();
   }
-  const valid = (): boolean => !field("enabled").checked ||
+  const valid = (): boolean => !enabled ||
     Array.from(options.querySelectorAll<HTMLInputElement>("input:not([data-shared-fps])")).every(node => node.validity.valid);
   const reportValidity = (): boolean => {
     if (valid()) return true;
@@ -172,8 +178,20 @@ export function installFrameBlending(
     sync();
     if (edited) changed();
   };
-  root.addEventListener("input", onEdit);
-  root.addEventListener("change", onEdit);
+  act.addEventListener("click", (event) => {
+    // the words sit in the header, which would otherwise fold the panel
+    event.preventDefault();
+    enabled = !enabled;
+    if (enabled) (root as HTMLDetailsElement).open = true;
+    onEdit();
+  });
+  // rows of an off panel are dimmed, not locked: changing one turns frame blending on
+  const onSetting = () => {
+    enabled = true;
+    onEdit();
+  };
+  options.addEventListener("input", onSetting);
+  options.addEventListener("change", onSetting);
   sync();
   return { read, sync, apply, valid, reportValidity, setBackendError: (error: string) => { backendError = error; sync(); } };
 }

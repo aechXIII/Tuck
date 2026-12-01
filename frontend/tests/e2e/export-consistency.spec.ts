@@ -14,7 +14,7 @@ for (const width of [1240, 960]) {
     await page.goto("/");
     if (width === 960) await page.getByRole("button",{name:"Inspector",exact:true}).click();
     await page.locator("#frame-blending-panel > summary").click();
-    await page.getByLabel("Enable frame blending",{exact:true}).check();
+    await page.getByRole("button",{name:"Turn on frame blending",exact:true}).click();
     await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting",{exact:true}), "gaussian");
     await page.locator("#frame-blending-panel").getByText("Advanced settings",{exact:true}).click();
     await page.locator("#lut-panel > summary").click();
@@ -33,7 +33,7 @@ for (const width of [1240, 960]) {
         labels:['blend-amount','blend-curve-trigger','blend-sigma','lut-strength'].map(id=>measure(`label[for="${id}"]`)),
         input:measure('#export-fps-select-trigger'),
         inputs:['blend-fps-select-trigger','blend-amount','blend-curve-trigger','blend-sigma'].map(id=>measure(`#${id}`)),
-        checks:['blend-enabled','blend-linear','lut-enabled'].map(id=>measure(`#${id} + .toggle-track`)),
+        checks:['blend-linear','lut-enabled'].map(id=>measure(`#${id} + .toggle-track`)),
         picker:measure('#lut-name'),
         pickerRow:measure('.lut-file-row'),
         audio:measure('#audio-br'),

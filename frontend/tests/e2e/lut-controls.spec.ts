@@ -137,7 +137,7 @@ test("blending errors leave the LUT preview enabled and FPS controls stay synchr
   });
   await expectLutShown(page);
   await page.locator("#frame-blending-panel > summary").click();
-  await page.getByLabel("Enable frame blending",{exact:true}).check();
+  await page.getByRole("button",{name:"Turn on frame blending",exact:true}).click();
   await expect(page.locator("#blend-error")).toContainText("240 FPS");
   await expect(page.locator("#lut-error")).toBeHidden();
   await expectLutShown(page);

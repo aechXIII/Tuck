@@ -151,19 +151,18 @@ test("Settings dropdowns don't linger after moving between pages", async ({ page
   }
 });
 
-test("frame blending dropdowns reflect disabled fieldsets and keep selections", async ({ page }) => {
+test("frame blending dropdowns keep their choice while blending is turned off and on", async ({ page }) => {
   await installFakeBackend(page, withVideo(healthyBackendFixture()));
   await page.goto("/");
   await page.locator("#frame-blending-panel > summary").click();
   const curve = page.locator("#blend-curve-trigger");
-  await expect(curve).toBeDisabled();
-  await page.getByLabel("Enable frame blending", { exact: true }).check();
-  await expect(curve).toBeEnabled();
+  const act = page.locator("#blend-act");
+  await act.click();
   await chooseSelect(page, curve, "gaussian");
-  await page.getByLabel("Enable frame blending", { exact: true }).uncheck();
-  await expect(curve).toBeDisabled();
+  await act.click();
+  await expect(page.locator("#frame-blending-panel")).toHaveClass(/m-off/);
   await expect(curve).toHaveAttribute("data-value", "gaussian");
-  await page.getByLabel("Enable frame blending", { exact: true }).check();
+  await act.click();
   await expect(curve).toBeEnabled();
   await curve.click();
   await expect(page.locator('#blend-curve-popup [data-value="gaussian"]')).toHaveAttribute("aria-selected", "true");

@@ -1209,11 +1209,10 @@
                 <p id="m-error" class="blend-error" role="alert" hidden></p>
                 <div id="m-help" class="m-help" popover="auto" role="dialog" aria-labelledby="m-help-title"><p class="m-help-title" id="m-help-title"></p><p id="m-help-text"></p><p class="m-help-note" id="m-help-note"></p></div>
               </div>
-              <details class="adjust-panel" id="frame-blending-panel">
-                <summary><span>Frame blending</span><span id="blend-summary">Off</span></summary>
+              <details class="adjust-panel m-stage m-off" id="frame-blending-panel">
+                <summary><span class="m-stage-name">Frame blending</span><span class="m-stage-sum" id="blend-summary"></span><button type="button" class="m-stage-act" id="blend-act" aria-label="Turn on frame blending">Turn on</button></summary>
                 <div class="adjust-panel-body blend-body">
-                  <label class="toggle-row export-toggle" for="blend-enabled"><span>Enable frame blending</span><input type="checkbox" role="switch" id="blend-enabled" /><span class="toggle-track" aria-hidden="true"></span></label>
-                  <fieldset id="blend-options" aria-label="Frame blending settings" disabled>
+                  <fieldset id="blend-options" aria-label="Frame blending settings">
                     <div class="export-setting-line blend-fps-row"><label for="blend-fps-select">Output frame rate</label><div class="video-fps-controls">
                       <select id="blend-fps-select" aria-label="Frame blending output frame rate"></select>
                       <label id="blend-custom-fps" class="video-fps-value" hidden><input type="number" id="blend-fps-input" min="0.1" step="any" value="30" aria-label="Frame blending custom frame rate" data-shared-fps required /><span>fps</span></label>
@@ -1229,11 +1228,8 @@
                       <div class="export-setting-line blend-curve-setting" hidden><label for="blend-sigma">Gaussian width</label><input type="number" id="blend-sigma" min="0.05" max="1" step="any" value="0.25" required title="Width relative to the exposure window: 0.05&ndash;1" /></div>
                       <div class="export-setting-line blend-curve-setting" hidden><label for="blend-peak">Triangle peak</label><input type="number" id="blend-peak" min="0.05" max="0.95" step="any" value="0.5" required title="Peak position from earlier to later: 0.05&ndash;0.95" /></div>
                       <div class="export-setting-line blend-curve-setting" hidden><label for="blend-power">Curve power</label><input type="number" id="blend-power" min="0.1" max="8" step="any" value="1" required title="Higher values emphasize the favored end: 0.1&ndash;8" /></div>
-                      <label class="blend-label" for="blend-weights">Custom weights <span>Optional</span></label>
-                      <input type="text" id="blend-weights" placeholder="e.g. 1, 2, 3, 2, 1" aria-describedby="blend-weights-help blend-error" />
-                      <p class="blend-help" id="blend-weights-help">Earlier to later. Up to 64 numbers, from 0 to 1000. Replaces weighting.</p>
-                      <label class="toggle-row export-toggle" for="blend-linear"><span>Blend in linear light</span><input type="checkbox" role="switch" id="blend-linear" /><span class="toggle-track" aria-hidden="true"></span></label>
-                      <p class="blend-help">Brighter trails. Slower processing.</p>
+                      <div class="export-setting-line"><label for="blend-weights">Custom weights</label><input type="text" id="blend-weights" placeholder="e.g. 1, 2, 3, 2, 1" data-tip="Your own weights, earlier to later, in place of Weighting. Up to 64 numbers, from 0 to 1000." aria-describedby="blend-error" /></div>
+                      <label class="toggle-row export-toggle" for="blend-linear" data-tip="Blends in linear light: brighter trails, slower to export"><span>Blend in linear light</span><input type="checkbox" role="switch" id="blend-linear" /><span class="toggle-track" aria-hidden="true"></span></label>
                     </details>
 
                     <p id="blend-error" class="blend-error" role="alert" hidden></p>

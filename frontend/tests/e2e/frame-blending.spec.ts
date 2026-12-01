@@ -22,13 +22,18 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     await page.locator("#btn-add").click();
     if (size.width === 960) await page.getByRole("button", {name:"Inspector", exact:true}).click();
     const panel = page.locator("#frame-blending-panel");
-    await expect(panel.locator("#blend-summary")).toHaveText("Off");
+    const act = page.getByRole("button", {name:"Turn on frame blending", exact:true});
+    await expect(act).toHaveText("Turn on");
+    await expect(panel.locator("#blend-summary")).toHaveText("");
     await panel.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByLabel("Enable frame blending")).toBeVisible();
     await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeVisible();
-    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeDisabled();
-    await page.getByLabel("Enable frame blending").check();
+    // an off panel's rows are dimmed, not locked
+    await expect(panel).toHaveClass(/m-off/);
+    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeEnabled();
+    await act.click();
+    await expect(page.getByRole("button", {name:"Turn off frame blending", exact:true})).toHaveText("Turn off");
+    await expect(panel).not.toHaveClass(/m-off/);
     await page.locator("#frame-blending-panel").getByLabel("Blur amount").focus();
     await page.keyboard.press("ArrowUp");
     await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toHaveValue("1.01");
@@ -82,9 +87,9 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
     await expect(panel).toBeVisible();
     await page.locator("#frame-blending-panel").getByLabel("Blur amount").fill("");
     await page.locator("#frame-blending-panel").getByLabel("Custom weights", {exact:false}).fill("0, 0");
-    await page.getByLabel("Enable frame blending").uncheck();
+    await page.getByRole("button", {name:"Turn off frame blending", exact:true}).click();
     await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeVisible();
-    await expect(page.locator("#frame-blending-panel").getByLabel("Blur amount")).toBeDisabled();
+    await expect(panel).toHaveClass(/m-off/);
     await page.getByRole("button", {name:"Upscale this video", exact:true}).click();
     const disabledRequest = await page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter(c=>c.method==="enqueueWithOptions").at(-1)?.args[0]);
     expect(disabledRequest).toMatchObject({frame_blending:{enabled:false,amount:1,custom_weights:[]}});
@@ -97,8 +102,7 @@ for (const size of [{width:1240,height:800}, {width:960,height:640}]) {
 test("Vegas has a weight preview", async ({page}) => {
   await installFakeBackend(page, withVideo(healthyBackendFixture()));
   await page.goto("/");
-  await page.locator("#frame-blending-panel > summary").click();
-  await page.getByLabel("Enable frame blending").check();
+  await page.getByRole("button", {name:"Turn on frame blending", exact:true}).click();
   await chooseSelect(page, page.locator("#frame-blending-panel").getByLabel("Weighting", {exact:true}), "vegas");
   const bars = page.locator("#blend-chart rect");
   await expect(bars).toHaveCount(32);
@@ -108,8 +112,7 @@ test("Vegas has a weight preview", async ({page}) => {
 test("the weight chart keeps its bars while the queue polls", async ({page}) => {
   await installFakeBackend(page, withVideo(healthyBackendFixture()));
   await page.goto("/");
-  await page.locator("#frame-blending-panel > summary").click();
-  await page.getByLabel("Enable frame blending").check();
+  await page.getByRole("button", {name:"Turn on frame blending", exact:true}).click();
   await expect(page.locator("#blend-chart rect")).toHaveCount(32);
   const polls = () => page.evaluate(() => (window.__tuckFakeBackendCalls ?? []).filter(call => call.method === "getQueueState").length);
   await page.evaluate(() => { window.__firstBar = document.querySelector("#blend-chart rect"); });
@@ -121,4 +124,24 @@ test("the weight chart keeps its bars while the queue polls", async ({page}) => 
   const heights = await page.locator("#blend-chart rect").evaluateAll(nodes => nodes.map(node => Number(node.getAttribute("height"))));
   expect(heights[0]).toBeLessThan(heights[31]!);
   expect(await page.evaluate(() => document.querySelector("#blend-chart rect") === window.__firstBar)).toBe(true);
+});
+
+test("changing a setting of an off Frame blending turns it on, and the header words don't fold the panel", async ({page}) => {
+  await installFakeBackend(page, withVideo(healthyBackendFixture()));
+  await page.goto("/");
+  const panel = page.locator("#frame-blending-panel");
+  await panel.locator(":scope > summary .m-stage-name").click();
+  await expect(panel).toHaveJSProperty("open", true);
+  await expect(panel).toHaveClass(/m-off/);
+  await panel.getByLabel("Blur amount").fill("0.5");
+  await expect(panel).not.toHaveClass(/m-off/);
+  await expect(page.locator("#blend-act")).toHaveText("Turn off");
+  await page.locator("#blend-act").click();
+  await expect(panel).toHaveJSProperty("open", true);
+  await expect(panel).toHaveClass(/m-off/);
+  // closed and on, the header shows what blending does instead of the words
+  await page.locator("#blend-act").click();
+  await panel.locator(":scope > summary .m-stage-name").click();
+  await expect(panel.locator("#blend-summary")).toHaveText("0.5× blur");
+  await expect(page.locator("#blend-act")).toBeHidden();
 });
