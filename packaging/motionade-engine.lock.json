@@ -1,7 +1,7 @@
 {
   "lockfile_version": 1,
   "repository": "https://github.com/aechXIII/open-svpflow.git",
-  "commit": "398ce865d6733d6d3f2937da53afc86cbd7b39a6",
+  "commit": "e311848ba8e84f2cfa98cd052d9c8813b445275c",
   "rust_toolchain": "1.98.1",
   "licenses": [
     {
