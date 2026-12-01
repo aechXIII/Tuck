@@ -108,6 +108,9 @@ def _vectors_sent(
         job, "read_memory_snapshot", lambda **_: MemorySnapshot(64 * GIB, 64 * GIB, vram)
     )
     monkeypatch.setattr(job.sys, "platform", platform)
+    # the render workers follow the core count; 16 cores, as on a desktop, make the search's
+    # extra memory cost a worker on a 12 GiB card, where a 4-core runner would have room to spare
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
 
     def run_worker(payload_path, *_):
         payloads.append(json.loads(Path(payload_path).read_text(encoding="utf-8")))

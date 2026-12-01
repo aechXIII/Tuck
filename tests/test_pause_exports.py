@@ -97,8 +97,12 @@ def _queue_with_held_encodes(monkeypatch) -> tuple[ProcessingQueue, threading.Ev
     monkeypatch.setattr(q._engine, "resume", lambda: None)
 
     def fake_encode(plan, on_progress=None):
-        started.append(Path(plan.source).name)
-        release.wait(5)
+        # wake the test at once: it waits on the queue's condition, which nothing else notifies
+        # until this export ends, so on a slow machine it could first see the export finished
+        with q._condition:
+            started.append(Path(plan.source).name)
+            q._condition.notify_all()
+        release.wait(30)
         out = Path(plan.output)
         out.write_bytes(b"ok")
         return out
