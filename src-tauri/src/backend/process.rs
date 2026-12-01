@@ -21,6 +21,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const PROCESS_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+// how long a request that found the sidecar gone waits for its last stderr output
+const STDERR_GRACE: Duration = Duration::from_secs(2);
 const LIGHT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MEDIA_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_STDERR_BYTES: usize = 65_536;
@@ -463,6 +465,12 @@ impl BackendProcess {
         let receiver = self.pending.register(request_id.clone()).await;
         if let Err(error) = self.write_frame(&encoded).await {
             self.pending.remove(&request_id).await;
+            // a sidecar that exited before the request reached it may still be flushing why to
+            // stderr; wait for it briefly so the error carries it, as the read side's does
+            if error.code == "BACKEND_EXITED" {
+                let _ = tokio::time::timeout(STDERR_GRACE, self.wait_for_stderr()).await;
+                return Err(self.backend_error(&error.code, &error.message).await);
+            }
             return Err(error);
         }
 
