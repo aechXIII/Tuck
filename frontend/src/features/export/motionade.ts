@@ -45,8 +45,7 @@ const TITLES: Readonly<Record<Stage, string>> = {
 
 // what each name's help says; the note is a quieter last line
 const HELP: Readonly<Record<string, readonly [string, string, string?]>> = {
-  "dedup-mode": ["Mode", "Finds frames the recording repeats, like when the game stutters, and makes new ones in their place. Auto uses blur's threshold. Custom lets you set your own.", "Up to 3 repeats in a row are replaced."],
-  "dedup-threshold": ["Threshold", "How different two frames can be and still count as a repeat. Higher catches more repeats, but can mistake slow movement for one.", "blur uses 0.001."],
+  "dedup-threshold": ["Threshold", "Finds frames the recording repeats, like when the game stutters, and makes new ones in their place. Higher finds more, but can mistake slow movement for a repeat."],
   method: ["Method", "What makes the in-between frames. SVP follows how blocks of the picture move from one frame to the next."],
   fps: ["Interpolated fps", "How many frames per second are made before blending. Type a rate like 1200, or a multiple like 20x to follow each recording's frame rate. More frames give smoother blur but take longer."],
   speed: ["Speed", "How carefully SVP looks for motion. Medium is the most careful and the slowest. Fastest is the quickest and the least exact."],
@@ -182,7 +181,7 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
   }
 
   function summary(stage: Stage): string {
-    if (stage === "dedup") return state.deduplication.mode === "custom" ? "Custom" : "Auto";
+    if (stage === "dedup") return state.deduplication.mode === "custom" ? `Threshold ${state.deduplication.threshold}` : "Auto";
     if (stage === "interp") {
       const i = state.interpolation;
       const made = madeFps(i, host.recordedFps());
@@ -213,13 +212,9 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
       act.setAttribute("aria-label", `${on ? "Turn off" : "Turn on"} ${TITLES[stage].toLowerCase()}`);
     }
     const d = state.deduplication;
-    for (const cell of doc.querySelectorAll<HTMLButtonElement>("[data-dedup-mode]")) {
-      const chosen = cell.dataset.dedupMode === d.mode;
-      cell.setAttribute("aria-checked", String(chosen));
-      cell.classList.toggle("on", chosen);
-    }
-    input("m-dedup-threshold").closest<HTMLElement>(".export-setting-line")!.hidden = d.mode !== "custom";
-    keepValue(input("m-dedup-threshold"), d.threshold);
+    // an empty threshold is Auto's, like the rows Tuning sets
+    const threshold = input("m-dedup-threshold");
+    if (doc.activeElement !== threshold) threshold.value = d.mode === "custom" ? String(d.threshold) : "";
     const i = state.interpolation;
     const fps = input("m-fps");
     if (doc.activeElement !== fps) fps.value = i.multiple === undefined ? String(i.fps) : multipleText(i.multiple);
@@ -336,13 +331,6 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
       host.changed();
       return;
     }
-    const cell = target?.closest<HTMLButtonElement>("[data-dedup-mode]");
-    if (cell) {
-      commit("dedup", () => {
-        state.deduplication.mode = cell.dataset.dedupMode === "custom" ? "custom" : "auto";
-      });
-      return;
-    }
     const term = target?.closest<HTMLButtonElement>(".m-term");
     if (term) {
       // a name inside a label would otherwise flip the switch it names
@@ -402,7 +390,14 @@ export function installMotionade(host: MotionadeHost): MotionadeControls {
   });
 
   const fields: ReadonlyArray<readonly [string, Stage, () => void]> = [
-    ["m-dedup-threshold", "dedup", () => { state.deduplication.threshold = number("m-dedup-threshold", state.deduplication.threshold); }],
+    ["m-dedup-threshold", "dedup", () => {
+      const d = state.deduplication;
+      if (!input("m-dedup-threshold").value.trim()) d.mode = "auto";
+      else {
+        d.mode = "custom";
+        d.threshold = number("m-dedup-threshold", d.threshold);
+      }
+    }],
     ["m-speed", "interp", () => { state.interpolation.speed = select("m-speed").value; }],
     ["m-tuning", "interp", () => { state.interpolation.tuning = select("m-tuning").value; }],
     ["m-gpu", "interp", () => { state.interpolation.gpu = input("m-gpu").checked; }],

@@ -143,6 +143,28 @@ test("Pre-blend and Frame blending offer the same weightings", async ({ page }) 
   }).toEqual(["gaussian_oldest", "gaussian_newest"]);
 });
 
+test("Deduplication's threshold is Auto's until one is typed, and Auto again once cleared", async ({ page }) => {
+  await open(page);
+  await chooseMotionade(page);
+  const panel = page.locator("#m-dedup-panel");
+  await panel.locator(":scope > summary .m-stage-name").click();
+  const threshold = panel.getByLabel("Threshold", { exact: true });
+  const dedup = async () => ((await plans(page)).at(-1)?.["motionade"] as { deduplication: { mode: string; threshold: number } }).deduplication;
+  await expect(threshold).toHaveValue("");
+  await expect(threshold).toHaveAttribute("placeholder", "Set by Auto · 0.001");
+  await expect(panel.getByRole("radio")).toHaveCount(0);
+  await threshold.fill("0.004");
+  await threshold.press("Enter");
+  await expect.poll(dedup).toMatchObject({ mode: "custom", threshold: 0.004 });
+  await panel.locator(":scope > summary .m-stage-name").click();
+  await expect(panel.locator("#m-dedup-sum")).toHaveText("Threshold 0.004");
+  await panel.locator(":scope > summary .m-stage-name").click();
+  await threshold.fill("");
+  await threshold.press("Enter");
+  await expect.poll(async () => (await dedup()).mode).toBe("auto");
+  await expect(threshold).toHaveValue("");
+});
+
 test("GPU search follows Speed until it is set, and needs the graphics card", async ({ page }) => {
   await open(page);
   await chooseMotionade(page);

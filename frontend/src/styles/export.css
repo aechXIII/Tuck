@@ -1382,30 +1382,6 @@ body.task-motionade .video-fps-controls {
   margin-top: 6px !important;
   color: var(--muted);
 }
-.m-cells {
-  display: grid;
-  grid-auto-columns: 1fr;
-  grid-auto-flow: column;
-  gap: 2px;
-}
-.m-cell {
-  height: calc(28px * var(--density-scale));
-  border: 0;
-  border-radius: var(--r-ctl);
-  background: var(--raised);
-  color: var(--muted);
-  font: 500 calc(12px * var(--text-scale)) var(--font);
-  cursor: pointer;
-}
-.m-cell.on {
-  background: var(--raised-2);
-  color: var(--text);
-  font-weight: 650;
-}
-.m-cell:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 .m-text {
   min-width: 0;
   font-family: var(--mono);
