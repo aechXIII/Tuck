@@ -5,7 +5,7 @@
   Tuck
 </h1>
 
-<p align="center"><strong>Trim, compress, and upscale videos.</strong></p>
+<p align="center"><strong>Trim, compress, upscale, and add motion blur to videos.</strong></p>
 
 <p align="center">
   <a href="https://github.com/aechXIII/Tuck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/aechXIII/Tuck?style=flat-square&label=Release&color=7C3AED"></a>
@@ -26,13 +26,13 @@
 
 ---
 
-Tuck is a free and open-source video editor for Windows and Linux, built on FFmpeg. Use it to cut out the parts you don't want, edit the audio, crop a video for a phone screen, or get it under an upload limit.
+Tuck is a free and open-source video editor for Windows and Linux, built on FFmpeg. Use it to cut out the parts you don't want, edit the audio, crop a video for a phone screen, give it smooth motion blur, or get it under an upload limit.
 
 <img src="docs/screenshots/editor.png" alt="The Tuck editor with the Export tab open: a size of 20 MB, frame blending from 300 to 60 fps, and a timeline with the middle part removed and music added">
 
 ## Download
 
-Download Tuck from [tuck.video](https://tuck.video/download/) or the [Releases page](https://github.com/aechXIII/Tuck/releases/latest). It runs on Windows 10 and 11 and on x86-64 Linux. FFmpeg is included, and Tuck updates itself.
+Download Tuck from [tuck.video](https://tuck.video/download/) or the [Releases page](https://github.com/aechXIII/Tuck/releases/latest). It runs on Windows 10 and 11 and on x86-64 Linux. FFmpeg is included, and Tuck updates itself. Motionade needs a processor with AVX2, which most from 2015 on have.
 
 Windows may say "Windows protected your PC" when you run the installer. That's because it isn't code signed yet. Click More info, then Run anyway. If you'd like to be sure first, compare the file with its [checksum](https://tuck.video/download/#checksums).
 
@@ -53,15 +53,15 @@ If anything goes wrong, see the [install guide](https://tuck.video/guide/#instal
 - **Lossless cut** doesn't re-encode, so you keep the original quality and the export is much faster. Each part has to start on a keyframe, so it may begin a moment after your cut. Switch to **Exact** when that matters.
 - Join several videos into one, or copy one video's edits onto others.
 - Upscale to 1440p, 4K, or any size you like.
-- Turn a 240 fps recording into smooth 60 fps video with motion blur.
+- Turn a 240 fps recording into smooth 60 fps video with motion blur. For even smoother blur, **Motionade** interpolates extra frames first, the way smoothie and blur do but about twice as fast, and it can import their recipes and configs.
 - Add a LUT (a `.cube` file) to change the look, and split the preview to see before and after.
 - Save any frame as a full-resolution PNG, or turn a video into a GIF that fits a size limit.
 - Add a whole folder of videos at once, then compress all of them or just the ones you pick.
 - Find a video by name, or sort the Library by date, size, or length. After exporting, Tuck can move the originals to the trash to free up space.
-- Queue up several exports and retry any that fail. Exports you didn't finish come back the next time you open Tuck.
+- Queue up several exports, pause them, and retry any that fail. Exports you didn't finish come back the next time you open Tuck. You can also export each segment as its own file.
 - Copy finished files and paste them into a chat or a folder, or have Tuck copy a video as soon as it's exported. You can also drag them straight out of Tuck.
-- Your graphics card plays the preview and can speed up exports: NVIDIA or AMD on Windows, and NVIDIA, Intel, or AMD on Linux. Tuck only offers what works on your computer.
-- Save your usual settings as a profile. On Windows, add it to File Explorer's **Send To** menu and send videos to it with a right-click.
+- Your graphics card plays the preview and can speed up exports: NVIDIA or AMD on Windows, and NVIDIA, Intel, or AMD on Linux. Newer NVIDIA and AMD cards can export AV1 on Windows. Tuck only offers what works on your computer.
+- Save your usual settings as a profile, and share it as a short code that a friend can paste into their Tuck. On Windows, add a profile to File Explorer's **Send To** menu and send videos to it with a right-click.
 - On Windows, you can also compress from a terminal with `tuck compress clip.mp4 --size 25` or `--quality 23`. The [command line guide](https://tuck.video/guide/#command-line) shows the rest.
 
 <img src="docs/screenshots/crop.png" alt="A 9:16 crop frame with its handles over a 16:9 gameplay video">
@@ -103,4 +103,4 @@ Tuck is licensed under the [GNU General Public License v3.0 only](LICENSE). You 
 
 ## Acknowledgments
 
-Some frame blending optimizations were inspired by [Interpolini](https://github.com/Z1xus/interpolini).
+Motionade runs on [open-svpflow](https://github.com/Z1xus/open-svpflow) by Z1xus, an open reimplementation of SVPFlow. Some frame blending optimizations were inspired by Z1xus's [Interpolini](https://github.com/Z1xus/interpolini). Motionade reads [smoothie-rs](https://github.com/couleur-tweak-tips/smoothie-rs) recipes and [blur](https://github.com/f0e/blur) configs and rebuilds their settings the way they do.

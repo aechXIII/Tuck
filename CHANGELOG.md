@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.8.0] - 2026-12-01
+
+### Motionade
+
+Motionade is a new task for smooth motion blur. It interpolates your recording to a high frame rate, then frame blends it back down to the frame rate you choose. It's the same idea as smoothie and blur, now inside Tuck, and about twice as fast with the same recipe.
+
+- Set every stage yourself: deduplication, interpolation, pre-blend, frame blending and sharpening
+- Import smoothie recipes and blur configs, or let Tuck find them on your computer
+- See how it looks before you export
+- Exports remember their Motionade settings, so you can load them back from the video
+- Works with Size and Quality, Send To and the command line
+- Runs on [open-svpflow](https://github.com/Z1xus/open-svpflow) by Z1xus
+
+### Settings codes
+
+Share your export settings as one short code, in Discord or anywhere else. Paste a code into Tuck and it becomes a profile.
+
+- Copy a code from the profile menu or Settings > Profiles
+- Paste it with `Ctrl+V` anywhere in Tuck
+- Works for Compress, Upscale and Motionade
+
+### Added
+
+- Pause and resume exports
+- Export one segment, or each segment as its own file
+- Compare the export with the original in the preview
+- AV1 export on newer NVIDIA and AMD graphics cards on Windows
+- Tuck remembers each video's edits
+- Add exported profiles by dropping them on Tuck
+- Import profiles from the profile menu
+- Copy file and Show in folder on the export finished notification
+- Export the selected video with `Ctrl+Enter`
+- Go fullscreen with `F` or a double-click
+- Choose every video with `Ctrl+A`, and let go with `Esc`
+- Video info in the player with `Ctrl+I`
+- Copy the current frame to the clipboard
+- Jump to a typed time on the timeline
+- See the time under the pointer on the timeline
+- Check for free space before exporting
+
+### Changed
+
+- Faster frame blending, most of all on NVIDIA and AMD graphics
+- Faster H.265 exports to a size limit
+- Lossless cut is ready sooner on long videos
+- The Discord Nitro profile is now 1 GB
+- New look for switches, and Snap and Keyframes are buttons now
+- Frame blending turns on and off from its header
+- Save as new is on the profile card now
+- Each video keeps its playhead when you come back to it
+- The playhead stays in sight on a zoomed timeline
+- Remove all keeps its Undo in the empty Library
+- Fields no longer light up when you click them
+
+### Fixed
+
+- Washed-out colors in some frame-blended exports
+- A gray or late picture at the start of clips cut between keyframes
+- Lossless cut refusing long recordings
+- Size estimate and GIF preview stuck while an export runs
+- Track names moving when a zoomed timeline scrolls
+- File name and details cut short in This video
+- `Esc` not closing the export menu
+- Preview sound jittering in some MKV videos
+
 ## [0.7.2] - 2026-11-09
 
 ### Save as GIF

@@ -72,8 +72,9 @@ They are separate from the command-line tools above and are built by
 ## Motionade engine
 
 `libopen_svpflow.so`, `libsvpflow1_vs.so` and `libsvpflow2_vs.so` in `motionade-engine/`
-make Motionade's in-between frames. They are open-svpflow (Apache-2.0)
-built from Tuck's fork at <https://github.com/aechXIII/open-svpflow>,
+make Motionade's in-between frames. They are open-svpflow (Apache-2.0) by Z1xus,
+<https://github.com/Z1xus/open-svpflow>, built from Tuck's fork at
+<https://github.com/aechXIII/open-svpflow>,
 at the commit `packaging/motionade-engine.lock.json` names. Its exposure sharpening follows
 FFmpeg's cas filter (LGPL-2.1-or-later) and AMD FidelityFX Contrast Adaptive Sharpening (MIT).
 The license texts are in `motionade-engine/`.
