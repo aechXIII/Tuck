@@ -911,12 +911,12 @@
             </div>
             <div class="audio-option" id="audio-loudness-row" hidden>
               <div class="audio-option-head">
-                <span class="audio-option-title" id="audio-loudness-title">Even out loudness</span>
+                <span class="audio-option-title" id="audio-loudness-title" data-tip="Brings quiet voices up and loud moments down to a steady level">Even out loudness</span>
                 <button type="button" id="audio-loudness-toggle" class="audio-master-toggle" role="switch" aria-checked="false" aria-labelledby="audio-loudness-title" aria-describedby="audio-loudness-note">
                   <span class="toggle-track" aria-hidden="true"></span>
                 </button>
               </div>
-              <p class="audio-option-note" id="audio-loudness-note">Brings quiet voices up and loud moments down to a steady level for sharing. The preview plays without it.</p>
+              <p class="audio-option-note" id="audio-loudness-note">The preview plays without it.</p>
             </div>
             <div class="audio-section-heading">
               <span class="audio-section-title">Tracks <span id="audio-track-count">0</span></span>
@@ -1309,10 +1309,8 @@
                     id="enc-sel"
                     data-action-change="encoding-encoder"
                     aria-label="Video encoder"
+                  data-tip="A graphics card encodes faster; the CPU can make smaller files"
                   ></select>
-                </div>
-                <div class="setting-note" id="encoder-note">
-                  Hardware is faster; software can produce smaller files.
                 </div>
                 <div class="enc-field">
                   <label for="speed-sel">Encoding speed</label
