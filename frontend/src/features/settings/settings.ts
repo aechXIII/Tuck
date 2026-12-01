@@ -1615,7 +1615,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       ...options,
       empty: profileFilter === "all" ? "None yet. Duplicate a built-in profile or select New profile." : "None of yours for this task.",
     });
-    renderProfileList(document, builtin, visible.filter((p) => !!p.builtin), { ...options, empty: "No built-in profiles for this task." });
+    renderProfileList(document, builtin, visible.filter((p) => !!p.builtin), { ...options, empty: profileFilter === "all" ? "No built-in profiles." : "No built-in profiles for this task." });
     for (const list of [own, builtin]) {
       bindProfileActions(list, (action, profileId, name) => {
         if (action === "use") useProfile(profileId);
