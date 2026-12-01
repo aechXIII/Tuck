@@ -26,4 +26,16 @@ static inline int audio_timing_position(const AudioTimingInput *t, double *secon
     return 1;
 }
 
+/* where a decoded frame's sound starts. A frame that lands within this of where the last one ended
+   continues it: Matroska rounds time stamps to whole milliseconds, and taken as they are they open a
+   gap or an overlap of a few samples at almost every frame, which is heard as jitter. A real gap in
+   the recording is longer and keeps its silence. */
+#define AUDIO_CONTINUE_SECONDS 0.004
+
+static inline double audio_frame_start(double stamped, double last_end, int continuing) {
+    if (continuing && stamped - last_end <= AUDIO_CONTINUE_SECONDS && last_end - stamped <= AUDIO_CONTINUE_SECONDS)
+        return last_end;
+    return stamped;
+}
+
 #endif

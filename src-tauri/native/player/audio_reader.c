@@ -11,6 +11,7 @@
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 
+#include "audio_timing.h"
 #include "input_file.h"
 #include "mix.h"
 
@@ -42,6 +43,8 @@ struct AudioReader {
     /* the earliest file second the reader can answer without going back: the file's start, where it
        last sought to, or the end of the sound already used. No sound lies between it and `time`. */
     double earliest;
+    /* the next frame follows one already decoded, rather than a seek or the file's start */
+    int continuing;
     int ended, bad_packets;
 };
 
@@ -143,6 +146,7 @@ static int seek(AudioReader *r, double seconds, char *error, size_t error_size) 
     r->time = r->next = r->earliest = seconds;
     r->ended = 0;
     r->bad_packets = 0;
+    r->continuing = 0;
     return 1;
 }
 
@@ -207,7 +211,8 @@ static int keep(AudioReader *r, const AVFrame *frame, char *error, size_t error_
         r->capacity = grown_capacity;
     }
     /* an empty buffer starts where this frame does; after that frames follow each other */
-    if (!r->count) r->time = first;
+    if (!r->count) r->time = audio_frame_start(first, r->next, r->continuing);
+    r->continuing = 1;
     memcpy(r->buffer + r->count * 2, r->converted, (size_t)got * 2 * sizeof(float));
     r->count += (size_t)got;
     r->next = r->time + (double)r->count / MIX_RATE;

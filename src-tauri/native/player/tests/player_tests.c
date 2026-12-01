@@ -212,6 +212,17 @@ static void audio_timing(void) {
     CHECK(!audio_timing_position(&t, &seconds));
 }
 
+static void audio_frame_starts(void) {
+    /* AAC frames are 1024 samples; Matroska stores where each starts rounded to the millisecond */
+    double end = 1024.0 / 48000;
+    CHECK(audio_frame_start(0.021, end, 1) == end);
+    CHECK(audio_frame_start(0.022, end, 1) == end);
+    /* a frame missing from the recording keeps its silence */
+    CHECK(audio_frame_start(end + 1024.0 / 48000, end, 1) == end + 1024.0 / 48000);
+    /* the first frame after a seek or the file's start goes where it is stamped */
+    CHECK(audio_frame_start(0.021, end, 0) == 0.021);
+}
+
 static TuckPlayerStatus status_at(TuckPlayer *player, double now) {
     TuckPlayerStatus status = {0};
     tuck_player_status(player, now, &status);
@@ -865,6 +876,7 @@ int tuck_player_test_failures(void) {
     clock_and_preview();
     seek_requests();
     audio_timing();
+    audio_frame_starts();
     engine();
     playback_rate();
     restart_in_place();
