@@ -53,7 +53,8 @@ If anything goes wrong, see the [install guide](https://tuck.video/guide/#instal
 - **Lossless cut** doesn't re-encode, so you keep the original quality and the export is much faster. Each part has to start on a keyframe, so it may begin a moment after your cut. Switch to **Exact** when that matters.
 - Join several videos into one, or copy one video's edits onto others.
 - Upscale to 1440p, 4K, or any size you like.
-- Turn a 240 fps recording into smooth 60 fps video with motion blur. For even smoother blur, **Motionade** interpolates extra frames first, the way smoothie and blur do but about twice as fast, and it can import their recipes and configs.
+- Frame blend a high frame rate recording down to the frame rate you want, for smooth motion blur.
+- Interpolate and frame blend in one export with [Motionade](#motionade), like smoothie and blur.
 - Add a LUT (a `.cube` file) to change the look, and split the preview to see before and after.
 - Save any frame as a full-resolution PNG, or turn a video into a GIF that fits a size limit.
 - Add a whole folder of videos at once, then compress all of them or just the ones you pick.
@@ -65,6 +66,17 @@ If anything goes wrong, see the [install guide](https://tuck.video/guide/#instal
 - On Windows, you can also compress from a terminal with `tuck compress clip.mp4 --size 25` or `--quality 23`. The [command line guide](https://tuck.video/guide/#command-line) shows the rest.
 
 <img src="docs/screenshots/crop.png" alt="A 9:16 crop frame with its handles over a 16:9 gameplay video">
+
+## Motionade
+
+Motionade is Tuck's task for smooth motion blur. It interpolates your recording to a high frame rate, then frame blends it back down to the frame rate you choose. It's the same idea as smoothie and blur, and with the same recipe it's about twice as fast.
+
+- You set every stage yourself: deduplication, interpolation, pre-blend, frame blending, and sharpening.
+- Import your smoothie recipes and blur configs, or let Tuck find the ones already on your computer.
+- See how it looks before you export, and share your settings with a friend as a short code.
+- It works with Size and Quality, **Send To**, and the command line, like the other tasks.
+
+<img src="docs/screenshots/motionade.png" alt="Motionade in Tuck with its default Quality 18 profile: recorded at 300 fps, made at 1200 fps, and blended to 60 fps, with the Interpolation panel open">
 
 ## Help
 
