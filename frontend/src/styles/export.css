@@ -932,7 +932,8 @@
   right: 0;
   bottom: calc(100% + 7px);
   z-index: 10;
-  width: max(100%, 190px);
+  width: 100%;
+  box-sizing: border-box;
   padding: 4px;
   background: var(--raised);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.42);
