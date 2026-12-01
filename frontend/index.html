@@ -1225,9 +1225,9 @@
                     </figure>
                     <details class="blend-advanced">
                       <summary>Advanced settings</summary>
-                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-sigma">Gaussian width</label><input type="number" id="blend-sigma" min="0.05" max="1" step="any" value="0.25" required title="Width relative to the exposure window: 0.05&ndash;1" /></div>
-                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-peak">Triangle peak</label><input type="number" id="blend-peak" min="0.05" max="0.95" step="any" value="0.5" required title="Peak position from earlier to later: 0.05&ndash;0.95" /></div>
-                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-power">Curve power</label><input type="number" id="blend-power" min="0.1" max="8" step="any" value="1" required title="Higher values emphasize the favored end: 0.1&ndash;8" /></div>
+                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-sigma">Gaussian width</label><input type="number" id="blend-sigma" min="0.05" max="1" step="any" value="0.25" required title="How wide the curve is, as a share of the blur: 0.05 to 1" /></div>
+                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-peak">Triangle peak</label><input type="number" id="blend-peak" min="0.05" max="0.95" step="any" value="0.5" required title="Where the curve is highest, from earlier (0.05) to later (0.95)" /></div>
+                      <div class="export-setting-line blend-curve-setting" hidden><label for="blend-power">Curve power</label><input type="number" id="blend-power" min="0.1" max="8" step="any" value="1" required title="Higher makes the heavier end count even more: 0.1 to 8" /></div>
                       <div class="export-setting-line"><label for="blend-weights">Custom weights</label><input type="text" id="blend-weights" placeholder="e.g. 1, 2, 3, 2, 1" data-tip="Your own weights, earlier to later, in place of Weighting. Up to 64 numbers, from 0 to 1000." aria-describedby="blend-error" /></div>
                       <label class="toggle-row export-toggle" for="blend-linear" data-tip="Blends in linear light: brighter trails, slower to export"><span>Blend in linear light</span><input type="checkbox" role="switch" id="blend-linear" /><span class="toggle-track" aria-hidden="true"></span></label>
                     </details>
@@ -1250,7 +1250,7 @@
                         </div></div>
                         <div id="lut-options" class="lut-options" role="listbox" aria-label="Saved LUTs"></div>
                         <p id="lut-empty" class="lut-picker-message" hidden>No saved LUTs.</p>
-                        <div class="lut-picker-footer"><button type="button" id="lut-remove" hidden>Remove LUT</button><button type="button" id="lut-clear-history" title="Clear saved choices. Your current LUT and files are kept.">Clear history</button></div>
+                        <div class="lut-picker-footer"><button type="button" id="lut-remove" hidden>Remove LUT</button><button type="button" id="lut-clear-history" title="Forget the LUTs listed here. The LUT in use and its file stay.">Clear history</button></div>
                         <p id="lut-history-status" class="lut-picker-message" role="status" hidden></p>
                       </div>
                       <button type="button" id="lut-import" class="btn2">Import</button>

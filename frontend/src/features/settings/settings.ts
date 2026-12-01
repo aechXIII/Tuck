@@ -416,7 +416,7 @@ export function installSettings(deps: SettingsDeps): SettingsApi {
       row({
         setting: "skip-length",
         label: "Skip length",
-        description: "How far Shift with ← or → jumps.",
+        description: "How far Shift+Left and Shift+Right jump.",
         control: choiceGroup("set-skip", "Skip length", ["1", "3", "5", "10"].map((value) => ({
           value,
           label: `${value} s`,
