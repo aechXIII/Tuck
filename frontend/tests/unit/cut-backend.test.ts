@@ -70,6 +70,21 @@ test("cut previews keep the source container and carry unchecked notes and track
     assert.equal((await createTauriBackendClient(async () => ({data:{...plan,...broken}})).createPlan(request)).ok,false);
   }
 });
+test("cut previews of an MP4 accept the signature taken from its index", async () => {
+  const plan = {
+    operation:"cut",precision:"keyframes",container:"mp4",include_audio:true,
+    output_path:"clip_cut.mp4",exported_duration:zero,estimated_bytes:1,
+    fingerprint:"a".repeat(64),issues:[],exact_available:false,exact_reason:"",unverified:[],tracks:[],chapter_count:0,
+    source_identity:{path:"clip.mp4",size:1,mtime_ns:"1",signature:`mp4-index:${"b".repeat(64)}`},
+    segments:[],
+  };
+  const request = {operation:"cut" as const,source:"clip.mp4",segments:[]};
+  assert.ok((await createTauriBackendClient(async () => ({data:plan})).createPlan(request)).ok);
+  for (const signature of ["b".repeat(63),`other:${"b".repeat(64)}`,`mp4-index:${"B".repeat(64)}`]) {
+    const broken = {...plan,source_identity:{...plan.source_identity,signature}};
+    assert.equal((await createTauriBackendClient(async () => ({data:broken})).createPlan(request)).ok,false);
+  }
+});
 test("cut enqueue validates success and preserves stale-plan error details", async () => {
   const request: CutEnqueueRequest = {operation: "cut", source: "clip.mp4", segments: [{start: zero, end: zero}], plan_fingerprint: "a".repeat(64)};
   const calls: unknown[] = [];
