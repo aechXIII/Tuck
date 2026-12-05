@@ -275,6 +275,8 @@ for (const style of ["graphite", "violet"] as const) {
       const segment = page.locator(".tl-segment.has-frames");
       await expect(segment).toHaveCount(1);
       await expect(page.locator(".kf-lane .kf").first()).toBeAttached();
+      // over pictures a lit keyframe gets a dark edge
+      await expect(page.locator(".kf-guides .kf-guide").first()).toHaveCSS("box-shadow", "rgb(20, 19, 25) 1px 0px 0px 0px");
       await segment.hover();
       await expect(segment.locator(".tl-segment-time")).toBeVisible();
       const order = await page.evaluate(() => {

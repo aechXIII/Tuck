@@ -389,7 +389,7 @@ body.window-inactive .tb-caption-btn:not(:hover):not(.hover) {
 /* a modal leaves the title bar showing, so the window can be moved and closed, but the editor's
    own buttons in it wait until the modal closes */
 .tb-editor[inert] > *,
-body.custom-titlebar:has(.mod-overlay.open) .tb-editor > * {
+body.custom-titlebar.modal-open .tb-editor > * {
   pointer-events: none;
   opacity: 0.4;
 }

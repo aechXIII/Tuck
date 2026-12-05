@@ -479,3 +479,16 @@ test("Inspector switch keeps its size and slides its thumb under the chosen view
     else await expect(page.locator("#insp-audio")).toBeHidden();
   }
 });
+
+test("the editor's buttons in the title bar wait behind the shortcut guide too", async ({ page }) => {
+  await open(page, { holdPlans: true });
+  const first = page.locator("#tb-editor-end > *").first();
+  await expect(first).toHaveCSS("opacity", "1");
+  await page.keyboard.press("?");
+  await expect(page.locator("#mod-overlay")).toHaveClass(/open/);
+  await expect(first).toHaveCSS("opacity", "0.4");
+  await expect(first).toHaveCSS("pointer-events", "none");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#mod-overlay")).not.toHaveClass(/open/);
+  await expect(first).toHaveCSS("opacity", "1");
+});

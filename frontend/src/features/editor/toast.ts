@@ -100,7 +100,17 @@ function defaultPrepareModalBox(className: string): HTMLElement {
 }
 
 function defaultCloseMod(): void {
-  byId("mod-overlay")?.classList.remove("open");
+  setModalOverlayOpen(false);
+}
+
+/**
+ * Opens or closes the dialog overlay. Body carries the state too, so the title bar can dim its
+ * buttons without a `:has()` over the whole page, which made Chromium restyle everything under
+ * it on any change.
+ */
+export function setModalOverlayOpen(open: boolean): void {
+  byId("mod-overlay")?.classList.toggle("open", open);
+  document.body.classList.toggle("modal-open", open);
 }
 
 export function prepareModalBox(className: string): HTMLElement {
@@ -183,7 +193,7 @@ function openModal(box: HTMLElement, options: ModalOptions): void {
     overlay.addEventListener("keydown", trapModalFocus);
     modalTrapInstalled = true;
   }
-  overlay.classList.add("open");
+  setModalOverlayOpen(true);
   releaseBackground();
   setBackgroundInert(overlay);
   (options.initialFocus ?? focusableIn(box)[0])?.focus();

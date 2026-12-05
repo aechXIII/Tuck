@@ -49,6 +49,7 @@ export interface ShortcutDialogHost {
     listener: (event: KeyboardEvent) => void,
   ) => void;
   prepareModalBox: (className: string) => HTMLElement;
+  openMod: () => void;
   closeMod: () => void;
   // opens the Settings page where shortcuts are changed
   changeShortcuts?: () => void;
@@ -259,7 +260,7 @@ export function installShortcutDialog(host: ShortcutDialogHost): ShortcutDialogA
       host.document.activeElement !== host.document.body
         ? host.document.activeElement
         : null;
-    byId("mod-overlay")!.classList.add("open");
+    host.openMod();
     renderResults("");
     if (input) input.focus();
   }

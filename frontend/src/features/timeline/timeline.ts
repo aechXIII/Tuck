@@ -214,6 +214,7 @@ let snapOn = true;
     const layer = byId("tl-segments");
     if (!layer) return;
     const ranges = layer.querySelectorAll<HTMLElement>(".tl-segment");
+    let anyShown = false;
     for (const [segment, range] of ranges.entries()) {
       const surface = range.querySelector<HTMLElement>(".tl-segment-surface");
       if (!surface) continue;
@@ -258,7 +259,11 @@ let snapOn = true;
       for (const picture of old.values()) picture.remove();
       if (!shown) pictures?.remove();
       range.classList.toggle("has-frames", shown > 0);
+      anyShown ||= shown > 0;
     }
+    // a class rather than #timeline:has(.has-frames): with that, Chromium restyled every keyframe
+    // divider on any change in the page, and an hour of keyframes made each step slow
+    byId("timeline")?.classList.toggle("frames-shown", anyShown);
   }
 
   function refreshFrames(): void {

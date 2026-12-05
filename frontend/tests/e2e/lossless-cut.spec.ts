@@ -758,3 +758,42 @@ test("at 960 the cut Inspector leaves the timeline usable by keyboard", async ({
   await expect(page.locator("#audio-editor")).toHaveAttribute("inert",/.*/);
   await expect(page.locator("#right")).toHaveAttribute("aria-modal","true");
 });
+
+test("stepping through an hour of keyframes restyles only what changed", async ({page}) => {
+  const hour = 3600;
+  const second = (seconds: number) => ({ticks:String(seconds*60),time_base_num:1,time_base_den:60});
+  const fixture = healthyBackendFixture();
+  fixture.startup.files = [source];
+  fixture.responses.probeFile = {data:{duration:hour,width:1920,height:1080,fps:60,has_audio:true,video_codec:"hevc",audio_codec:"aac",file_size:17e9}};
+  const keyframes = Array.from({length:hour},(_,index) => second(index));
+  const analysis = {work_id:"scan",status:"ready",progress:1,coverage_end:second(hour),keyframes,keyframe_count:hour,keyframes_from:0,keyframes_revision:1,issue:null,
+    analysis:{duration:second(hour),frame_duration:{ticks:"1",time_base_num:1,time_base_den:60},exact_available:false,exact_reason:"",issues:[],version:"1",streams:[]}};
+  fixture.responses.getCutAnalysis = analysis;
+  fixture.responses.analyzeCut = analysis;
+  await installFakeBackend(page,fixture);
+  await page.goto("/");
+  await page.locator("#vid").evaluate((video,duration) => { Object.defineProperty(video,"duration",{configurable:true,value:duration}); },hour);
+  await page.locator("#wf-l").click();
+  await expect(page.locator("#kf-lane .kf")).toHaveCount(hour);
+  await page.keyboard.press("]");
+  await expect(page.locator("#ptime")).toHaveText("0:01.00 / 1:00:00.00");
+  // Chromium's trace says how many elements each style update touched; a :has() above the
+  // keyframe lane once made every step restyle all of them, which made holding ] slow
+  const cdp = await page.context().newCDPSession(page);
+  const restyled: number[] = [];
+  cdp.on("Tracing.dataCollected",({value}) => {
+    for (const event of value) {
+      const args: unknown = event.args;
+      if (event.name === "UpdateLayoutTree" && typeof args === "object" && args && "elementCount" in args && typeof args.elementCount === "number") restyled.push(args.elementCount);
+    }
+  });
+  const complete = new Promise(resolve => cdp.once("Tracing.tracingComplete",resolve));
+  await cdp.send("Tracing.start",{categories:"devtools.timeline",transferMode:"ReportEvents"});
+  await page.keyboard.press("]");
+  await expect(page.locator("#ptime")).toHaveText("0:02.00 / 1:00:00.00");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await cdp.send("Tracing.end");
+  await complete;
+  expect(restyled.length).toBeGreaterThan(0);
+  expect(Math.max(...restyled)).toBeLessThan(500);
+});

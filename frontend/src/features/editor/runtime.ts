@@ -66,6 +66,7 @@ import {
   closeActiveModal,
   closeMod,
   configureModalHandlers,
+  setModalOverlayOpen,
   confirmToast,
   showMod,
   toast,
@@ -860,13 +861,14 @@ export function installEditorRuntime(
       return box;
     },
     closeMod,
+    openMod: () => setModalOverlayOpen(true),
     changeShortcuts: () => void settings.open("keyboard"),
   });
   // buttons show the keys the user chose, and follow any later change
   onShortcutsChanged(() => syncShortcutHints(windowRef.document));
   configureModalHandlers({
     closeMod: () => {
-      windowRef.document.getElementById("mod-overlay")?.classList.remove("open");
+      setModalOverlayOpen(false);
       shortcutDialog.resetDialog(true);
     },
     prepareModalBox: (className) => {
