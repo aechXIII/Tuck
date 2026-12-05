@@ -163,6 +163,29 @@ def test_motionade_starts_with_a_profile_on_the_gpu_at_quality_18(tmp_path, monk
     assert [p.profile_id for p in again.get_profiles() if p.is_motionade] == [profile.profile_id]
 
 
+@pytest.mark.parametrize("motionade_file", [None, '{"version": 1, "profiles": []}'])
+def test_motionade_keeps_its_starting_profile_after_an_upgrade(
+    tmp_path, monkeypatch, motionade_file
+):
+    from tuck.models import DEFAULT_PROFILES, PROFILE_SCHEMA_VERSION
+
+    # 0.7.x left a profiles.json and no Motionade file; an earlier build may have left it empty
+    older = {"version": PROFILE_SCHEMA_VERSION, "profiles": [p.to_dict() for p in DEFAULT_PROFILES]}
+    (tmp_path / "profiles.json").write_text(json.dumps(older), encoding="utf-8")
+    if motionade_file is not None:
+        (tmp_path / "motionade-profiles.json").write_text(motionade_file, encoding="utf-8")
+    manager = _isolated(tmp_path, monkeypatch)
+
+    manager.set_setting("remember_edits", False)
+    manager.save()
+
+    assert [p.profile_id for p in manager.get_profiles() if p.is_motionade] == [
+        "motionade-quality-18"
+    ]
+    saved = json.loads((tmp_path / "motionade-profiles.json").read_text(encoding="utf-8"))
+    assert [entry["profile_id"] for entry in saved["profiles"]] == ["motionade-quality-18"]
+
+
 def test_every_task_keeps_its_last_profile(tmp_path, monkeypatch):
     from tuck.profile_service import ProfileService
 

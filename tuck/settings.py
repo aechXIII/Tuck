@@ -448,15 +448,27 @@ class SettingsManager:
         disk_profile_dicts: list[dict] = disk_data.get("profiles", [])
         if not isinstance(disk_profile_dicts, list):
             return True
+        mp = motionade_profiles_path()
         try:
-            disk_motionade = read_motionade_profiles(motionade_profiles_path())
+            if mp.exists():
+                # as loading reads it: a file left empty starts from Motionade's profile again
+                disk_motionade = [
+                    profile.to_dict()
+                    for profile in read_motionade_profiles(mp) or default_motionade_profiles()
+                ]
+            else:
+                # nothing has saved Motionade's profiles yet, so they are still the ones we
+                # started from; reading none would merge the starting profile away as deleted
+                disk_motionade = [
+                    entry for entry in self._profiles_snapshot or [] if entry.get("motionade")
+                ]
         except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError):
             # Motionade's file alone is unreadable: the other profiles merge as usual
             self._motionade_readable = False
             disk_motionade = []
         regular_ids = {entry.get("profile_id") for entry in disk_profile_dicts}
         disk_profile_dicts = disk_profile_dicts + [
-            profile.to_dict() for profile in disk_motionade if profile.profile_id not in regular_ids
+            entry for entry in disk_motionade if entry.get("profile_id") not in regular_ids
         ]
 
         self._profile_id_migrations = profile_id_migrations(
