@@ -33,8 +33,9 @@ from .timeline import MAX_PACKETS
 
 # the scanner is given the hash just taken, so the bytes are not hashed twice before the scan
 Scanner = Callable[[Path, Event, ProgressCallback, SourceIdentity], CutAnalysis]
-# shows keyframes while the checked scan waits for the file hash; nothing it finds is used to plan
-Previewer = Callable[[Path, Callable[[], bool], ProgressCallback], None]
+# shows keyframes while the checked scan waits for the file hash; nothing it finds is used to plan.
+# The checked scan starts once it calls the last argument or returns.
+Previewer = Callable[[Path, Callable[[], bool], ProgressCallback, Callable[[], None]], None]
 logger = logging.getLogger(__name__)
 
 # keyframes of the videos people opened, kept as before
@@ -266,17 +267,23 @@ class CutAnalysisService:
             self._history.clear()
             self._cache.clear()
 
-    def _start_preview(self, work: _Work, report: ProgressCallback) -> None:
+    def _start_preview(self, work: _Work, report: ProgressCallback) -> Event:
+        """Start the preview; the returned event is set once the checked scan may start."""
+
         # the preview stops as soon as this work is cancelled or has an answer
         def stopped() -> bool:
             return work.cancel.is_set() or work.snapshot.status != "reading"
 
-        Thread(
-            target=self._previewer,
-            args=(work.path, stopped, report),
-            name="tuck-cut-preview",
-            daemon=True,
-        ).start()
+        released = Event()
+
+        def preview() -> None:
+            try:
+                self._previewer(work.path, stopped, report, released.set)
+            finally:
+                released.set()
+
+        Thread(target=preview, name="tuck-cut-preview", daemon=True).start()
+        return released
 
     def _run(self) -> None:
         while True:
@@ -317,7 +324,9 @@ class CutAnalysisService:
                             active_work.snapshot, progress=shown, keyframes_revision=revision
                         )
 
-            self._start_preview(work, partial(progress, checked=False))
+            released = self._start_preview(work, partial(progress, checked=False))
+            # the preview gives up on a slow walk by itself and stops when this work is cancelled
+            released.wait()
             try:
                 key = (source_identity(work.path, work.cancel), self._version())
                 result = self._cache.get(key)

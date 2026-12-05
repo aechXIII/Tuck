@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
+from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 
 from ..media_libraries import load_media_libraries
 from .bitstream import nal_length_size, nal_units
+from .matroska_index import has_cues
 
 # imported inside functions after load_media_libraries(), so the backend starts without them
 if TYPE_CHECKING:
@@ -486,54 +489,102 @@ def scan_timeline(
         raise TimelineError("analysis_failed", "The video packets could not be read.") from exc
 
 
+# an MKV's keyframes are walked before the checked scan starts, which waits for them; a walk
+# that would take longer than this (a hard drive, say) gives way to reading every packet
+WALK_LIMIT = 10.0
+# a walk is judged by how far it got only after this long, when its pace means something
+WALK_GRACE = 1.0
+
+
 def sweep_keyframes(
     path: str,
     stopped: Callable[[], bool],
     on_frames: Callable[[tuple[Fraction, ...], Fraction], None],
+    release: Callable[[], None] = lambda: None,
 ) -> None:
     """Report keyframe times from the container's keyframe flags, for display only.
 
     This runs beside the checked analysis, so the timeline fills in sooner.
     Times use the same base as read_timeline's progress. Nothing here is trusted to plan a cut.
+    `release` is called once the checked analysis may read the file too: an MKV's jumps from
+    keyframe to keyframe crawl beside a reader going through the whole file, so they go first.
     """
     load_media_libraries()
     import av
 
-    with av.open(path) as container:
-        video = main_video(container)
-        if video is None:
-            return
-        # MP4 and MOV list every keyframe in the index read when the file opens
-        if "mov" in container.format.name.split(","):
-            walked = _walk_keyframes(container, video, stopped)
+    try:
+        with av.open(path) as container:
+            video = main_video(container)
+            if video is None:
+                return
+            names = container.format.name.split(",")
+            walked = None
+            # MP4 and MOV list every keyframe in the index read when the file opens
+            if "mov" in names:
+                release()
+                walked = _walk_keyframes(container, video, stopped)
+            elif "matroska" in names and has_cues(Path(path)):
+                walked = _walk_keyframes(container, video, stopped, _walk_limit(container, video))
             if walked is not None:
                 keys, end = walked
                 on_frames(tuple(k - keys[0] for k in keys), max(end, keys[-1]) - keys[0])
                 return
-    # the index could not be followed, so read every packet instead
-    if stopped():
-        return
-    with av.open(path) as container:
-        video = main_video(container)
-        if video is None or video.time_base is None:
+        # the index could not be followed, so read every packet instead
+        release()
+        if stopped():
             return
-        report = KeyframeReport(on_frames, Fraction(video.time_base))
-        for packet in container.demux(video):
-            if stopped():
+        with av.open(path) as container:
+            video = main_video(container)
+            if video is None or video.time_base is None:
                 return
-            if packet.pts is None or not packet.size:
-                continue
-            report.add(packet.pts, packet.is_keyframe)
-        report.send()
+            report = KeyframeReport(on_frames, Fraction(video.time_base))
+            for packet in container.demux(video):
+                if stopped():
+                    return
+                if packet.pts is None or not packet.size:
+                    continue
+                report.add(packet.pts, packet.is_keyframe)
+            report.send()
+    finally:
+        release()
+
+
+def _walk_limit(container: InputContainer, video: VideoStream) -> Callable[[Fraction], bool]:
+    """Give up on a walk whose pace says it would take longer than WALK_LIMIT."""
+    load_media_libraries()
+    import av
+
+    started = time.monotonic()
+    if video.duration is not None and video.time_base is not None:
+        span = video.duration * Fraction(video.time_base)
+    else:
+        span = Fraction(container.duration or 0, av.time_base)
+    first: list[Fraction] = []
+
+    def give_up(key: Fraction) -> bool:
+        first[:] = first or [key]
+        elapsed = time.monotonic() - started
+        if elapsed >= WALK_LIMIT:
+            return True
+        if elapsed < WALK_GRACE:
+            return False
+        done = (key - first[0]) / span if span > 0 else 0
+        return done <= 0 or elapsed / done > WALK_LIMIT
+
+    return give_up
 
 
 def _walk_keyframes(
-    container: InputContainer, video: VideoStream, stopped: Callable[[], bool]
+    container: InputContainer,
+    video: VideoStream,
+    stopped: Callable[[], bool],
+    give_up: Callable[[Fraction], bool] | None = None,
 ) -> tuple[list[Fraction], Fraction] | None:
     """Jump from each keyframe to the next through the container's index.
 
     This reads one packet per keyframe instead of the whole file. Returns the keyframes and
-    where the video ends, or None when a jump does not land where it should.
+    where the video ends, or None when a jump does not land where it should or `give_up`,
+    asked after each keyframe, says to stop.
     """
     load_media_libraries()
     import av
@@ -561,6 +612,8 @@ def _walk_keyframes(
         if keys and pts <= keys[-1]:
             return None
         keys.append(pts)
+        if give_up is not None and give_up(pts):
+            return None
         target = packet.pts + 1
     else:
         return None

@@ -396,18 +396,22 @@ def _progress_reporter(
 
 
 def preview_keyframes(
-    path: Path, stopped: Callable[[], bool], on_progress: ProgressCallback
+    path: Path,
+    stopped: Callable[[], bool],
+    on_progress: ProgressCallback,
+    release: Callable[[], None],
 ) -> None:
     """Show keyframes from the container's flags while the checked analysis runs.
 
     Display only: it reports no progress, and a file it cannot read is left for the checked
-    scan to report.
+    scan to report. The checked analysis waits for `release`, which comes at once unless an
+    MKV's keyframes are being walked first.
     """
     load_media_libraries()
     from av.error import FFmpegError
 
     try:
-        sweep_keyframes(str(path), stopped, _progress_reporter(on_progress, Fraction(0)))
+        sweep_keyframes(str(path), stopped, _progress_reporter(on_progress, Fraction(0)), release)
     except (FFmpegError, OSError) as exc:
         logger.debug("Keyframe preview stopped for %s: %s", path, exc)
 

@@ -612,6 +612,108 @@ def test_keyframe_preview_is_right_when_the_index_is_shifted(media_tools, tmp_pa
     assert reports[-1][0] == read_timeline(str(trimmed), Event()).video.keyframes
 
 
+def _mkv_without_cues(media_tools, source, path):
+    # a muxer writing to a pipe can't go back to add the Cues
+    copy = media_tools.run(["-v", "error", "-i", str(source), "-c", "copy", "-f", "matroska", "-"])
+    path.write_bytes(copy.stdout)
+    return path
+
+
+def test_mkv_cues_are_found_wherever_the_muxer_put_them(media_tools, tmp_path):
+    from tuck.cutting.matroska_index import has_cues
+
+    source = create_source(media_tools, tmp_path / "source.mkv", duration=4)
+    front = tmp_path / "front.mkv"
+    media_tools.run(
+        [
+            "-v",
+            "error",
+            "-i",
+            str(source),
+            "-c",
+            "copy",
+            "-reserve_index_space",
+            "50000",
+            str(front),
+        ]
+    )
+    assert has_cues(source)
+    assert has_cues(front)
+    assert not has_cues(_mkv_without_cues(media_tools, source, tmp_path / "piped.mkv"))
+    assert not has_cues(create_source(media_tools, tmp_path / "source.mp4", duration=2))
+    cut = tmp_path / "cut.mkv"
+    cut.write_bytes(source.read_bytes()[:30])
+    assert not has_cues(cut)
+
+
+def test_mkv_keyframes_come_from_its_cues_before_the_scan_starts(media_tools, tmp_path):
+    from tuck.cutting.timeline import read_timeline, sweep_keyframes
+
+    path = create_source(media_tools, tmp_path / "source.mkv", duration=20, gop=30)
+    events = []
+    sweep_keyframes(
+        str(path),
+        lambda: False,
+        lambda keys, reached: events.append(keys),
+        lambda: events.append("release"),
+    )
+    assert events[0] == read_timeline(str(path), Event()).video.keyframes
+    assert len(events[0]) == 20
+    assert set(events[1:]) == {"release"}
+
+
+@pytest.mark.parametrize("case", ["no cues", "slow walk"])
+def test_an_mkv_that_cant_be_walked_quickly_is_read_beside_the_scan(
+    media_tools, tmp_path, monkeypatch, case
+):
+    from tuck.cutting import timeline
+    from tuck.cutting.timeline import read_timeline, sweep_keyframes
+
+    path = create_source(media_tools, tmp_path / "source.mkv", duration=8, gop=30)
+    if case == "no cues":
+        path = _mkv_without_cues(media_tools, path, tmp_path / "piped.mkv")
+    else:
+        monkeypatch.setattr(timeline, "WALK_LIMIT", 0)
+    events = []
+    sweep_keyframes(
+        str(path),
+        lambda: False,
+        lambda keys, reached: events.append(keys),
+        lambda: events.append("release"),
+    )
+    reports = [event for event in events if event != "release"]
+    assert events[0] == "release"
+    assert reports[-1] == read_timeline(str(path), Event()).video.keyframes
+
+
+def test_the_checked_scan_waits_until_the_preview_lets_it_read(tmp_path):
+    from tuck.cutting.service import CutAnalysisService
+
+    path = tmp_path / "source.mkv"
+    path.write_bytes(b"fixture")
+    walking, walked, scanned = Event(), Event(), Event()
+
+    def preview(source, stopped, progress, release):
+        walking.set()
+        assert walked.wait(5)
+        release()
+
+    def scan(source, cancel, progress, known):
+        scanned.set()
+        return _quick_analysis(known)
+
+    cut_service = CutAnalysisService(scanner=scan, previewer=preview, version=lambda: "test")
+    try:
+        cut_service.start(path, "only")
+        assert walking.wait(5)
+        assert not scanned.wait(0.3)
+        walked.set()
+        assert scanned.wait(5)
+    finally:
+        walked.set()
+        cut_service.close()
+
+
 def test_file_hash_covers_every_piece_in_order(tmp_path, monkeypatch):
     import hashlib
 
@@ -675,7 +777,7 @@ def test_a_pass_that_is_behind_cannot_take_keyframes_back(tmp_path):
     path.write_bytes(b"fixture")
     previewed, checked, release = Event(), Event(), Event()
 
-    def preview(source, stopped, progress):
+    def preview(source, stopped, progress, release):
         progress(AnalysisProgress(0.5, MediaTime(10), (MediaTime(0), MediaTime(4), MediaTime(8))))
         previewed.set()
 
