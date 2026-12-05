@@ -63,6 +63,12 @@ class JoinSource:
     video: VideoFacts
     # every sound track in file order; a recording can keep game and microphone apart
     audio_tracks: tuple[AudioFacts, ...] = ()
+    # tracks an encoded join leaves out: ones track 1 already has in it, and silent ones
+    muted_tracks: frozenset[int] = frozenset()
+
+    @property
+    def mixed_tracks(self) -> list[int]:
+        return [track for track in range(len(self.audio_tracks)) if track not in self.muted_tracks]
 
     @property
     def display_size(self) -> tuple[int, int]:
@@ -298,7 +304,8 @@ def encode_graph(sources: list[JoinSource], *, vaapi: bool) -> tuple[str, bool]:
 
     Pictures are scaled to fit and centred on black, so nothing is cropped or stretched.
     Every sound track of a video is mixed into the one the result has, as an export with one
-    audio track does, so a recording's microphone isn't lost. Videos without sound get
+    audio track does, so a recording's microphone isn't lost; tracks the video's first one
+    already has in it are left out, as an export leaves them out. Videos without sound get
     silence, so the sound stays in step with the pictures.
     Returns the graph and whether the result has sound.
     """
@@ -314,8 +321,9 @@ def encode_graph(sources: list[JoinSource], *, vaapi: bool) -> tuple[str, bool]:
         labels.append(f"[v{index}]")
         if not has_audio:
             continue
-        tracks = len(source.audio_tracks)
-        for track in range(tracks):
+        mixed = source.mixed_tracks
+        tracks = len(mixed)
+        for track in mixed:
             label = f"a{index}" if tracks == 1 else f"a{index}t{track}"
             parts.append(
                 f"[{index}:a:{track}]aresample={AUDIO_RATE},"
@@ -323,7 +331,7 @@ def encode_graph(sources: list[JoinSource], *, vaapi: bool) -> tuple[str, bool]:
             )
         if tracks > 1:
             # summed at their own levels, without amix lowering each one
-            inputs = "".join(f"[a{index}t{track}]" for track in range(tracks))
+            inputs = "".join(f"[a{index}t{track}]" for track in mixed)
             parts.append(
                 f"{inputs}amix=inputs={tracks}:duration=longest:dropout_transition=0:"
                 f"normalize=0[a{index}]"

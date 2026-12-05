@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   addMuteRanges,
+  applyStartingMutes,
   isMutedAt,
   keptSourceTrackCount,
   laneToSourceRanges,
@@ -11,6 +12,7 @@ import {
   removeMuteRange,
   setMuteRangeEdge,
   sourceToLaneRanges,
+  startingMuteText,
 } from "../../src/features/audio/mute-ranges.ts";
 
 test("muting a stretch joins it with the ones it overlaps or touches", () => {
@@ -77,4 +79,38 @@ test("the Export as choice counts the source tracks that are kept", () => {
   assert.equal(keptSourceTrackCount(true, false, []), 1);
   assert.equal(keptSourceTrackCount(true, false, [{ muted: false }]), 2);
   assert.equal(keptSourceTrackCount(true, true, [{ muted: false }, { muted: true }]), 1);
+});
+
+test("tracks the check names start muted while nobody has touched any of them", () => {
+  const tracks = [
+    { muted: false, gainDb: 0 },
+    { muted: false, gainDb: 0 },
+    { muted: false, gainDb: 0 },
+  ];
+  // the first reason is the first track's, which is never muted here
+  assert.equal(applyStartingMutes([null, "in_mix", null, "silent"], tracks), true);
+  assert.deepEqual(tracks.map((track) => track.muted), [true, false, true]);
+  assert.equal(applyStartingMutes([null, null], [{ muted: false, gainDb: 0 }]), false);
+});
+
+test("a track someone already changed keeps every track as it is", () => {
+  for (const changed of [
+    { muted: true, gainDb: 0 },
+    { muted: false, gainDb: -3 },
+    { muted: false, gainDb: 0, muteRanges: [{ start: 1, end: 2 }] },
+  ]) {
+    const tracks = [{ muted: false, gainDb: 0 }, changed];
+    assert.equal(applyStartingMutes([null, "in_mix", "in_mix"], tracks), false);
+    assert.equal(tracks[0]!.muted, false);
+  }
+});
+
+test("a muted track says why beside its name", () => {
+  assert.deepEqual(startingMuteText("in_mix", "Source audio"), {
+    label: "In Source audio",
+    tip: "Source audio already has this track mixed in, so it starts muted.",
+  });
+  assert.equal(startingMuteText("silent", "Source audio")?.label, "Silent");
+  assert.equal(startingMuteText(null, "Source audio"), null);
+  assert.equal(startingMuteText(undefined, "Source audio"), null);
 });

@@ -1,3 +1,4 @@
+import type { SourceTrackReason } from "../../backend/types.ts";
 import type { CropRect, Segment } from "../../types/foundation.ts";
 import type { CutClipState } from "../export/cut-state.ts";
 import type { QueueItemState } from "../queue/queue-view.ts";
@@ -132,6 +133,8 @@ export interface EditorClip {
   transformOverride: boolean;
   transformIntentTouched: boolean;
   audioTimeline: AudioTimelineState | null;
+  // why each source audio track started muted, once the backend has checked; the first is null
+  sourceTrackReasons?: readonly (SourceTrackReason | null)[];
   // moments marked on the timeline, in seconds and in order; kept while Tuck runs, like the edits
   markers?: number[];
   _statusText?: string;

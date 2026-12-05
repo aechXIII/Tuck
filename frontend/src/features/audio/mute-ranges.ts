@@ -1,4 +1,5 @@
 import type { SegmentRange } from "../timeline/segments.ts";
+import type { SourceTrackReason } from "../../backend/types.ts";
 import type { MuteRange } from "../editor/types.ts";
 
 /** shorter than this is a click, not a stretch to mute */
@@ -100,4 +101,39 @@ export function keptSourceTrackCount(
 ): number {
   if (!hasAudio) return 0;
   return (firstMuted ? 0 : 1) + others.filter((track) => !track.muted).length;
+}
+
+/**
+ * Mutes the tracks after the first that the backend's check says start muted, unless someone
+ * already changed one of them: then they stay as they are. Returns whether any changed.
+ */
+export function applyStartingMutes(
+  reasons: readonly (SourceTrackReason | null)[],
+  others: { muted: boolean; gainDb: number; muteRanges?: readonly MuteRange[] }[],
+): boolean {
+  const untouched = others.every((track) => !track.muted && !track.gainDb && !track.muteRanges?.length);
+  if (!untouched) return false;
+  let changed = false;
+  others.forEach((track, index) => {
+    if (reasons[index + 1]) {
+      track.muted = true;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+/** What a track says beside its name about why it started muted, and its tooltip. */
+export function startingMuteText(
+  reason: SourceTrackReason | null | undefined,
+  firstTrackName: string,
+): { label: string; tip: string } | null {
+  if (reason === "in_mix") {
+    return {
+      label: "In " + firstTrackName,
+      tip: firstTrackName + " already has this track mixed in, so it starts muted.",
+    };
+  }
+  if (reason === "silent") return { label: "Silent", tip: "This track has no sound, so it starts muted." };
+  return null;
 }

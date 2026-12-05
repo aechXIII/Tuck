@@ -82,7 +82,8 @@ class PlanOptions:
     source_audio_muted: bool
     source_audio_gain_db: float
     source_audio_segments: list[Segment] | None
-    source_audio_extra_tracks: list[SourceTrackSetting]
+    # None when nobody set them, so the planner starts them the way the page would
+    source_audio_extra_tracks: list[SourceTrackSetting] | None
     source_audio_mute_ranges: tuple[MuteRange, ...]
     audio_tracks: list[AudioTrack]
     mix_audio_tracks: bool
@@ -115,7 +116,7 @@ def resolve_plan_options(profile: Profile, request: PlanRequest | None) -> PlanO
     source_audio_muted = False
     source_audio_gain_db = 0.0
     source_audio_segments: list[Segment] | None = None
-    source_audio_extra_tracks: list[SourceTrackSetting] = []
+    source_audio_extra_tracks: list[SourceTrackSetting] | None = None
     source_audio_mute_ranges: tuple[MuteRange, ...] = ()
     audio_tracks: list[AudioTrack] = []
     # players, phones and chat apps mostly play only the first track, so sharing mixes them

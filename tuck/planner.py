@@ -65,6 +65,7 @@ from .models.gif import GifSettings
 from .motionade.chain import motionade_chain
 from .output_paths import export_directory, resolve_output_collision
 from .planner_options import resolve_plan_options
+from .source_tracks import starting_track_settings
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ def plan(
     source_audio_gain_db = options.source_audio_gain_db
     source_audio_segments = options.source_audio_segments
     source_audio_extra_tracks = options.source_audio_extra_tracks
+    if source_audio_extra_tracks is None:
+        source_audio_extra_tracks = starting_track_settings(source, info)
     audio_tracks = options.audio_tracks
     mix_audio_tracks = options.mix_audio_tracks
     even_out_loudness = options.even_out_loudness

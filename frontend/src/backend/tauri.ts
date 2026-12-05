@@ -62,6 +62,7 @@ import type {
   FoundSettingsList,
   AddedProfiles,
   SettingsPatch,
+  SourceTrackCheckPayload,
   ThumbnailPayload,
   UpdateCheck,
   UrlPayload,
@@ -101,6 +102,7 @@ type TauriBackendCommand =
   | { command: "probe_audio_file"; payload: { path: string } }
   | { command: "get_waveform"; payload: { path: string; track?: number } }
   | { command: "get_thumbnail"; payload: { path: string } }
+  | { command: "check_source_tracks"; payload: { path: string } }
   | { command: "get_media_url"; payload: { path: string } }
   | { command: "release_media_token"; payload: { token: string } }
   | { command: "analyze_cut"; payload: { path: string; work_id: string; background?: true } }
@@ -290,6 +292,14 @@ function isUrlPayload(value: unknown): value is UrlPayload {
     isJsonObject(value) &&
     typeof value.url === "string" &&
     (value.token === undefined || typeof value.token === "string")
+  );
+}
+
+function isSourceTrackCheckPayload(value: unknown): value is SourceTrackCheckPayload {
+  return (
+    isJsonObject(value) &&
+    Array.isArray(value.tracks) &&
+    value.tracks.every((reason) => reason === null || reason === "in_mix" || reason === "silent")
   );
 }
 
@@ -529,6 +539,14 @@ class TauriTransport implements TauriBackendClient {
       "getThumbnail",
       { command: "get_thumbnail", payload: { path } },
       isThumbnailPayload,
+    );
+  }
+
+  checkSourceTracks(path: string): Promise<BackendResult<SourceTrackCheckPayload>> {
+    return this.#request(
+      "checkSourceTracks",
+      { command: "check_source_tracks", payload: { path } },
+      isSourceTrackCheckPayload,
     );
   }
 

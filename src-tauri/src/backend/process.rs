@@ -880,6 +880,7 @@ impl BackendCommand {
             | Self::ProbeAudioFile { .. }
             | Self::GetWaveform { .. }
             | Self::GetThumbnail { .. }
+            | Self::CheckSourceTracks { .. }
             | Self::GetTimelineFrames { .. }
             | Self::ExportFrame { .. }
             | Self::GetMediaUrl { .. }

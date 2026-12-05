@@ -28,6 +28,8 @@ MEDIA_METHODS = frozenset(
         "probe_file",
         "probe_audio_file",
         "get_waveform",
+        # decodes every audio track once, about half a second for a minute of six tracks
+        "check_source_tracks",
         "get_thumbnail",
         "export_frame",
         "get_timeline_frames",

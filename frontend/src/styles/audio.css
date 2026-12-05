@@ -239,3 +239,35 @@ body.task-cut .audio-range-selection {
   right: 0;
   background: linear-gradient(to left, rgba(10, 10, 16, 0.75), transparent);
 }
+
+/* why a source track started muted, beside its name in Tracks and under it on the timeline */
+.mixer-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.mixer-identity .mixer-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.track-reason {
+  flex: 0 0 auto;
+  color: var(--dim);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: default;
+}
+.seq-head .track-reason {
+  grid-row: 2;
+  grid-column: 2 / span 2;
+  align-self: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* a lossless cut copies every track, so none starts muted there */
+body.task-cut .seq-row.source-extra .track-reason {
+  visibility: hidden;
+}

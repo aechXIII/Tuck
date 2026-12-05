@@ -9,7 +9,15 @@ const WAVEFORM = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="24"><path d="M20 4v16M60 2v20" stroke="white"/></svg>',
 );
 
-async function open(page: Page, audioStreamCount: number | undefined, waveform = WAVEFORM, native = false): Promise<void> {
+type Fixture = ReturnType<typeof healthyBackendFixture>;
+
+async function open(
+  page: Page,
+  audioStreamCount: number | undefined,
+  waveform = WAVEFORM,
+  native = false,
+  setUp: (fixture: Fixture) => void = () => undefined,
+): Promise<void> {
   const fixture = healthyBackendFixture();
   fixture.responses.pickFiles = { ok: true, files: [VIDEO] };
   fixture.responses.probeFile = {
@@ -23,6 +31,7 @@ async function open(page: Page, audioStreamCount: number | undefined, waveform =
   fixture.responses.getMediaUrl = { ok: true, url: "", token: "media-token" };
   fixture.responses.getThumbnail = { ok: true, thumbnail: "" };
   fixture.responses.releaseMediaToken = { ok: true };
+  setUp(fixture);
   await page.setViewportSize({ width: 1440, height: 900 });
   await installFakeBackend(page, fixture);
   // this spec's own shell stand-in, so the native version runs in every e2e run
@@ -165,4 +174,85 @@ test("a lossless cut keeps every track, so their mute buttons step aside", async
   await expect(mute).toBeDisabled();
   await expect(mute).toBeHidden();
   await expect(page.locator("#source-extra-tracks .seq-row")).not.toHaveClass(/muted/);
+});
+
+// a Medal recording: everything on the first track, then the same sounds again on their own
+const CHECKED = { ok: true, tracks: [null, "in_mix", "silent", null] };
+const muteButton = (page: Page, track: number) =>
+  page.locator("#source-extra-tracks .seq-track-mute").nth(track - 2);
+
+test("tracks the first one already holds, and silent ones, start muted and say why", async ({ page }) => {
+  await open(page, 4, WAVEFORM, false, (fixture) => { fixture.responses.checkSourceTracks = CHECKED; });
+
+  await expect(muteButton(page, 2)).toHaveAttribute("aria-pressed", "true");
+  await expect(muteButton(page, 3)).toHaveAttribute("aria-pressed", "true");
+  await expect(muteButton(page, 4)).toHaveAttribute("aria-pressed", "false");
+  const reasons = page.locator("#source-extra-tracks .track-reason");
+  await expect(reasons).toHaveText(["In Source audio", "Silent"]);
+  await expect(muteButton(page, 2)).toHaveAccessibleDescription("In Source audio");
+  await expect.poll(() => lastPlanRequest(page).then((request) => request?.source_audio_extra_tracks)).toEqual([
+    { muted: true, gain_db: 0 },
+    { muted: true, gain_db: 0 },
+    { muted: false, gain_db: 0 },
+  ]);
+  expect(await page.evaluate(() => (window.__tuckFakeBackendCalls ?? [])
+    .filter((call) => call.method === "checkSourceTracks").map((call) => call.args))).toEqual([[VIDEO]]);
+  // how the video opened, not an edit to undo
+  await expect(page.locator("#btn-undo")).not.toHaveAttribute("aria-label", /mute/);
+
+  await page.locator("#insp-tab-edit").click();
+  const mixer = page.locator("#audio-track-mixer");
+  await expect(mixer.locator(".track-reason")).toHaveText(["In Source audio", "Silent"]);
+  await mixer.getByRole("button", { name: "Unmute Source audio 2", exact: true }).click();
+  await expect(muteButton(page, 2)).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#btn-undo")).toHaveAttribute("aria-label", "Undo mute track");
+
+  // a lossless cut copies every track, so the labels step aside with the mute buttons
+  await page.getByRole("button", { name: "Lossless cut", exact: true }).click();
+  await expect(reasons.first()).toBeHidden();
+});
+
+test("a video's saved edits win over the check", async ({ page }) => {
+  const kept = {
+    version: 1,
+    segments: [{ start: 1, end: 4 }, { start: 6, end: 9 }],
+    activeSegment: 0,
+    crop: null,
+    cropAspect: "off",
+    rotation: 0,
+    flipHorizontal: false,
+    flipVertical: false,
+    sizingMode: "fit",
+    transformOverride: false,
+    transformIntentTouched: false,
+    markers: [],
+    audio: {
+      enabled: true,
+      sourceMuted: false,
+      sourceGainDb: 0,
+      extraTracks: [{ muted: false, gainDb: 0 }, { muted: false, gainDb: 0 }, { muted: true, gainDb: 0 }],
+      tracks: [],
+    },
+  };
+  await open(page, 4, WAVEFORM, false, (fixture) => {
+    fixture.responses.checkSourceTracks = CHECKED;
+    fixture.responses.loadSavedEdits = { ok: true, edits: kept };
+  });
+  await expect(page.locator(".tl-segment")).toHaveCount(2);
+  await expect(muteButton(page, 2)).toHaveAttribute("aria-pressed", "false");
+  await expect(muteButton(page, 4)).toHaveAttribute("aria-pressed", "true");
+  // undoing the restore goes back to how the video opened, muted tracks included
+  await page.locator("#btn-undo").click();
+  await expect(page.locator(".tl-segment")).toHaveCount(1);
+  await expect(muteButton(page, 2)).toHaveAttribute("aria-pressed", "true");
+  await expect(muteButton(page, 4)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a check that fails leaves every track playing", async ({ page }) => {
+  await open(page, 3, WAVEFORM, false, (fixture) => {
+    fixture.responses.checkSourceTracks = { ok: false, error: "FFmpeg stopped" };
+  });
+  await expect.poll(() => lastPlanRequest(page).then((request) => request?.source_audio_extra_tracks))
+    .toEqual([{ muted: false, gain_db: 0 }, { muted: false, gain_db: 0 }]);
+  await expect(page.locator("#source-extra-tracks .track-reason")).toHaveCount(0);
 });

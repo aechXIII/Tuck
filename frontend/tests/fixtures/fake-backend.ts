@@ -173,6 +173,7 @@ export async function installFakeBackend(
         getWaveform: (path: string, track?: number) =>
           respond("getWaveform", track ? [path, track] : [path]),
         getThumbnail: (path: string) => respond("getThumbnail", [path]),
+        checkSourceTracks: (path: string) => respond("checkSourceTracks", [path]),
         getTimelineFrames: async (path: string, start: number, step: number, count: number, mode: string, exact: boolean) => {
           const result = await respond("getTimelineFrames", [path,start,step,count,mode,exact]);
           if (!timelineSprites || (typeof result === "object" && result !== null && "ok" in result && result.ok === false)) return result;

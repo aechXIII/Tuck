@@ -40,6 +40,14 @@ export interface UrlPayload extends JsonObject {
   readonly url: string;
 }
 
+// why a video's audio track starts muted: the first track already has it in it, or it has no sound
+export type SourceTrackReason = "in_mix" | "silent";
+
+export interface SourceTrackCheckPayload extends JsonObject {
+  // one per track; the first track's is always null
+  readonly tracks: readonly (SourceTrackReason | null)[];
+}
+
 export interface ThumbnailPayload extends JsonObject {
   readonly thumbnail: string;
 }
@@ -297,6 +305,7 @@ export interface DomainBackendClient {
   // track counts a video's audio tracks from 0; leaving it out asks for the first
   getWaveform(path: string, track?: number): Promise<BackendResult<UrlPayload>>;
   getThumbnail(path: string): Promise<BackendResult<ThumbnailPayload>>;
+  checkSourceTracks(path: string): Promise<BackendResult<SourceTrackCheckPayload>>;
   getTimelineFrames(path: string, start: number, step: number, count: number, mode: "center" | "whole", exact: boolean): Promise<BackendResult<TimelineFramesPayload>>;
   getMediaUrl(path: string, track?: number): Promise<BackendResult<UrlPayload>>;
   releaseMediaToken(token: string): Promise<BackendResult<EmptyPayload>>;

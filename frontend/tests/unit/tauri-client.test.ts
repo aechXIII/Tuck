@@ -265,6 +265,28 @@ test("Tauri transport routes probeAudioFile through backend_request", async () =
   ]);
 });
 
+test("a source track check sends only the path and rejects reasons it doesn't know", async () => {
+  const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+  let reply: unknown = { ok: true, tracks: [null, "in_mix", "silent"] };
+  const client = createTauriBackendClient(async (command, args) => {
+    calls.push({ command, args });
+    return reply;
+  });
+
+  const result = await client.checkSourceTracks("medal.mp4");
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.ok && result.value.tracks, [null, "in_mix", "silent"]);
+  assert.deepEqual(calls, [
+    {
+      command: "backend_request",
+      args: { command: { command: "check_source_tracks", payload: { path: "medal.mp4" } } },
+    },
+  ]);
+
+  reply = { ok: true, tracks: [null, "quiet"] };
+  assert.equal((await client.checkSourceTracks("medal.mp4")).ok, false);
+});
+
 test("show export passes the full path to the native opener and preserves errors", async () => {
   const path = "C:\\Exports\\holiday, final.mp4";
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];

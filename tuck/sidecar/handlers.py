@@ -234,6 +234,10 @@ def _get_waveform(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.get_waveform(path, track)
 
 
+def _check_source_tracks(api: BridgeAPI, params: dict[str, object]) -> object:
+    return api.check_source_tracks(_string(params, "path"))
+
+
 def _get_thumbnail(api: BridgeAPI, params: dict[str, object]) -> object:
     return api.get_thumbnail(_string(params, "path"))
 
@@ -687,6 +691,7 @@ _HANDLERS: dict[str, Handler] = {
     "probe_file": _probe_file,
     "probe_audio_file": _probe_audio_file,
     "get_waveform": _get_waveform,
+    "check_source_tracks": _check_source_tracks,
     "get_thumbnail": _get_thumbnail,
     "get_media_url": _get_media_url,
     "release_media_token": _release_media_token,

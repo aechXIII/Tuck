@@ -88,6 +88,8 @@ export interface LibraryAudioHooks {
   selectVideo?: (clip: EditorClip | null) => void;
   disposeClip?: (clip: EditorClip) => void;
   onProbe?: (clip: EditorClip) => void;
+  // asks which audio tracks start muted; settles once they are set, or at once without a check
+  startSourceTracks?: (clip: EditorClip) => Promise<void>;
 }
 
 export interface LibraryHistoryHooks {
@@ -480,8 +482,11 @@ export function createLibrary(host: LibraryHost): LibraryApi {
         );
         host.audio?.onProbe?.(clip);
         host.applySelectedProfileTransform?.(clip, false);
-        // after the profile's crop, so a crop the video had wins over it
-        void host.savedEdits?.restore(path);
+        // after the profile's crop, so a crop the video had wins over it, and after the tracks
+        // that start muted, so mutes saved with the video win over those
+        const started = host.audio?.startSourceTracks?.(clip) ?? Promise.resolve();
+        // a check that fails mutes nothing, and the saved edits still come back
+        void started.catch(() => undefined).then(() => host.savedEdits?.restore(path));
         // its date, size and length are known now, so it takes its place in a chosen order
         applyLibraryOrder();
       }

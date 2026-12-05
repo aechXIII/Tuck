@@ -944,6 +944,16 @@ export function installAudioTimeline(host: AudioTimelineHost) {
       muteEl.setAttribute("aria-pressed", muted ? "true" : "false");
       muteEl.setAttribute("aria-label", muteEl.dataset.tip);
       head.append(iconEl, nameEl, muteEl);
+      const reason = Mutes.startingMuteText(clip?.sourceTrackReasons?.[streamIndex], "Source audio");
+      if (reason) {
+        const reasonEl = documentRef.createElement("span");
+        reasonEl.className = "track-reason";
+        reasonEl.id = "lane-reason-" + streamIndex;
+        reasonEl.textContent = reason.label;
+        reasonEl.dataset.tip = reason.tip;
+        muteEl.setAttribute("aria-describedby", reasonEl.id);
+        head.appendChild(reasonEl);
+      }
 
       const lane = documentRef.createElement("div");
       lane.className = "seq-lane audio-lane source-lane";
@@ -2263,6 +2273,21 @@ export function installAudioTimeline(host: AudioTimelineHost) {
     },
     loadTrackWaveforms: loadTrackWaveforms,
     openSavedTracks: openSavedTracks,
+    // which tracks start muted: ones the first track already has in it, and silent ones. Asked
+    // once a video, before its saved edits come back, so the mutes count as how it opened and
+    // edits saved earlier still win
+    startSourceTracks: async function (clip: EditorClip): Promise<void> {
+      if (clip.sourceTrackReasons || sourceTrackCount(clip) < 2 || !hasBackendClient()) return;
+      const result = await getBackendClient().checkSourceTracks(clip.path);
+      if (!result.ok || session.clips[clip.path] !== clip || clip.sourceTrackReasons) return;
+      if (!Array.isArray(result.value.tracks)) return;
+      clip.sourceTrackReasons = result.value.tracks;
+      const state = ensureState(clip);
+      if (!state) return;
+      Mutes.applyStartingMutes(clip.sourceTrackReasons, extraTracks(state));
+      if (selectedVideo() === clip) render();
+      setPlanDirty(clip);
+    },
     onProbe: function(clip: EditorClip | null | undefined) {
       ensureState(clip);
       if (selectedVideo() === clip) {

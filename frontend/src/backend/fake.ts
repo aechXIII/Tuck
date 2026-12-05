@@ -85,6 +85,14 @@ class DeterministicFakeBackend implements BackendClient {
     );
   }
 
+  checkSourceTracks(path: string) {
+    return this.#record(
+      "checkSourceTracks",
+      [path],
+      this.#responses.checkSourceTracks ?? success({ tracks: [] }),
+    );
+  }
+
   getTimelineFrames(path: string, start: number, step: number, count: number, mode: "center" | "whole", exact: boolean) {
     return this.#record("getTimelineFrames", [path, start, step, count, mode, exact],
       this.#responses.getTimelineFrames ?? notConfigured("Timeline pictures are not configured"));

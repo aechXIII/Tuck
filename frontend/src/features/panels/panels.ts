@@ -10,6 +10,7 @@ import type {
   ClipDetailsView as LibraryClipDetailsView,
   SourceSummaryValues,
 } from "../library/clip-details.ts";
+import { startingMuteText } from "../audio/mute-ranges.ts";
 import * as ClipDetails from "../library/clip-details.ts";
 import { visibleInspectorTab, type HideablePart } from "../settings/visibility.ts";
 export type { InspectorExportState } from "./inspector-ui.ts";
@@ -151,6 +152,8 @@ interface MixerRowModel {
   gain: number;
   removable: boolean;
   color: string;
+  // why a source track started muted, said beside its name
+  reason?: { label: string; tip: string } | null;
 }
 
 let active: PanelsApi | null = null;
@@ -477,6 +480,16 @@ export function installPanels(host: PanelsHost): PanelsApi {
     name.title = row.name;
     name.textContent = row.name;
     identityBody.appendChild(name);
+    let reasonId = "";
+    if (row.reason) {
+      const reason = doc.createElement("span");
+      reason.className = "track-reason";
+      reasonId = "mixer-reason-" + row.id.replace(/[^a-z0-9-]/gi, "-");
+      reason.id = reasonId;
+      reason.textContent = row.reason.label;
+      reason.dataset.tip = row.reason.tip;
+      identityBody.appendChild(reason);
+    }
     identity.append(code, identityBody);
 
     const actions = doc.createElement("div");
@@ -487,6 +500,7 @@ export function installPanels(host: PanelsHost): PanelsApi {
     mute.setAttribute("aria-pressed", row.muted ? "true" : "false");
     mute.setAttribute("aria-label", muteLabel);
     mute.dataset.tip = muteLabel;
+    if (reasonId) mute.setAttribute("aria-describedby", reasonId);
     mute.innerHTML =
       '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.2l3-2.7v9.4l-3-2.7H2z"></path><path class="mixer-sound-waves" d="M10.2 5.2a4 4 0 0 1 0 5.6"></path><path class="mixer-mute-cross" d="m10.2 6.2 3.4 3.6m0-3.6-3.4 3.6"></path></svg>';
     actions.appendChild(mute);
@@ -569,6 +583,7 @@ export function installPanels(host: PanelsHost): PanelsApi {
           gain: extra.gainDb,
           removable: false,
           color: "var(--audio-clip-fill)",
+          reason: startingMuteText(clip.sourceTrackReasons?.[index + 1], "Source audio"),
         });
         trackNumber += 1;
       });

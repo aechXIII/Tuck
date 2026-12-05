@@ -48,6 +48,9 @@ pub enum BackendCommand {
     GetThumbnail {
         path: String,
     },
+    CheckSourceTracks {
+        path: String,
+    },
     GetTimelineFrames {
         path: String,
         start: f64,
@@ -285,6 +288,7 @@ impl BackendCommand {
                 ("get_waveform", payload)
             }
             Self::GetThumbnail { path } => ("get_thumbnail", json!({ "path": path })),
+            Self::CheckSourceTracks { path } => ("check_source_tracks", json!({ "path": path })),
             Self::GetTimelineFrames {
                 path,
                 start,
@@ -1006,6 +1010,24 @@ mod tests {
             }))
             .is_err());
         }
+    }
+
+    #[test]
+    fn source_track_check_forwards_only_the_path() {
+        let request = serde_json::from_value::<BackendCommand>(json!({
+            "command": "check_source_tracks",
+            "payload": {"path": "/media/medal.mp4"},
+        }))
+        .unwrap()
+        .to_sidecar_request("r1")
+        .unwrap();
+        assert_eq!(request["method"], "check_source_tracks");
+        assert_eq!(request["params"], json!({"path": "/media/medal.mp4"}));
+        assert!(serde_json::from_value::<BackendCommand>(json!({
+            "command": "check_source_tracks",
+            "payload": {},
+        }))
+        .is_err());
     }
 
     #[test]

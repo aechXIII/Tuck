@@ -19,6 +19,7 @@ from ..encoding.vaapi import choose_encode_device
 from ..media_tools import find_ffmpeg, find_ffprobe, media_tool_environment
 from ..models.encoding_policy import VAAPI_ENCODERS
 from ..output_transaction import OutputTransaction
+from ..source_tracks import starting_mutes
 from .plan import (
     ENCODED_EXTENSION,
     MAX_JOIN_VIDEOS,
@@ -354,6 +355,15 @@ class JoinService:
         result: Path,
         duration: float,
     ) -> None:
+        sources = [
+            replace(
+                source,
+                muted_tracks=starting_mutes(
+                    source.path, len(source.audio_tracks), source.duration
+                ).muted,
+            )
+            for source in sources
+        ]
         failures: list[str] = []
         for encoder in encode_candidates(self._encoders()):
             vaapi_init: list[str] | None = None

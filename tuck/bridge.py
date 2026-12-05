@@ -133,6 +133,7 @@ from .settings_backup import SettingsBackupService
 from .settings_code import TASKS as CODE_TASKS
 from .settings_code import UNSHAREABLE, motionade_code, profile_code, read_code
 from .size_estimate import SizeEstimator
+from .source_tracks import starting_mutes
 from .timeline_frames import TILE_HEIGHT, TILE_WIDTH, validate_timeline_request
 
 logger = logging.getLogger(__name__)
@@ -473,6 +474,18 @@ class BridgeAPI:
             token = self._media_server.register_file(waveform)
             return {"ok": True, "url": self._media_server.get_url(token), "token": token}
 
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def check_source_tracks(self, path: str) -> BridgeResult:
+        """Why each of a video's audio tracks starts muted: "in_mix" for a track the first one
+        already has in it, "silent" for one with no sound, null for one that plays."""
+        try:
+            path = self._validate_path(path)
+            info = self._probe_once(path)
+            count = info.audio_stream_count if info.has_audio else 0
+            check = starting_mutes(path, count, info.duration)
+            return {"ok": True, "tracks": list(check.reasons)}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
