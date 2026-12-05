@@ -16,7 +16,7 @@ from tuck.models.motionade import (
     SvpStrings,
 )
 from tuck.motionade import job
-from tuck.motionade.resources import GIB, MemorySnapshot, plan_resources
+from tuck.motionade.resources import GIB, MIB, MemorySnapshot, plan_resources
 from tuck.motionade.strings import gpu_search, set_by, svp_options
 
 
@@ -59,9 +59,9 @@ def test_manual_strings_keep_their_own_search():
     assert "exact" not in _vectors(manual)
 
 
-def test_the_gpu_search_keeps_half_a_gib_more_video_memory_at_1440p():
+def test_the_gpu_search_keeps_more_video_memory_for_the_same_workers():
     snapshot = MemorySnapshot(64 * GIB, 64 * GIB, 16 * GIB)
-    cpu, gpu = (
+    exact, gpu = (
         plan_resources(
             snapshot,
             2560,
@@ -75,8 +75,10 @@ def test_the_gpu_search_keeps_half_a_gib_more_video_memory_at_1440p():
         )
         for searched in (False, True)
     )
-    assert gpu.gpu_bytes - cpu.gpu_bytes == GIB // 2
-    assert gpu.workers == cpu.workers
+    assert gpu.workers == exact.workers
+    # a quarter of a GiB and an eighth per slot at 1440p, with the planner's margin
+    extra = (256 + 128 * gpu.gpu_slots) * MIB * 5 / 4
+    assert gpu.gpu_bytes - exact.gpu_bytes == pytest.approx(extra, abs=1)
 
 
 def _vectors_sent(
@@ -127,8 +129,14 @@ def test_a_medium_export_asks_the_engine_for_the_gpu_search(tmp_path, monkeypatc
 
 
 def test_a_card_short_of_memory_keeps_its_workers_and_the_exact_search(tmp_path, monkeypatch):
-    # at 1440p a 12 GiB card would lose a render worker to the search's extra memory
-    assert "exact" not in _vectors_sent(tmp_path, monkeypatch, 12 * GIB)
+    # at 1440p a card with 5 GiB free would go from 11 render workers to 7 for the search
+    assert "exact" not in _vectors_sent(tmp_path, monkeypatch, 5 * GIB)
+
+
+def test_a_card_too_small_for_any_plan_keeps_the_gpu_search(tmp_path, monkeypatch):
+    # both plans start with the fewest workers here, and on a full card the exact search was
+    # the one that slowed down most
+    assert _vectors_sent(tmp_path, monkeypatch, 2 * GIB)["exact"] is False
 
 
 def test_linux_keeps_the_exact_search(tmp_path, monkeypatch):

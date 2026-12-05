@@ -28,7 +28,13 @@ from .chain import Chain, motionade_chain, source_frame_bounds
 from .diagnostics import read_tail, save_failure
 from .direct_decode import HARDWARE_DECODERS, INTEL_DECODERS, DirectDecode
 from .engine import RUNTIME_ABI, find_engine
-from .resources import MemorySnapshot, ResourceBudget, plan_resources, read_memory_snapshot
+from .resources import (
+    MemorySnapshot,
+    ResourceBudget,
+    describe_budget,
+    plan_resources,
+    read_memory_snapshot,
+)
 from .sections import render_sections
 from .source_origin import source_origin_tick
 from .strings import svp_options
@@ -561,11 +567,15 @@ def _make_stretch(
                 )
             except ValueError:
                 searched = None
-        # a card too small for the search's extra memory keeps its render workers instead
+        # a card too small for the search's extra memory keeps its render workers instead. One
+        # already short at the fewest workers keeps the search: on a card held to 1 GB free the
+        # exact search took 430 s and the GPU search 37 s, since Windows moves memory aside and
+        # the exact search slows down far more
         if searched is not None and searched.workers == budget.workers:
             budget = searched
         else:
             del vectors["exact"]
+    logger.info(describe_budget(snapshot, budget))
     if "gpu_qn" in smooth:
         smooth["gpu_qn"] = budget.gpu_slots
     threads, behind = _stream_window(info, chain, budget)

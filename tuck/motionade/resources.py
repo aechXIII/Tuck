@@ -1,8 +1,10 @@
 """How much memory a Motionade export may take, and how many pictures it renders at once.
 
-The numbers leave room rather than set hard limits. On Windows a process tree using 6 GiB of
-memory had about 15 GiB of commit, because the graphics card's buffers count against commit too,
-so memory, commit and graphics memory each get their own budget.
+The numbers leave room rather than set hard limits. On Windows the graphics card's buffers count
+against commit too, so memory, commit and graphics memory each get their own budget. When even
+the fewest workers don't fit, the export starts with them anyway: free graphics memory and
+memory are only a reading of the moment, Windows can move other programs' memory aside, and the
+memory guard below stops an export that really runs out.
 """
 
 from __future__ import annotations
@@ -28,6 +30,16 @@ POOL_BYTES = 256 * MIB
 MIN_CACHE = 256 * MIB
 MAX_CACHE = 4 * GIB
 NATIVE_READ_AHEAD = 64
+# graphics memory, measured 5 Dec on an RTX 4080 SUPER (Windows, NVENC) over 25 exports at 1080p
+# and 1440p, 2 to 11 workers, 11 to 41 windows and each search: the engine's and FFmpeg's
+# contexts take a fixed part, the rest grows with the picture, the GPU slots (each holds its
+# windows' accumulators) and a little with the workers. With the margin the estimate came out
+# 1.45 to 1.95 times the measured peak of the whole export
+DEVICE_FIXED = 768 * MIB
+DEVICE_MARGIN = Fraction(5, 4)
+# the buffers also count against commit, measured at up to 1.7 times their real size beside
+# the planned memory, so commit keeps one and a half times the estimate
+DEVICE_COMMIT = Fraction(3, 2)
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,8 @@ class ResourceBudget:
     gpu_bytes: int
     commit_bytes: int
     vram_known: bool
+    # what didn't fit even with the fewest workers: "graphics memory", "memory" or "commit"
+    short_of: str | None = None
 
 
 def _gpu_slots(workers: int, cpu_only: bool) -> int:
@@ -57,9 +71,8 @@ def _gpu_slots(workers: int, cpu_only: bool) -> int:
     Each slot holds one output picture from its first phase to its last, including the CPU
     work of each phase, so with Standard search two slots stayed full while the CPU was half
     idle. Four slots made Standard exports 9 to 14% faster at 1440p on a 16-thread CPU, gave
-    identical output, and did not slow Fast, Light or single-stage exports. With four slots
-    the two-stage 1440p export peaked at 4.3 GB of video memory, inside the device budget
-    reserved below. Eight slots were no faster than four.
+    identical output, and did not slow Fast, Light or single-stage exports. Eight slots were no
+    faster than four.
     """
     if workers < 4:
         return 1
@@ -125,20 +138,24 @@ def plan_resources(
         ),
     )
     step = max(1, math.ceil(source_rate / output_rate))
-    # graphics memory that doesn't grow with the workers: textures, cached source pairs and the
-    # renderer's pools. Standard search took 1.94 GiB more than the fast search estimate, so it
-    # keeps 2.5 GiB more at 1440p. Searching on the GPU peaked 0.43 GiB higher at 1440p, so it
-    # keeps half a GiB more
-    fixed_bytes = (
-        4 * GIB + (5 * GIB // 2 if refined_search else 0) + (GIB // 2 if gpu_search else 0)
-    )
-    fixed_device = math.ceil(Fraction(fixed_bytes * pixels, REFERENCE_PIXELS))
     fixed_host = 3 * GIB // 2 + 16 * frame_bytes
-    for workers in range(most, minimum - 1, -1):
-        scratch = workers * exposure_windows * frame_bytes * 4
-        device = 0 if cpu_only else fixed_device + scratch
-        if device > device_limit:
-            continue
+
+    def plan(workers: int) -> ResourceBudget:
+        slots = _gpu_slots(workers, cpu_only)
+        device = (
+            0
+            if cpu_only
+            else device_bytes(
+                pixels,
+                frame_bytes,
+                exposure_windows,
+                workers,
+                slots,
+                refined_search=refined_search,
+                gpu_search=gpu_search,
+            )
+        )
+        device_commit = math.ceil(device * DEVICE_COMMIT)
         # the engine asks for up to min(8 * workers + 1, 64) outputs ahead, so count their source
         # frames, not one window per worker; callbacks running at once can reach both ends of the
         # shutter, so both are kept
@@ -148,30 +165,87 @@ def plan_resources(
         source_frames = behind + ahead + 1  # the currently requested picture is retained too
         base = fixed_host + source_frames * frame_bytes + POOL_BYTES
         if cpu_only:
-            base += scratch
-        cache_limit = min(GIB if cpu_only else MAX_CACHE, host_limit - base)
+            base += workers * exposure_windows * frame_bytes * 4
+        host_room = (host_limit - base) // MIB * MIB
+        cache = min(GIB if cpu_only else MAX_CACHE, host_room)
         if commit_limit is not None:
-            cache_limit = min(cache_limit, commit_limit - device - base)
-        cache = cache_limit // MIB * MIB
-        if cache < MIN_CACHE:
-            continue
+            cache = min(cache, (commit_limit - device_commit - base) // MIB * MIB)
+        short_of = None
+        if device > device_limit:
+            short_of = "graphics memory"
+        elif cache < MIN_CACHE:
+            short_of = "memory" if host_room < MIN_CACHE else "commit"
+        cache = max(MIN_CACHE, cache)
         host = base + cache
         return ResourceBudget(
             workers=workers,
             cache_bytes=cache,
             source_frames=source_frames,
-            gpu_slots=_gpu_slots(workers, cpu_only),
+            gpu_slots=slots,
             behind_frames=behind,
             ahead_frames=ahead,
             host_bytes=host,
             gpu_bytes=device,
-            commit_bytes=host + device,
+            commit_bytes=host + device_commit,
             vram_known=known,
+            short_of=short_of,
         )
-    raise ValueError(
-        "These motion settings exceed available memory, system commit or the frame-cache budget. "
-        "Free memory or reduce the exposure workload."
-    )
+
+    for workers in range(most, minimum, -1):
+        budget = plan(workers)
+        if budget.short_of is None:
+            return budget
+    return plan(minimum)
+
+
+def device_bytes(
+    pixels: int,
+    frame_bytes: int,
+    exposure_windows: int,
+    workers: int,
+    gpu_slots: int,
+    *,
+    refined_search: bool,
+    gpu_search: bool,
+) -> int:
+    """Graphics memory the whole export may take, FFmpeg's decoding and encoding included.
+
+    At 1440p the GPU search took about a quarter of a GiB more, plus an eighth per slot; the
+    refine pass of Fast and Medium added only about 40 MiB per slot.
+    """
+    scaled_mib = 512 + (256 if gpu_search else 0) + workers * 32
+    slot_mib = 48 + (40 if refined_search else 0) + (128 if gpu_search else 0)
+    scaled = (scaled_mib + gpu_slots * slot_mib) * MIB * Fraction(pixels, REFERENCE_PIXELS)
+    accumulators = gpu_slots * exposure_windows * 2 * frame_bytes
+    return math.ceil((DEVICE_FIXED + scaled + accumulators) * DEVICE_MARGIN)
+
+
+def describe_budget(snapshot: MemorySnapshot, budget: ResourceBudget) -> str:
+    """One log line saying what the plan took from what was free, for reports of slow exports."""
+
+    def gib(value: int) -> str:
+        return f"{value / GIB:.1f}"
+
+    def count(number: int, name: str) -> str:
+        return f"{number} {name}{'' if number == 1 else 's'}"
+
+    vram = snapshot.available_vram_bytes
+    parts = [
+        f"{count(budget.workers, 'worker')}, {count(budget.gpu_slots, 'GPU slot')}, "
+        f"{budget.cache_bytes // MIB} MiB frame cache",
+        f"graphics memory {gib(budget.gpu_bytes)} of {gib(vram)} GiB free"
+        if vram is not None
+        else f"graphics memory {gib(budget.gpu_bytes)} GiB, free amount unknown",
+        f"memory {gib(budget.host_bytes)} of {gib(snapshot.available_ram_bytes)} GiB free",
+    ]
+    if snapshot.commit_headroom_bytes is not None:
+        parts.append(
+            f"commit {gib(budget.commit_bytes)} of {gib(snapshot.commit_headroom_bytes)} GiB free"
+        )
+    line = "Motionade memory plan: " + "; ".join(parts)
+    if budget.short_of is not None:
+        line += f"; short of {budget.short_of}, so it starts with the fewest workers"
+    return line
 
 
 def linux_memory_snapshot(
