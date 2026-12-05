@@ -251,7 +251,7 @@ def test_adding_a_cut_to_exports_does_not_read_the_whole_source(api, planned_cut
     def no_hash(path, cancel):
         pytest.fail("the source is hashed when its export starts, not when it is added")
 
-    monkeypatch.setattr(service, "source_identity", no_hash)
+    monkeypatch.setattr(service, "index_identity", no_hash)
     monkeypatch.setattr(analysis, "source_identity", no_hash)
     request, preview = planned_cut
     result = api.enqueue_with_options({**request, "plan_fingerprint": preview["fingerprint"]})

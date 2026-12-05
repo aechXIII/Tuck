@@ -9,7 +9,7 @@ from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from threading import Event
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from ..media_libraries import load_media_libraries
 from .bitstream import nal_length_size, nal_units
@@ -45,6 +45,21 @@ INTRA_ONLY = {
 }
 # codecs whose key frames are always clean entry points
 CLEAN_KEY_FRAMES = {"av1", "vp8", "vp9"}
+
+
+class Readable(Protocol):
+    """A file the demuxer can read in place of a path."""
+
+    def read(self, size: int = -1, /) -> bytes: ...
+
+    def seek(self, offset: int, whence: int = 0, /) -> int: ...
+
+    def tell(self) -> int: ...
+
+
+# the demuxer asks a Python file for this much at a time; PyAV's 32 KiB meant half a million
+# calls into Python for a 16 GB recording
+READ_BUFFER_BYTES = 1024 * 1024
 
 
 class TimelineError(ValueError):
@@ -433,14 +448,20 @@ def scan_timeline(
     *,
     max_packets: int = MAX_PACKETS,
     check_cancel: Callable[[Event], None] = _check,
+    source: Readable | None = None,
 ) -> MediaTimeline:
-    """Read every packet once, keeping only timing and entry-point facts."""
+    """Read every packet once, keeping only timing and entry-point facts.
+
+    `source`, when given, is `path` opened by the caller, and the packets are read through it.
+    """
     load_media_libraries()
     import av
     from av.error import FFmpegError
 
     try:
-        with av.open(path) as container:
+        with (
+            av.open(source, "r", buffer_size=READ_BUFFER_BYTES) if source else av.open(path)
+        ) as container:
             video = main_video(container)
             if video is None:
                 raise TimelineError("unsupported_stream", "This file has no video to cut.")

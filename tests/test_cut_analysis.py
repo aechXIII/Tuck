@@ -270,22 +270,21 @@ def test_truncated_file_is_a_real_error(media_tools, tmp_path):
         analyzer()(source, Event(), lambda _: None, ffprobe=media_tools.ffprobe)
 
 
-def test_reading_keyframes_hashes_the_video_before_and_after_the_scan_only(
+def test_reading_keyframes_signs_an_mp4_before_and_after_the_scan_only(
     media_tools, tmp_path, monkeypatch
 ):
-    from tuck.cutting import analysis, service
+    from tuck.cutting import analysis
     from tuck.cutting.service import CutAnalysisService
 
     path = create_source(media_tools, tmp_path / "source.mp4")
     hashes = []
-    identity = analysis.source_identity
+    fingerprint = analysis.index_fingerprint
 
-    def counted(source, cancel, like=None):
+    def counted(source, cancel, check):
         hashes.append(source)
-        return identity(source, cancel, like)
+        return fingerprint(source, cancel, check)
 
-    monkeypatch.setattr(analysis, "source_identity", counted)
-    monkeypatch.setattr(service, "source_identity", counted)
+    monkeypatch.setattr(analysis, "index_fingerprint", counted)
 
     def scan(source, cancel, progress, known):
         return analysis.analyze_source(source, cancel, progress, known, ffprobe=media_tools.ffprobe)
@@ -700,7 +699,7 @@ def test_the_checked_scan_waits_until_the_preview_lets_it_read(tmp_path):
 
     def scan(source, cancel, progress, known):
         scanned.set()
-        return _quick_analysis(known)
+        return _quick_analysis(known, source)
 
     cut_service = CutAnalysisService(scanner=scan, previewer=preview, version=lambda: "test")
     try:
@@ -733,20 +732,148 @@ def test_file_hash_covers_every_piece_in_order(tmp_path, monkeypatch):
     assert analysis.source_identity(path, Event()).signature != identity.signature
 
 
-def test_keyframes_show_while_the_video_is_still_being_hashed(media_tools, tmp_path, monkeypatch):
+def _signing_reader_file(tmp_path, monkeypatch):
+    import random
+
+    from tuck.cutting import analysis
+
+    monkeypatch.setattr(analysis, "HASH_PIECE_BYTES", 4096)
+    monkeypatch.setattr(analysis, "KEPT_PIECES", 2)
+    monkeypatch.setattr(analysis, "MAX_SKIP_BYTES", 16384)
+    path = tmp_path / "source.mkv"
+    path.write_bytes(random.Random(7).randbytes(100_000 + 123))
+    return path
+
+
+def _change_in_place(path, offset):
+    import os
+
+    stat = path.stat()
+    with path.open("r+b") as file:
+        file.seek(offset)
+        byte = file.read(1)
+        file.seek(offset)
+        file.write(bytes([byte[0] ^ 1]))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def test_a_scan_signs_the_bytes_it_reads_as_the_file_hash_does(tmp_path, monkeypatch):
+    from tuck.cutting.analysis import SigningReader, source_identity
+
+    path = _signing_reader_file(tmp_path, monkeypatch)
+    size = path.stat().st_size
+    with SigningReader(path, Event()) as reader:
+        reader.read(5000)
+        # the end, read as an MKV opens, is checked once the signature gets there
+        reader.seek(-3000, 2)
+        reader.read(3000)
+        # read again, partly signed already
+        reader.seek(100)
+        reader.read(9000)
+        # a short jump is read for the signature, a long one is checked later
+        reader.seek(20_000)
+        reader.read(4000)
+        reader.seek(60_000)
+        reader.read(1000)
+        reader.seek(size - 10)
+        reader.read(100)
+        assert reader.tell() == size
+        identity = reader.finish()
+    assert identity == source_identity(path, Event())
+
+
+@pytest.mark.parametrize("case", ["read again", "read ahead"])
+def test_a_scan_that_read_other_bytes_than_it_signed_is_refused(tmp_path, monkeypatch, case):
+    from tuck.cutting.analysis import CutAnalysisError, SigningReader
+
+    path = _signing_reader_file(tmp_path, monkeypatch)
+    with SigningReader(path, Event()) as reader:
+        reader.read(8192)
+        if case == "read again":
+            _change_in_place(path, 100)
+            reader.seek(0)
+            reader.read(8192)
+        else:
+            reader.seek(-3000, 2)
+            reader.read(3000)
+            _change_in_place(path, path.stat().st_size - 1000)
+        with pytest.raises(CutAnalysisError, match="changed"):
+            reader.finish()
+
+
+def test_an_mkv_is_read_once_for_its_keyframes_and_its_signature(
+    media_tools, tmp_path, monkeypatch
+):
+    from tuck.cutting import analysis
+
+    path = create_source(media_tools, tmp_path / "source.mkv", duration=6, gop=30)
+    expected = analysis.source_identity(path, Event())
+    hashed = []
+    real = analysis.source_identity
+
+    def counted(source, cancel, like=None):
+        hashed.append(source)
+        return real(source, cancel, like)
+
+    monkeypatch.setattr(analysis, "source_identity", counted)
+    result = analyzer()(path, Event(), lambda _: None, ffprobe=media_tools.ffprobe)
+    assert hashed == []
+    assert result.identity == expected
+    assert len(result.keyframes) == 6
+    # given the identity a plan saved, as an export that reads the keyframes again does
+    again = analyzer()(path, Event(), lambda _: None, expected, ffprobe=media_tools.ffprobe)
+    assert again.identity == expected and hashed == []
+    _change_in_place(path, path.stat().st_size // 2)
+    with pytest.raises(analysis.CutAnalysisError, match="changed"):
+        analyzer()(path, Event(), lambda _: None, expected, ffprobe=media_tools.ffprobe)
+
+
+def test_an_mkv_opened_again_is_found_by_its_size_and_time(media_tools, tmp_path):
+    from tuck.cutting.analysis import source_identity
+    from tuck.cutting.service import CutAnalysisService
+
+    path = create_source(media_tools, tmp_path / "source.mkv", duration=3)
+    calls = []
+
+    def scan(source, cancel, progress, known):
+        calls.append(known)
+        return analyzer()(source, cancel, progress, known, ffprobe=media_tools.ffprobe)
+
+    service = CutAnalysisService(scanner=scan)
+
+    def run(work_id):
+        service.start(path, work_id)
+        wait_until(lambda: service.get(path).status in {"ready", "failed"}, timeout=10)
+        return service.get(path)
+
+    try:
+        first = run("one")
+        assert first.status == "ready" and calls == [None]
+        assert run("two").analysis is first.analysis and calls == [None]
+        # an edit that keeps the size and time isn't seen here; the export's check of every
+        # byte turns its cut away
+        _change_in_place(path, path.stat().st_size // 2)
+        kept = run("three").analysis
+        assert kept is first.analysis and len(calls) == 1
+        assert source_identity(path, Event(), kept.identity) != kept.identity
+    finally:
+        service.close()
+
+
+def test_keyframes_show_while_the_video_is_still_being_signed(media_tools, tmp_path, monkeypatch):
     from tuck.cutting import service
     from tuck.cutting.service import CutAnalysisService
 
     path = create_source(media_tools, tmp_path / "source.mp4", duration=6)
     hashing, release = Event(), Event()
-    identity = service.source_identity
+    identity = service.index_identity
 
     def slow_hash(source, cancel):
         hashing.set()
         assert release.wait(10)
         return identity(source, cancel)
 
-    monkeypatch.setattr(service, "source_identity", slow_hash)
+    monkeypatch.setattr(service, "index_identity", slow_hash)
     cut_service = CutAnalysisService(
         scanner=lambda source, cancel, progress, known: analyzer()(
             source, cancel, progress, known, ffprobe=media_tools.ffprobe
@@ -802,9 +929,13 @@ def test_a_pass_that_is_behind_cannot_take_keyframes_back(tmp_path):
         cut_service.close()
 
 
-def _quick_analysis(identity):
-    from tuck.models.cutting import CutAnalysis, MediaTime
+def _quick_analysis(identity, source):
+    from tuck.models.cutting import CutAnalysis, MediaTime, SourceIdentity
 
+    if identity is None:
+        # a video the scan signs gets its identity from the scan
+        stat = source.stat()
+        identity = SourceIdentity(str(source.resolve()), stat.st_size, stat.st_mtime_ns, "test")
     return CutAnalysis(
         identity=identity,
         streams=(),
@@ -834,7 +965,7 @@ def test_reading_ahead_waits_for_the_video_on_screen_and_gives_way_to_it(tmp_pat
         started.append(source.name)
         while not gates[source.name].wait(0.01):
             check_cancel(cancel)
-        return _quick_analysis(identity)
+        return _quick_analysis(identity, source)
 
     service = CutAnalysisService(scanner=scan, previewer=lambda *_: None)
 
@@ -867,7 +998,7 @@ def test_reading_ahead_never_pushes_out_the_videos_people_opened(tmp_path):
     from tuck.cutting.service import BACKGROUND_KEPT, CutAnalysisService
 
     def scan(source, cancel, progress, identity):
-        return _quick_analysis(identity)
+        return _quick_analysis(identity, source)
 
     service = CutAnalysisService(scanner=scan, previewer=lambda *_: None)
     opened = tmp_path / "opened.mp4"
@@ -896,10 +1027,12 @@ def test_a_long_recording_fits_within_the_cut_limit():
     assert 3 * 3600 * packets_a_second <= MAX_PACKETS
 
 
-def _sized_analysis(identity, packets):
+def _sized_analysis(identity, source, packets):
     from dataclasses import replace
 
-    return replace(_quick_analysis(identity), frames=tuple(Fraction(n, 30) for n in range(packets)))
+    return replace(
+        _quick_analysis(identity, source), frames=tuple(Fraction(n, 30) for n in range(packets))
+    )
 
 
 def test_long_videos_opened_in_turn_do_not_all_stay_in_memory(tmp_path, monkeypatch):
@@ -907,7 +1040,7 @@ def test_long_videos_opened_in_turn_do_not_all_stay_in_memory(tmp_path, monkeypa
 
     monkeypatch.setattr(cut_service, "KEPT_PACKETS", 10)
     service = cut_service.CutAnalysisService(
-        scanner=lambda source, cancel, progress, identity: _sized_analysis(identity, 6),
+        scanner=lambda source, cancel, progress, identity: _sized_analysis(identity, source, 6),
         previewer=lambda *_: None,
     )
     first, second, ahead, later = (

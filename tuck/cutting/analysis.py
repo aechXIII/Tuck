@@ -14,6 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from fractions import Fraction
 from functools import cache
 from pathlib import Path
@@ -33,20 +34,29 @@ from ..models.cutting import (
     TrackPackets,
 )
 from ..request_work import RequestWork
-from .mp4_index import FINGERPRINT_PREFIX, index_fingerprint
+from .mp4_index import FINGERPRINT_PREFIX, index_fingerprint, index_timeline
 from .timeline import (
     MAX_PACKETS,
     MediaTimeline,
     TimelineError,
     is_clean_entry,
     read_timeline,
+    scan_timeline,
     sweep_keyframes,
 )
 
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 HASH_PIECE_BYTES = 2 * 1024 * 1024
 HASH_THREADS = 4
+# a jump this short is read for the signature as the demuxer makes it; a longer one (an MKV's
+# Cues at the end, read as it opens) is checked once the signature gets that far
+MAX_SKIP_BYTES = 64 * 1024 * 1024
+# reads ahead of the signature kept to check, and the last pieces signed kept for reads again
+MAX_AHEAD_BYTES = 64 * 1024 * 1024
+KEPT_PIECES = 4
 ProgressCallback = Callable[[AnalysisProgress], None]
+# a scan's timeline (None for a video it can't cut), what it couldn't confirm, and its issues
+Scanned = tuple[MediaTimeline | None, tuple[CutIssue, ...], tuple[CutIssue, ...]]
 logger = logging.getLogger(__name__)
 
 
@@ -105,19 +115,12 @@ def source_identity(
     and any identity made by hashing every byte (`like`, from a plan saved before), is hashed
     whole, so two signatures are always made the same way before they're compared.
     """
-    resolved = path.resolve(strict=True)
-    if not resolved.is_file():
-        raise ValueError("Choose a video file")
-    before = resolved.stat()
+    resolved = _video_file(path)
     if like is None or like.signature.startswith(FINGERPRINT_PREFIX):
-        signature = index_fingerprint(resolved, cancel, check_cancel)
-        if signature is not None:
-            after = resolved.stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise CutAnalysisError(
-                    "source_changed", "The video changed. Read its keyframes again."
-                )
-            return SourceIdentity(str(resolved), after.st_size, after.st_mtime_ns, signature)
+        identity = _index_identity(resolved, cancel)
+        if identity is not None:
+            return identity
+    before = resolved.stat()
     # the signature hashes the list of piece hashes: the file is still read once, front to
     # back, but its pieces are hashed on several threads
     digest = hashlib.sha256()
@@ -160,6 +163,174 @@ def _fill(source: io.FileIO, piece: bytearray) -> int:
 
 def _piece_digest(piece: memoryview) -> bytes:
     return hashlib.sha256(piece).digest()
+
+
+def _video_file(path: Path) -> Path:
+    resolved = path.resolve(strict=True)
+    if not resolved.is_file():
+        raise ValueError("Choose a video file")
+    return resolved
+
+
+class _Ahead:
+    """Bytes the demuxer read ahead of the signature, compared once the signature gets there."""
+
+    def __init__(self, start: int, data: memoryview) -> None:
+        self.start = start
+        self.end = start + len(data)
+        self.expected = hashlib.sha256(data).digest()
+        self.signed = hashlib.sha256()
+
+
+class SigningReader:
+    """The video as a file for the demuxer, signed byte by byte as the demuxer reads it.
+
+    The signature is the one `source_identity` makes, but from the very bytes the scan reads,
+    so the file is read once instead of twice and the keyframes always belong to the bytes
+    signed. Bytes the demuxer skips are read here; bytes it reads again or ahead of the
+    signature are compared with the signed ones, and a difference means the file changed.
+    """
+
+    def __init__(self, path: Path, cancel: Event) -> None:
+        self._path = path
+        self._cancel = cancel
+        with ExitStack() as resources:
+            self._before = path.stat()
+            self._file = resources.enter_context(path.open("rb", buffering=0))
+            self._side = resources.enter_context(path.open("rb", buffering=0))
+            self._pool = resources.enter_context(
+                ThreadPoolExecutor(HASH_THREADS, thread_name_prefix="tuck-cut-hash")
+            )
+            self._resources = resources.pop_all()
+        self._digest = hashlib.sha256()
+        self._pending: deque[Future[bytes]] = deque()
+        self._kept: deque[tuple[int, bytearray]] = deque(maxlen=KEPT_PIECES)
+        self._piece = bytearray(HASH_PIECE_BYTES)
+        self._pos = 0
+        # everything before this is signed
+        self._signed = 0
+        self._ahead: list[_Ahead] = []
+        self._ahead_bytes = 0
+        self._changed = False
+
+    def __enter__(self) -> SigningReader:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for pending in self._pending:
+            pending.cancel()
+        self._resources.close()
+
+    def read(self, size: int = -1, /) -> bytes:
+        start = self._pos
+        data = self._file.read(size)
+        self._pos += len(data)
+        if data:
+            self._take(start, memoryview(data))
+        return data
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET, /) -> int:
+        self._pos = self._file.seek(offset, whence)
+        return self._pos
+
+    def tell(self) -> int:
+        return self._pos
+
+    def finish(self) -> SourceIdentity:
+        """Sign what the demuxer didn't read and return the video's identity."""
+        self._sign_to(None)
+        if self._signed % HASH_PIECE_BYTES:
+            piece = memoryview(self._piece)[: self._signed % HASH_PIECE_BYTES]
+            self._pending.append(self._pool.submit(_piece_digest, piece))
+        while self._pending:
+            self._digest.update(self._pending.popleft().result())
+        check_cancel(self._cancel)
+        after = self._path.stat()
+        before = self._before
+        # a read ahead past the end means the file got shorter after the demuxer read it
+        if (
+            self._changed
+            or self._ahead
+            or (before.st_size, before.st_mtime_ns, before.st_ino)
+            != (after.st_size, after.st_mtime_ns, after.st_ino)
+        ):
+            raise CutAnalysisError("source_changed", "The video changed. Read its keyframes again.")
+        return SourceIdentity(
+            str(self._path), after.st_size, after.st_mtime_ns, self._digest.hexdigest()
+        )
+
+    def _take(self, start: int, data: memoryview) -> None:
+        if start > self._signed + MAX_SKIP_BYTES:
+            if self._ahead_bytes + len(data) <= MAX_AHEAD_BYTES:
+                self._ahead.append(_Ahead(start, data))
+                self._ahead_bytes += len(data)
+            # past that, those bytes are covered as before: an edit that stays is caught when
+            # the export signs the file again
+            return
+        if start > self._signed:
+            self._sign_to(start)
+            if self._signed < start:
+                self._changed = True
+                return
+        end = start + len(data)
+        if start < self._signed:
+            self._compare(start, data[: min(end, self._signed) - start])
+        if end > self._signed:
+            self._sign(data[self._signed - start :])
+
+    def _sign_to(self, end: int | None) -> None:
+        """Sign the bytes from where the signature is up to `end`, or to the end of the file."""
+        self._side.seek(self._signed)
+        while end is None or self._signed < end:
+            check_cancel(self._cancel)
+            want = HASH_PIECE_BYTES if end is None else min(HASH_PIECE_BYTES, end - self._signed)
+            chunk = self._side.read(want)
+            if not chunk:
+                break
+            self._sign(memoryview(chunk))
+
+    def _sign(self, data: memoryview) -> None:
+        start, end = self._signed, self._signed + len(data)
+        for ahead in self._ahead:
+            low, high = max(ahead.start, start), min(ahead.end, end)
+            if low < high:
+                ahead.signed.update(data[low - start : high - start])
+        for ahead in [a for a in self._ahead if a.end <= end]:
+            self._changed |= ahead.signed.digest() != ahead.expected
+            self._ahead.remove(ahead)
+            self._ahead_bytes -= ahead.end - ahead.start
+        while data:
+            at = self._signed % HASH_PIECE_BYTES
+            take = min(len(data), HASH_PIECE_BYTES - at)
+            self._piece[at : at + take] = data[:take]
+            data = data[take:]
+            self._signed += take
+            if at + take == HASH_PIECE_BYTES:
+                self._seal()
+
+    def _seal(self) -> None:
+        # pieces are hashed on several threads, as source_identity hashes them
+        piece = self._piece
+        self._pending.append(self._pool.submit(_piece_digest, memoryview(piece)))
+        self._kept.append((self._signed // HASH_PIECE_BYTES - 1, piece))
+        self._piece = bytearray(HASH_PIECE_BYTES)
+        while len(self._pending) > HASH_THREADS * 2:
+            self._digest.update(self._pending.popleft().result())
+
+    def _compare(self, start: int, data: memoryview) -> None:
+        """Compare bytes the demuxer read again with the ones signed."""
+        current = self._signed // HASH_PIECE_BYTES
+        pieces = dict(self._kept)
+        while data and not self._changed:
+            index, at = divmod(start, HASH_PIECE_BYTES)
+            piece = self._piece if index == current else pieces.get(index)
+            if piece is None:
+                # too far back to compare; covered as before by the export's own check
+                return
+            take = min(len(data), HASH_PIECE_BYTES - at)
+            self._changed = memoryview(piece)[at : at + take] != data[:take]
+            data = data[take:]
+            start += take
 
 
 def read_inventory(
@@ -321,26 +492,39 @@ def analyze_source(
 ) -> CutAnalysis:
     """Read the keyframes and packet timing of `path`.
 
-    `identity` is a hash the caller has just taken of these bytes, so it is not taken twice.
-    The bytes are hashed again after the scan: an edit that keeps the size and time and is
-    later undone must not leave keyframes from other bytes paired with this hash.
+    `identity`, when given, is what the video must still be. An MP4 or MOV is signed by its
+    index before the scan and again after it. Any other video is signed by the scan itself
+    (`SigningReader`), so its keyframes always belong to the bytes signed: signing it before
+    and after left an edit made during the scan and undone later paired with the wrong bytes.
     """
     check_cancel(cancel)
     binary = ffprobe or find_ffprobe()
     if not binary:
         raise CutAnalysisError("analysis_failed", "FFprobe is not available.")
     version = analysis_version(binary)
+    resolved = _video_file(path)
     with ThreadPoolExecutor(1, thread_name_prefix="tuck-cut-inventory") as pool:
         # ffprobe runs as its own process, so the track list is read while the packets are
-        inventory = pool.submit(read_inventory, path.resolve(strict=True), cancel, binary)
+        inventory = pool.submit(read_inventory, resolved, cancel, binary)
         try:
-            if identity is None:
-                identity = source_identity(path, cancel)
-            scanned = _scan(identity, cancel, on_progress, max_packets)
-            if source_identity(Path(identity.path), cancel, identity) != identity:
-                raise CutAnalysisError(
-                    "source_changed", "The video changed. Read its keyframes again."
-                )
+            if identity is None or identity.signature.startswith(FINGERPRINT_PREFIX):
+                expected = identity or index_identity(resolved, cancel)
+            else:
+                expected = None
+            if expected is None:
+                scanned, signed = _signed_scan(resolved, cancel, on_progress, max_packets)
+                if identity is not None and signed != identity:
+                    raise CutAnalysisError(
+                        "source_changed", "The video changed. Read its keyframes again."
+                    )
+                identity = signed
+            else:
+                identity = expected
+                scanned = _scan(identity.path, cancel, on_progress, max_packets)
+                if source_identity(resolved, cancel, identity) != identity:
+                    raise CutAnalysisError(
+                        "source_changed", "The video changed. Read its keyframes again."
+                    )
         except Exception:
             # a file ffprobe cannot describe reports that, as it did before the scan ran alongside
             inventory.result()
@@ -353,9 +537,62 @@ def analyze_source(
     return _analysis(identity, streams, version, timeline, unverified, issues, on_progress)
 
 
+def index_identity(path: Path, cancel: Event) -> SourceIdentity | None:
+    """The identity of an MP4 or MOV, signed by its index; None for a video the scan signs."""
+    return _index_identity(_video_file(path), cancel)
+
+
+def _index_identity(resolved: Path, cancel: Event) -> SourceIdentity | None:
+    before = resolved.stat()
+    signature = index_fingerprint(resolved, cancel, check_cancel)
+    if signature is None:
+        return None
+    after = resolved.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise CutAnalysisError("source_changed", "The video changed. Read its keyframes again.")
+    return SourceIdentity(str(resolved), after.st_size, after.st_mtime_ns, signature)
+
+
+def _signed_scan(
+    path: Path, cancel: Event, on_progress: ProgressCallback, max_packets: int
+) -> tuple[Scanned, SourceIdentity]:
+    with SigningReader(path, cancel) as reader:
+
+        def read(
+            source: str,
+            cancel: Event,
+            progress: Callable[[tuple[Fraction, ...], Fraction], None],
+            *,
+            max_packets: int,
+            check_cancel: Callable[[Event], None],
+        ) -> MediaTimeline:
+            # an MP4 that can't be signed by its index may still be read from it; its bytes are
+            # then signed after the scan, as before
+            timeline = index_timeline(
+                source, cancel, progress, max_packets=max_packets, check_cancel=check_cancel
+            )
+            if timeline is not None:
+                return timeline
+            return scan_timeline(
+                source,
+                cancel,
+                progress,
+                max_packets=max_packets,
+                check_cancel=check_cancel,
+                source=reader,
+            )
+
+        scanned = _scan(str(path), cancel, on_progress, max_packets, read)
+        return scanned, reader.finish()
+
+
 def _scan(
-    identity: SourceIdentity, cancel: Event, on_progress: ProgressCallback, max_packets: int
-) -> tuple[MediaTimeline | None, tuple[CutIssue, ...], tuple[CutIssue, ...]]:
+    path: str,
+    cancel: Event,
+    on_progress: ProgressCallback,
+    max_packets: int,
+    read: Callable[..., MediaTimeline] = read_timeline,
+) -> Scanned:
     load_media_libraries()
     import av
     from av.error import FFmpegError
@@ -364,14 +601,12 @@ def _scan(
     timeline: MediaTimeline | None = None
     unverified: tuple[CutIssue, ...] = ()
     issues: tuple[CutIssue, ...] = ()
-    with av.open(identity.path) as probe:
+    with av.open(path) as probe:
         declared = Fraction(probe.duration or 0, av.time_base)
     progress = _progress_reporter(on_progress, declared)
     try:
-        timeline = read_timeline(
-            identity.path, cancel, progress, max_packets=max_packets, check_cancel=check_cancel
-        )
-        unverified = _unverified_notes(identity.path, timeline)
+        timeline = read(path, cancel, progress, max_packets=max_packets, check_cancel=check_cancel)
+        unverified = _unverified_notes(path, timeline)
     except TimelineError as exc:
         if exc.code not in {"unsupported_codec", "unsupported_stream"}:
             raise CutAnalysisError(exc.code, str(exc)) from exc

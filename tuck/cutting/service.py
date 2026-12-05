@@ -25,16 +25,18 @@ from .analysis import (
     ProgressCallback,
     analysis_version,
     analyze_source,
+    index_identity,
     preview_keyframes,
-    source_identity,
 )
+from .mp4_index import FINGERPRINT_PREFIX
 from .planner import CutPlanChanged, plan_cut
 from .timeline import MAX_PACKETS
 
-# the scanner is given the hash just taken, so the bytes are not hashed twice before the scan
-Scanner = Callable[[Path, Event, ProgressCallback, SourceIdentity], CutAnalysis]
-# shows keyframes while the checked scan waits for the file hash; nothing it finds is used to plan.
-# The checked scan starts once it calls the last argument or returns.
+# the scanner is given an MP4's identity, just signed from its index; any other video is signed
+# by the scan itself
+Scanner = Callable[[Path, Event, ProgressCallback, SourceIdentity | None], CutAnalysis]
+# shows keyframes before the checked scan has them; nothing it finds is used to plan. The
+# checked scan starts once it calls the last argument or returns.
 Previewer = Callable[[Path, Callable[[], bool], ProgressCallback, Callable[[], None]], None]
 logger = logging.getLogger(__name__)
 
@@ -267,6 +269,24 @@ class CutAnalysisService:
             self._history.clear()
             self._cache.clear()
 
+    def _cached(self, path: Path, known: SourceIdentity | None, version: str) -> CutAnalysis | None:
+        stat = path.stat()
+        with self._condition:
+            if known is not None:
+                return self._cache.get((known, version))
+            # a video the scan signs is found by its size and time: reading every byte to look
+            # it up was half the work again. One edited while keeping both is turned away when
+            # the export signs every byte
+            for (identity, kept), analysis in reversed(self._cache.items()):
+                if (
+                    kept == version
+                    and identity.path == str(path)
+                    and (identity.size, identity.mtime_ns) == (stat.st_size, stat.st_mtime_ns)
+                    and not identity.signature.startswith(FINGERPRINT_PREFIX)
+                ):
+                    return analysis
+            return None
+
     def _start_preview(self, work: _Work, report: ProgressCallback) -> Event:
         """Start the preview; the returned event is set once the checked scan may start."""
 
@@ -328,14 +348,16 @@ class CutAnalysisService:
             # the preview gives up on a slow walk by itself and stops when this work is cancelled
             released.wait()
             try:
-                key = (source_identity(work.path, work.cancel), self._version())
-                result = self._cache.get(key)
+                version = self._version()
+                known = index_identity(work.path, work.cancel)
+                result = self._cached(work.path, known, version)
                 if result is None:
-                    result = self._scanner(work.path, work.cancel, progress, key[0])
-                if result.identity != key[0]:
+                    result = self._scanner(work.path, work.cancel, progress, known)
+                if known is not None and result.identity != known:
                     raise CutAnalysisError(
                         "source_changed", "The video changed. Read its keyframes again."
                     )
+                key = (result.identity, version)
                 with self._condition:
                     if self._current is work and not work.cancel.is_set():
                         self._cache[key] = result
