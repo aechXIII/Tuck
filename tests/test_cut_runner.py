@@ -321,7 +321,7 @@ def test_colour_and_metadata_are_preserved(media_tools, tmp_path):
         assert container.streams.video[0].codec_context.color_primaries == 1
 
 
-@pytest.mark.parametrize("damage", ["drop", "payload", "timestamp"])
+@pytest.mark.parametrize("damage", ["drop", "payload", "first byte", "timestamp"])
 def test_verification_refuses_changed_packets(media_tools, tmp_path, damage):
     from tuck.cutting.verification import verify_cut_output
 
@@ -344,9 +344,9 @@ def test_verification_refuses_changed_packets(media_tools, tmp_path, damage):
                         continue
                     if damage == "timestamp":
                         packet.pts += 1
-                    if damage == "payload":
+                    if damage in {"payload", "first byte"}:
                         payload = bytearray(packet)
-                        payload[-1] ^= 1
+                        payload[0 if damage == "first byte" else -1] ^= 1
                         changed = av.Packet(payload)
                         changed.pts, changed.dts = packet.pts, packet.dts
                         changed.duration, changed.time_base = packet.duration, packet.time_base

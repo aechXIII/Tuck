@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+import zlib
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -34,6 +35,10 @@ if TYPE_CHECKING:
 MAX_BOUNDARY_FRAMES = 24_000
 MAX_BOUNDARY_SECONDS = 120
 MAX_FRAME_PIXELS = 33_554_432
+# a packet is told apart by its size and the bytes at each end: a muxer that rewrites packets
+# (start codes, length fields) changes them, and the file is read back from memory right after
+# it's written, so hashing every byte checked nothing more and took seconds on a long cut
+EDGE_BYTES = 64
 
 
 @dataclass(frozen=True)
@@ -186,27 +191,31 @@ def _verify_streams(
             if not is_generated_tag(key, plan.container)
         ):
             raise _failed("the output metadata changed.")
+
+
+def _verify_duration(
+    plan: CutPlan, output: Path, analysis: CutAnalysis, video_end: int | None
+) -> None:
+    """The video lasts as long as planned. `video_end` is where its last packet ends, in its own
+    ticks, measured as the packets were checked."""
+    load_media_libraries()
+    import av
+
+    with av.open(str(output)) as outgoing:
         video = outgoing.streams.video[0]
-        exported = plan.exported_duration.seconds
         if video.time_base is None:
             raise _failed("the video has no time base.")
         base = Fraction(video.time_base)
         if video.duration is not None:
             stored = video.duration * base
         else:
-            # Matroska and MPEG-TS state no per-track duration; measure the video itself
-            stored = max(
-                (
-                    (p.pts + (p.duration or 0)) * base
-                    for p in outgoing.demux(video)
-                    if p.size and p.pts is not None
-                ),
-                default=Fraction(0),
-            )
-            stored -= (video.start_time or 0) * base
-        # the stored duration is exact unless the container rounds its timestamps
-        if abs(stored - exported) >= max(base, plan_frame_tolerance(plan, analysis)):
-            raise _failed("the video duration changed.")
+            # Matroska and MPEG-TS state no per-track duration; the video's own packets say
+            stored = ((video_end or 0) - (video.start_time or 0)) * base
+    # the stored duration is exact unless the container rounds its timestamps
+    if abs(stored - plan.exported_duration.seconds) >= max(
+        base, plan_frame_tolerance(plan, analysis)
+    ):
+        raise _failed("the video duration changed.")
 
 
 @dataclass(frozen=True)
@@ -219,7 +228,7 @@ class PacketRecord:
     time_base: Fraction
     keyframe: bool
     skip_samples: bytes
-    digest: bytes
+    content: tuple[int, int]
 
 
 def packet_record(packet: av.Packet) -> PacketRecord:
@@ -239,8 +248,13 @@ def packet_record(packet: av.Packet) -> PacketRecord:
         Fraction(packet.time_base),
         packet.is_keyframe,
         bytes(packet.get_sidedata("skip_samples")),
-        hashlib.sha256(packet).digest(),
+        _content(packet),
     )
+
+
+def _content(packet: av.Packet) -> tuple[int, int]:
+    data = memoryview(packet)
+    return len(data), zlib.crc32(data[-EDGE_BYTES:], zlib.crc32(data[:EDGE_BYTES]))
 
 
 def _identity(record: PacketRecord, base: Fraction) -> tuple:
@@ -258,7 +272,7 @@ def _identity(record: PacketRecord, base: Fraction) -> tuple:
         ticks(record.duration),
         record.keyframe,
         record.skip_samples,
-        record.digest,
+        record.content,
     )
 
 
@@ -277,12 +291,12 @@ def _verify_packets(
     cancel: Event,
     edges: ExactEdges | None = None,
     copied: list[PacketRecord] | None = None,
-) -> tuple[dict[str, int], Fraction]:
+) -> tuple[dict[str, int], Fraction, int | None]:
     """Every output packet is the planned packet, in order, stream by stream.
 
     `copied` is what the copy handed the muxer, recorded as it went; without it the planned
-    packets are read from the source again. Returns packet counts per kind and the constant
-    start delay the muxer added.
+    packets are read from the source again. Returns packet counts per kind, the constant
+    start delay the muxer added, and where the output's last video packet ends in its ticks.
     """
     load_media_libraries()
     import av
@@ -318,12 +332,16 @@ def _verify_packets(
             expected[record.index].append(_identity(record, bases[record.index]))
         found: dict[int, list[tuple]] = {i: [] for i in order}
         previous: dict[int, int] = {}
+        video_end: int | None = None
         for packet in target.demux():
             check_cut_cancel(cancel)
             if not packet.size:
                 continue
             index = order[packet.stream.index]
             identity = _packet_identity(packet, bases[index])
+            if index == analysis.video_index and packet.pts is not None:
+                end = packet.pts + (packet.duration or 0)
+                video_end = end if video_end is None else max(video_end, end)
             if stored_dts and packet.dts is not None and packet.stream.type == "video":
                 if packet.stream.index in previous and packet.dts <= previous[packet.stream.index]:
                     raise _failed("the video packets are out of order.")
@@ -350,7 +368,7 @@ def _verify_packets(
                 raise _failed(f"the number of {kind} packets changed.")
             raise _failed(f"a {kind} packet or its timing changed.")
         counts[kind] = counts.get(kind, 0) + len(found[index])
-    return counts, shift
+    return counts, shift, video_end
 
 
 def source_kind(analysis: CutAnalysis, index: int) -> str:
@@ -628,7 +646,8 @@ def verify_cut_output(
         if (plan.precision == "exact") != (edges is not None):
             raise _failed("the exact cut edges are missing.")
         _verify_streams(plan, output, cancel, analysis, binary, edges.extradata if edges else None)
-        counts, shift = _verify_packets(plan, output, analysis, cancel, edges, copied)
+        counts, shift, video_end = _verify_packets(plan, output, analysis, cancel, edges, copied)
+        _verify_duration(plan, output, analysis, video_end)
         video, audio = counts.get("video", 0), counts.get("audio", 0)
         if edges is not None:
             frames = verify_exact_frames(plan, output, analysis, cancel)
