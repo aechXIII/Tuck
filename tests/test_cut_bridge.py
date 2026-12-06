@@ -500,24 +500,22 @@ def test_a_read_ahead_says_so_and_anything_else_is_refused(api, monkeypatch, tmp
     path.write_bytes(b"fixture")
     calls = []
 
-    def start(source, work_id, *, background):
-        calls.append((work_id, background))
+    def start(source, work_id, *, background, again):
+        calls.append((work_id, background, again))
         return api._cut_analysis.get(source)
 
     monkeypatch.setattr(api._cut_analysis, "start", start)
-    for work_id, extra in (("screen", {}), ("ahead", {"background": True})):
+    reads = (("screen", {}), ("ahead", {"background": True}), ("again", {"again": True}))
+    for work_id, extra in reads:
         response = dispatch(
             api, Request(work_id, "analyze_cut", {"path": str(path), "work_id": work_id, **extra})
         )
         assert response.ok
-    assert calls == [("screen", False), ("ahead", True)]
-    for background in (1, "yes", None):
-        bad = dispatch(
-            api,
-            Request(
-                "bad",
-                "analyze_cut",
-                {"path": str(path), "work_id": "x", "background": background},
-            ),
-        )
-        assert bad.error.code == "INVALID_REQUEST"
+    assert calls == [("screen", False, False), ("ahead", True, False), ("again", False, True)]
+    for name in ("background", "again"):
+        for value in (1, "yes", None):
+            bad = dispatch(
+                api,
+                Request("bad", "analyze_cut", {"path": str(path), "work_id": "x", name: value}),
+            )
+            assert bad.error.code == "INVALID_REQUEST"

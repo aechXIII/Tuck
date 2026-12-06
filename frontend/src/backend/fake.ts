@@ -155,10 +155,10 @@ class DeterministicFakeBackend implements BackendClient {
     return this.#record("clearSavedEdits", [path], this.#responses.clearSavedEdits ?? success({}));
   }
 
-  analyzeCut(path: string, workId: string, background = false) {
+  analyzeCut(path: string, workId: string, background = false, again = false) {
     return this.#record(
       "analyzeCut",
-      background ? [path, workId, true] : [path, workId],
+      again ? [path, workId, background, true] : background ? [path, workId, true] : [path, workId],
       this.#responses.analyzeCut ?? notConfigured("No cut analysis fixture is configured."),
     );
   }

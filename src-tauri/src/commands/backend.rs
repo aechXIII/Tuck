@@ -86,6 +86,9 @@ pub enum BackendCommand {
         // a read ahead for a video that isn't on screen; it waits behind the one that is
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         background: bool,
+        // Read keyframes again: read the file even when an earlier read of it is kept
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     GetCutAnalysis {
         path: String,
@@ -332,10 +335,14 @@ impl BackendCommand {
                 path,
                 work_id,
                 background,
+                again,
             } => {
                 let mut payload = json!({ "path": path, "work_id": work_id });
                 if *background {
                     payload["background"] = json!(true);
+                }
+                if *again {
+                    payload["again"] = json!(true);
                 }
                 ("analyze_cut", payload)
             }
@@ -902,6 +909,37 @@ mod tests {
         assert!(serde_json::from_value::<BackendCommand>(json!({
             "command": "analyze_cut",
             "payload": {"path": "/media/a.mp4", "work_id": "w3", "background": "yes"},
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn reading_keyframes_again_is_forwarded_only_when_asked_for() {
+        let again = serde_json::from_value::<BackendCommand>(json!({
+            "command": "analyze_cut",
+            "payload": {"path": "/media/a.mp4", "work_id": "w1", "again": true},
+        }))
+        .unwrap()
+        .to_sidecar_request("r1")
+        .unwrap();
+        assert_eq!(
+            again["params"],
+            json!({"path": "/media/a.mp4", "work_id": "w1", "again": true})
+        );
+        let plain = serde_json::from_value::<BackendCommand>(json!({
+            "command": "analyze_cut",
+            "payload": {"path": "/media/a.mp4", "work_id": "w2", "again": false},
+        }))
+        .unwrap()
+        .to_sidecar_request("r2")
+        .unwrap();
+        assert_eq!(
+            plain["params"],
+            json!({"path": "/media/a.mp4", "work_id": "w2"})
+        );
+        assert!(serde_json::from_value::<BackendCommand>(json!({
+            "command": "analyze_cut",
+            "payload": {"path": "/media/a.mp4", "work_id": "w3", "again": 1},
         }))
         .is_err());
     }

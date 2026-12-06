@@ -10,6 +10,8 @@ export interface CutClipState {
   precision: "keyframes" | "exact";
   includeAudio: boolean;
   workId: string | null;
+  // Read keyframes again was pressed: the next read ignores any earlier read of the file
+  readAgain: boolean;
   error: string;
   // the last answer on Exact, kept while a new plan is prepared so the control does not flicker
   exactAvailable: boolean;
@@ -27,7 +29,7 @@ export type CutEvent =
   | {type:"audio"; value:boolean};
 
 export function createCutState(): CutClipState {
-  return {generation:0,requestKey:"",plan:null,shown:null,analysis:null,precision:"keyframes",includeAudio:true,workId:null,error:"",exactAvailable:false};
+  return {generation:0,requestKey:"",plan:null,shown:null,analysis:null,precision:"keyframes",includeAudio:true,workId:null,readAgain:false,error:"",exactAvailable:false};
 }
 
 export function reduceCutState(state: CutClipState, event: CutEvent): CutClipState {
@@ -37,12 +39,12 @@ export function reduceCutState(state: CutClipState, event: CutEvent): CutClipSta
       ? {...state,plan:event.plan,shown:event.plan,error:"",exactAvailable:event.plan.exact_available}
       : {...state,analysis:event.analysis,workId:event.analysis.work_id};
   }
-  if (event.type === "scan") return {...state,workId:event.workId};
+  if (event.type === "scan") return {...state,workId:event.workId,readAgain:false};
   if (event.type === "failed") {
     const plan = event.plan === undefined ? state.plan : event.plan;
     return {...state,plan,shown:plan ?? state.shown,error:event.message,exactAvailable:plan ? plan.exact_available : state.exactAvailable};
   }
-  if (event.type === "retry") return {...state,plan:null,shown:null,error:""};
+  if (event.type === "retry") return {...state,plan:null,shown:null,analysis:null,readAgain:true,error:""};
   if (event.type === "request" && event.key === state.requestKey) return state;
   const change = event.type === "request" ? {requestKey:event.key}
     : event.type === "precision" ? {precision:event.value}

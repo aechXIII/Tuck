@@ -489,10 +489,12 @@ class BridgeAPI:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def analyze_cut(self, path: str, work_id: str, *, background: bool = False) -> BridgeResult:
+    def analyze_cut(
+        self, path: str, work_id: str, *, background: bool = False, again: bool = False
+    ) -> BridgeResult:
         try:
             source = Path(validate_path(path))
-            snapshot = self._cut_analysis.start(source, work_id, background=background)
+            snapshot = self._cut_analysis.start(source, work_id, background=background, again=again)
             return {"ok": True, **analysis_snapshot_dict(snapshot)}
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": str(exc), "code": "analysis_failed", "field": "cut"}

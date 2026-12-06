@@ -167,5 +167,8 @@ test("failures, retries and scans change only this clip's cut state", () => {
   assert.equal(replaced.exactAvailable, false);
   const retried = reduceCutState(failed, {type:"retry"});
   assert.deepEqual([retried.plan, retried.error, retried.generation], [null, "", failed.generation]);
-  assert.equal(reduceCutState(retried, {type:"scan", workId:"scan-2"}).workId, "scan-2");
+  // Read keyframes again forgets the keyframes held and asks for a fresh read, once
+  assert.deepEqual([retried.analysis, retried.readAgain], [null, true]);
+  const scanning = reduceCutState(retried, {type:"scan", workId:"scan-2"});
+  assert.deepEqual([scanning.workId, scanning.readAgain], ["scan-2", false]);
 });

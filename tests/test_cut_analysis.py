@@ -213,6 +213,39 @@ def test_analysis_cache_checks_content_and_tool_version(media_tools, tmp_path):
         service.close()
 
 
+def test_reading_again_ignores_the_kept_result(media_tools, tmp_path):
+    from tuck.cutting.service import CutAnalysisService
+
+    path = create_source(media_tools, tmp_path / "source.mp4")
+    calls = []
+
+    def scan(source, cancel, progress, identity):
+        calls.append(source)
+        return analyzer()(source, cancel, progress, identity, ffprobe=media_tools.ffprobe)
+
+    service = CutAnalysisService(scanner=scan)
+
+    def run(work_id, **again):
+        service.start(path, work_id, **again)
+        with service._condition:
+            assert service._condition.wait_for(
+                lambda: service.get(path).status in {"ready", "failed"}, timeout=10
+            )
+        assert service.get(path).status == "ready"
+
+    try:
+        run("one")
+        run("two")
+        assert len(calls) == 1
+        run("three", again=True)
+        assert len(calls) == 2
+        # the fresh result is kept for the next ordinary read
+        run("four")
+        assert len(calls) == 2
+    finally:
+        service.close()
+
+
 def test_progress_from_an_old_scan_cannot_update_a_new_job(media_tools, tmp_path):
     from tuck.cutting.service import CutAnalysisService
     from tuck.models.cutting import AnalysisProgress, MediaTime

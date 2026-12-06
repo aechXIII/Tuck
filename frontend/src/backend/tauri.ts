@@ -105,7 +105,7 @@ type TauriBackendCommand =
   | { command: "check_source_tracks"; payload: { path: string } }
   | { command: "get_media_url"; payload: { path: string } }
   | { command: "release_media_token"; payload: { token: string } }
-  | { command: "analyze_cut"; payload: { path: string; work_id: string; background?: true } }
+  | { command: "analyze_cut"; payload: { path: string; work_id: string; background?: true; again?: true } }
   | {
     command: "get_cut_analysis";
     payload: { path: string; keyframes_revision?: number; keyframes_from?: number };
@@ -602,10 +602,13 @@ class TauriTransport implements TauriBackendClient {
     return this.#request("clearSavedEdits", { command: "clear_saved_edits", payload: { path } }, isJsonObject);
   }
 
-  analyzeCut(path: string, workId: string, background = false): Promise<BackendResult<CutAnalysisPayload>> {
+  analyzeCut(path: string, workId: string, background = false, again = false): Promise<BackendResult<CutAnalysisPayload>> {
     return this.#request(
       "analyzeCut",
-      { command: "analyze_cut", payload: background ? { path, work_id: workId, background: true } : { path, work_id: workId } },
+      {
+        command: "analyze_cut",
+        payload: { path, work_id: workId, ...(background ? { background: true as const } : {}), ...(again ? { again: true as const } : {}) },
+      },
       isCutAnalysisPayload,
     );
   }

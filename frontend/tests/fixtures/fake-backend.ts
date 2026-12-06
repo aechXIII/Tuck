@@ -201,8 +201,8 @@ export async function installFakeBackend(
         cancelComparePreview: () => respond("cancelComparePreview", []),
         enqueueGif: (request: unknown) => respond("enqueueGif", [request]),
         exportFrame: (request: unknown) => respond("exportFrame", [request]),
-        analyzeCut: (path: string, workId: string, background?: boolean) =>
-          respond("analyzeCut", background ? [path, workId, true] : [path, workId]),
+        analyzeCut: (path: string, workId: string, background?: boolean, again?: boolean) =>
+          respond("analyzeCut", again ? [path, workId, background === true, true] : background ? [path, workId, true] : [path, workId]),
         getCutAnalysis: (path: string) => respond("getCutAnalysis", [path]),
         cancelCutWork: (workId: string) => respond("cancelCutWork", [workId]),
         joinVideos: (paths: readonly string[], workId: string) => respond("joinVideos", [paths, workId]),

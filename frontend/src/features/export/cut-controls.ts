@@ -145,14 +145,16 @@ export function installCutControls(deps: CutControlsDeps) {
     try {
       // each status read sends only the keyframes this clip doesn't hold yet
       let held = state(clip).analysis;
+      const again = state(clip).readAgain;
       let result = await client().getCutAnalysis(clip.path,keyframeCursor(held));
       if (!current()) return null;
       if (!result.ok) throw new Error(result.error.message);
-      if (["missing","cancelled","failed"].includes(result.value.status)) {
+      // Read keyframes again reads the file even when its keyframes are already known
+      if (again || ["missing","cancelled","failed"].includes(result.value.status)) {
         const workId = crypto.randomUUID();
         scanning = {clip,workId};
         clip.cutState = reduceCutState(state(clip),{type:"scan",workId});
-        result = await client().analyzeCut(clip.path,workId);
+        result = await client().analyzeCut(clip.path,workId,false,again);
       }
       while (current()) {
         if (!result.ok) throw new Error(result.error.message);

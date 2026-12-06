@@ -79,6 +79,8 @@ class _Work:
     cancel: Event = field(default_factory=Event)
     # read ahead for a video nobody is looking at; it waits its turn and never stops other work
     background: bool = False
+    # Read keyframes again: the file is read even when an earlier read of it is kept
+    again: bool = False
 
 
 class CutAnalysisService:
@@ -101,7 +103,9 @@ class CutAnalysisService:
         self._cache: OrderedDict[tuple[SourceIdentity, str], CutAnalysis] = OrderedDict()
         self._revisions = count(1)
 
-    def start(self, path: Path, work_id: str, *, background: bool = False) -> AnalysisSnapshot:
+    def start(
+        self, path: Path, work_id: str, *, background: bool = False, again: bool = False
+    ) -> AnalysisSnapshot:
         """Read a video's keyframes.
 
         A read for the video on screen goes first and stops whatever is being read; a
@@ -121,7 +125,7 @@ class CutAnalysisService:
                 AnalysisProgress(None, MediaTime(0)),
                 keyframes_revision=next(self._revisions),
             )
-            work = _Work(resolved, snapshot, background=background)
+            work = _Work(resolved, snapshot, background=background, again=again)
             replaced = self._history.get(str(resolved))
             if replaced is not None and replaced.snapshot.status in {"reading", "pending"}:
                 self._cancel_work(replaced)
@@ -350,7 +354,7 @@ class CutAnalysisService:
             try:
                 version = self._version()
                 known = index_identity(work.path, work.cancel)
-                result = self._cached(work.path, known, version)
+                result = None if work.again else self._cached(work.path, known, version)
                 if result is None:
                     result = self._scanner(work.path, work.cancel, progress, known)
                 if known is not None and result.identity != known:

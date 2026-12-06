@@ -41,15 +41,17 @@ test("join requests use their own allowlisted commands and check every answer", 
   }
 });
 
-test("a read ahead is asked for only when it is one", async () => {
+test("a read ahead and a read again are asked for only when they are one", async () => {
   const calls: unknown[] = [];
   const pending = { work_id: "w", status: "pending", progress: null, coverage_end: { ticks: "0", time_base_num: 1, time_base_den: 1 }, keyframes: [], issue: null, analysis: null };
   const client = createTauriBackendClient(async (_command, args) => { calls.push(args); return pending; });
   await client.analyzeCut("a.mp4", "w1", true);
   await client.analyzeCut("a.mp4", "w2");
+  await client.analyzeCut("a.mp4", "w3", false, true);
   assert.deepEqual(calls, [
     { command: { command: "analyze_cut", payload: { path: "a.mp4", work_id: "w1", background: true } } },
     { command: { command: "analyze_cut", payload: { path: "a.mp4", work_id: "w2" } } },
+    { command: { command: "analyze_cut", payload: { path: "a.mp4", work_id: "w3", again: true } } },
   ]);
 });
 

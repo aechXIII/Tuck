@@ -590,16 +590,19 @@ def _load_lut(api: BridgeAPI, params: dict[str, object]) -> object:
 
 def _analyze_cut(api: BridgeAPI, params: dict[str, object]) -> object:
     path, work_id = params.get("path"), params.get("work_id")
-    # a read ahead for a video that isn't on screen says so; one for the screen leaves it out
+    # a read ahead for a video that isn't on screen says so, and so does Read keyframes again;
+    # an ordinary read leaves both out
     background = params.get("background", False)
+    again = params.get("again", False)
     if (
-        set(params) - {"background"} != {"path", "work_id"}
+        set(params) - {"background", "again"} != {"path", "work_id"}
         or not isinstance(path, str)
         or not isinstance(work_id, str)
         or not isinstance(background, bool)
+        or not isinstance(again, bool)
     ):
         raise _ParameterError
-    return api.analyze_cut(path, work_id, background=background)
+    return api.analyze_cut(path, work_id, background=background, again=again)
 
 
 def _get_cut_analysis(api: BridgeAPI, params: dict[str, object]) -> object:

@@ -213,6 +213,31 @@ test("export errors stay visible until the cut is retried", async ({page}) => {
   await expect(page.locator("#btn-one")).toBeDisabled();
 });
 
+test("Read keyframes again reads the file again after a failed plan", async ({page}) => {
+  await setup(page);
+  await page.locator("#wf-l").click();
+  await expect(page.locator("#btn-one")).toBeEnabled();
+  // a plan the page turns away, as 0.8.0 did with every MP4
+  await page.evaluate(() => {
+    const backend = window.tuckBackendClient!;
+    const create = backend.createPlan.bind(backend);
+    (window as unknown as {__failPlans: boolean}).__failPlans = true;
+    backend.createPlan = (async (request: {operation?: string}) =>
+      request.operation === "cut" && (window as unknown as {__failPlans: boolean}).__failPlans
+        ? {ok:false,error:{code:"invalid_result",message:"Desktop backend method createPlan returned an invalid result"}}
+        : create(request as never)) as typeof backend.createPlan;
+  });
+  await page.locator("#cut-audio").uncheck();
+  await expect(page.locator("#cut-message")).toHaveText("Desktop backend method createPlan returned an invalid result");
+  const reads = () => page.evaluate(() => window.__tuckFakeBackendCalls?.filter(call => call.method === "analyzeCut").map(call => call.args));
+  const before = (await reads())?.length ?? 0;
+  await page.evaluate(() => { (window as unknown as {__failPlans: boolean}).__failPlans = false; });
+  await page.locator("#cut-reread").click();
+  await expect.poll(async () => (await reads())?.slice(before)).toEqual([[source, expect.any(String), false, true]]);
+  await expect(page.locator("#cut-message")).toBeHidden();
+  await expect(page.locator("#btn-one")).toBeEnabled();
+});
+
 test("export all uses the reviewed cut settings for each video", async ({page}) => {
   const files = [source,"C:/videos/Second.mp4","C:/videos/Third.mp4"];
   await setup(page,{files});
