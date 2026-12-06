@@ -1,3 +1,5 @@
+import io
+
 import pytest
 
 from tuck.app import _parse_sendto_args
@@ -235,6 +237,19 @@ class TestCLIIntegration:
         code = cli_main(["probe", str(sample_video_path), "--json"])
 
         assert code in (0, 1, 2)
+
+    def test_output_to_a_file_escapes_names_outside_the_code_page(
+        self, skip_if_no_ffprobe, sample_video_path, monkeypatch
+    ):
+        # as Windows writes output sent to a file or a pipe
+        video = sample_video_path.with_name("clip ✓.mp4")
+        sample_video_path.rename(video)
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        monkeypatch.setattr("sys.stdout", stdout)
+
+        assert cli_main(["probe", str(video)]) == 0
+        stdout.flush()
+        assert b"clip \\u2713.mp4" in stdout.buffer.getvalue()
 
     def test_compress_missing_profile(self, capsys):
         code = cli_main(["compress", "file.mp4", "--profile", "nonexistent"])

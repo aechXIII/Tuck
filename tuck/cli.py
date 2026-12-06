@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import sys
 from collections.abc import Callable
@@ -67,7 +68,16 @@ def _print_queue_header(profile, total: int) -> None:
 logger = logging.getLogger(__name__)
 
 
+def _escape_unencodable_output() -> None:
+    # output sent to a file or a pipe uses Windows' code page, which can't hold every file name
+    # ("clip ✓.mp4"), and a strict stream then stopped the export before it began
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _escape_unencodable_output()
 
     parser = _build_parser()
     args = parser.parse_args(argv)
