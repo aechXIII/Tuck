@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.1] - 2026-12-06
+
+### Changed
+
+- Doubled and silent audio tracks start muted
+- Lossless cut is ready sooner on MKV videos
+- Faster Lossless cut exports, especially long ones
+- Plain messages when Motionade runs low on memory
+
+### Fixed
+
+- Motionade refusing exports on 8 GB graphics cards
+- Lossless cut refusing MP4 videos
+- Read keyframes again showing the same error
+- Slow keyframe stepping on long videos
+- The starting Motionade profile disappearing
+- The command line failing on some file names
+
 ## [0.8.0] - 2026-12-01
 
 ### Motionade
