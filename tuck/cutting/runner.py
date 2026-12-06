@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import logging
 from collections.abc import Callable
 from fractions import Fraction
 from math import gcd
@@ -16,7 +17,7 @@ from ..output_transaction import OutputTransaction
 from .analysis import CutAnalysisError
 from .exact import ExactEdges, encode_edges, exact_packets
 from .output_timing import output_frame_count
-from .packets import check_cut_cancel, prepare_cut, selected_packets
+from .packets import SeekMissed, check_cut_cancel, prepare_cut, selected_packets
 from .planner import OUTPUT_FORMATS
 from .verification import (
     PacketRecord,
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
     from av.error import FFmpegError
     from av.stream import Stream
     from av.video.stream import VideoStream
+
+logger = logging.getLogger(__name__)
 
 _MP4_FAMILY = {"mp4", "mov", "3gp"}
 _UNMEASURED_STAGES = {
@@ -303,6 +306,25 @@ class CutRunner:
 
         Returns each packet as it was handed to the muxer, for the check that follows.
         """
+        try:
+            return self._copy(plan, analysis, result, muxer, edges, report, seek=True)
+        except SeekMissed:
+            logger.info(
+                "Lossless cut: the seek landed past what the cut needs, copying from the start"
+            )
+            return self._copy(plan, analysis, result, muxer, edges, report, seek=False)
+
+    def _copy(
+        self,
+        plan: CutPlan,
+        analysis: CutAnalysis,
+        result: Path,
+        muxer: str,
+        edges: ExactEdges | None,
+        report: Callable[[EncodeStage, str, float], None],
+        *,
+        seek: bool,
+    ) -> list[PacketRecord]:
         load_media_libraries()
         import av
 
@@ -326,7 +348,7 @@ class CutRunner:
             copied = 0
             records: list[PacketRecord] = []
             last_progress = -1
-            packets = selected_packets(incoming, plan, analysis, self._cancel)
+            packets = selected_packets(incoming, plan, analysis, self._cancel, seek=seek)
             if edges is not None:
                 packets = exact_packets(
                     packets,

@@ -570,3 +570,97 @@ def test_a_failed_cut_explains_itself_and_cleans_up(
     assert not Path(plan.output_path).exists()
     assert not list(tmp_path.glob(".tuck-*"))
     assert not list(tmp_path.glob("*.reserved"))
+
+
+class _CountingSource:
+    """A source container that counts the packets read from it."""
+
+    def __init__(self, container):
+        self._container = container
+        self.streams = container.streams
+        self.read = 0
+        self.seeks = 0
+
+    def seek(self, *args, **kwargs):
+        self.seeks += 1
+        return self._container.seek(*args, **kwargs)
+
+    def demux(self, *streams):
+        for packet in self._container.demux(*streams):
+            self.read += 1
+            yield packet
+
+
+def _written(path):
+    # Matroska writes a random segment ID into every file, so files are compared by packet
+    with av.open(str(path)) as container:
+        return [
+            (p.stream.index, p.pts, p.dts, p.duration, p.is_keyframe, bytes(p))
+            for p in container.demux()
+            if p.size
+        ]
+
+
+def _copied(plan, analysis, *, seek):
+    from tuck.cutting.packets import selected_packets
+    from tuck.cutting.verification import packet_record
+
+    with av.open(plan.identity.path) as container:
+        source = _CountingSource(container)
+        records = [
+            packet_record(p) for p in selected_packets(source, plan, analysis, Event(), seek=seek)
+        ]
+        return records, source
+
+
+@pytest.mark.parametrize("suffix", [".mp4", ".mkv"])
+def test_a_cut_reads_only_as_far_as_it_needs(media_tools, tmp_path, suffix):
+    source = create_source(media_tools, tmp_path / f"source{suffix}", duration=24, gop=30)
+    with av.open(str(source)) as container:
+        total = sum(1 for p in container.demux() if p.size)
+    analysis, plan = make_plan(media_tools, source, [(2, 4)], tmp_path / f"result{suffix}")
+    records, read = _copied(plan, analysis, seek=False)
+    assert records and read.read < total / 4
+    # from the middle, a seek skips what comes before and gives the same packets
+    analysis, plan = make_plan(media_tools, source, [(16, 18)], tmp_path / f"result{suffix}")
+    from_start, whole = _copied(plan, analysis, seek=False)
+    seeked, skipped = _copied(plan, analysis, seek=True)
+    assert skipped.seeks == 1 and skipped.read < whole.read / 2
+    assert seeked == from_start
+
+
+@pytest.mark.parametrize("suffix", [".mp4", ".mkv"])
+def test_a_seeked_export_is_the_same_file(media_tools, tmp_path, suffix, monkeypatch):
+    from tuck.cutting import packets
+
+    source = create_source(media_tools, tmp_path / f"source{suffix}", duration=24, gop=30)
+    ranges = [(10, 12), (16, 20)]
+    _, plan = make_plan(media_tools, source, ranges, tmp_path / f"seeked{suffix}")
+    seeked = _written(runner(media_tools).run(plan))
+    monkeypatch.setattr(packets, "SEEK_MARGIN", Fraction(1000))
+    _, plan = make_plan(media_tools, source, ranges, tmp_path / f"whole{suffix}")
+    assert _written(runner(media_tools).run(plan)) == seeked
+
+
+def test_a_seek_that_lands_too_late_copies_from_the_start(media_tools, tmp_path, monkeypatch):
+    from tuck.cutting import packets
+
+    source = create_source(media_tools, tmp_path / "source.mkv", duration=24, gop=30)
+    _, plan = make_plan(media_tools, source, [(16, 18)], tmp_path / "whole.mkv")
+    expected = _written(runner(media_tools).run(plan))
+    # aimed after the cut's start, the seek lands past frames the cut needs
+    monkeypatch.setattr(packets, "SEEK_MARGIN", Fraction(-3))
+    missed = []
+    real = packets._Landing.place
+
+    def place(self, packet, pts, counters):
+        try:
+            real(self, packet, pts, counters)
+        except packets.SeekMissed:
+            missed.append(packet.stream.type)
+            raise
+
+    monkeypatch.setattr(packets._Landing, "place", place)
+    _, plan = make_plan(media_tools, source, [(16, 18)], tmp_path / "late.mkv")
+    assert _written(runner(media_tools).run(plan)) == expected
+    assert missed

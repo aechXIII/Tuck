@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from fractions import Fraction
 from itertools import pairwise
@@ -20,6 +20,15 @@ from .timeline import MAX_PACKET_BYTES, MAX_PACKETS
 if TYPE_CHECKING:
     import av
     from av.container import InputContainer
+
+
+# a seek lands this far before the first packet a cut needs, since files interleave their
+# tracks loosely; landing too late is caught and the copy starts over from the beginning
+SEEK_MARGIN = Fraction(1)
+
+
+class SeekMissed(Exception):
+    """A seek landed after a packet the cut needs, or on a packet the analysis doesn't know."""
 
 
 def check_cut_cancel(cancel: Event) -> None:
@@ -162,8 +171,15 @@ def selected_packets(
     cancel: Event,
     *,
     kind: str | None = None,
+    seek: bool = False,
 ) -> Iterator[av.Packet]:
-    """Stream the planned packets with their joined output timestamps, without encoding."""
+    """Stream the planned packets with their joined output timestamps, without encoding.
+
+    Reading stops once every planned packet is out. With `seek`, reading starts shortly before
+    the first packet the cut needs instead of at the file's start; it raises `SeekMissed`
+    before anything is lost if the seek can't be trusted, and the caller copies again
+    without it.
+    """
     load_media_libraries()
     import av
 
@@ -188,11 +204,22 @@ def selected_packets(
     decoding = decode_times(presented, analysis.reorder_frames)
     decoded = 0
     tracks = _track_times(plan, analysis)
-    counters = dict.fromkeys(tracks, -1)
+    counters: dict[int, int | None] = dict.fromkeys(tracks, -1)
     wanted = [analysis.video_index, *tracks]
     streams = [
         s for s in incoming.streams if s.index in wanted and (kind is None or s.type == kind)
     ]
+    reading = {s.index for s in streams}
+    video_read = analysis.video_index in reading
+    # the last packet number each track needs; the video is done once every frame is out
+    last_needed = {
+        i: max(times) if times else -1 for i, (_, times) in tracks.items() if i in reading
+    }
+    # after the last frame, a few more are read: one the decoder held back would still belong
+    extra = 0
+    landing = _seek(incoming, plan, analysis, tracks, reading) if seek else None
+    if landing is not None:
+        counters = dict.fromkeys(tracks)
     for count, packet in enumerate(incoming.demux(*streams), 1):
         check_cut_cancel(cancel)
         if count > MAX_PACKETS or packet.size > MAX_PACKET_BYTES:
@@ -201,6 +228,8 @@ def selected_packets(
         if not packet.size or pts is None:
             continue
         stream_index = packet.stream.index
+        if landing is not None and stream_index in landing.unplaced:
+            landing.place(packet, pts, counters)
         base = bases.get(stream_index)
         if base is None:
             time_base = packet.time_base
@@ -221,6 +250,12 @@ def selected_packets(
         if stream_index == analysis.video_index:
             index = bisect_right(starts, pts) - 1
             if index < 0 or pts >= ends[index]:
+                if (not video_read or decoded == len(decoding)) and _tracks_done(
+                    counters, last_needed
+                ):
+                    extra += 1
+                    if extra > analysis.reorder_frames:
+                        return
                 continue
             if decoded >= len(decoding):
                 raise CutAnalysisError("plan_changed", "The video frames changed since analysis.")
@@ -235,10 +270,14 @@ def selected_packets(
             decoded += 1
             yield packet
             continue
-        counters[stream_index] += 1
+        counted = counters[stream_index]
+        number = (counted if counted is not None else -1) + 1
+        counters[stream_index] = number
         scale, times = tracks[stream_index]
-        placements = times.get(counters[stream_index])
+        placements = times.get(number)
         if not placements:
+            if not video_read and _tracks_done(counters, last_needed):
+                return
             continue
         divisor = scale * base.numerator
         for number, (start, duration) in enumerate(placements):
@@ -250,3 +289,83 @@ def selected_packets(
             if duration:
                 copy.duration = round_div(duration * base.denominator, divisor)
             yield copy
+
+
+def _tracks_done(counters: dict[int, int | None], last_needed: dict[int, int]) -> bool:
+    for index, last in last_needed.items():
+        counted = counters[index]
+        # a track the cut needs nothing from is done whether or not it was read
+        if last >= 0 and (counted is None or counted < last):
+            return False
+    return True
+
+
+class _Landing:
+    """Where a seek put each stream, worked out from the first packet read of it."""
+
+    def __init__(
+        self,
+        analysis: CutAnalysis,
+        first_frame: int,
+        first_needed: dict[int, int],
+    ) -> None:
+        self._analysis = analysis
+        self._first_frame = first_frame
+        self._first_needed = first_needed
+        self.unplaced = {analysis.video_index, *first_needed}
+
+    def place(self, packet: av.Packet, pts: int, counters: dict[int, int | None]) -> None:
+        index = packet.stream.index
+        self.unplaced.discard(index)
+        if index == self._analysis.video_index:
+            # the copy starts on a keyframe at or before the first frame kept
+            if pts > self._first_frame or not packet.is_keyframe:
+                raise SeekMissed
+            return
+        base = packet.time_base
+        if base is None:
+            raise SeekMissed
+        track = next(t for t in self._analysis.tracks if t.index == index)
+        whole = track.whole_times
+        start = (pts * Fraction(base) - self._analysis.origin.seconds) * whole.denominator
+        number = bisect_left(whole.starts, start)
+        # the packet must be one the analysis counted, and the only one at that time
+        if (
+            start.denominator != 1
+            or number >= len(whole.starts)
+            or whole.starts[number] != start
+            or (number + 1 < len(whole.starts) and whole.starts[number + 1] == start)
+            or number > self._first_needed[index]
+        ):
+            raise SeekMissed
+        counters[index] = number - 1
+
+
+def _seek(
+    incoming: InputContainer,
+    plan: CutPlan,
+    analysis: CutAnalysis,
+    tracks: dict[int, tuple[int, dict[int, list[tuple[int, int]]]]],
+    reading: set[int],
+) -> _Landing | None:
+    """Seek shortly before the first packet the cut needs; None when reading from the start."""
+    segments = [s for s in plan.segments if s.start_kind != "collapsed"]
+    video = incoming.streams[analysis.video_index]
+    if not segments or video.time_base is None or analysis.video_index not in reading:
+        return None
+    origin = analysis.origin.seconds
+    first = segments[0].resolved.start.seconds
+    earliest = first
+    first_needed: dict[int, int] = {}
+    by_index = {t.index: t for t in analysis.tracks}
+    for index, (_, times) in tracks.items():
+        if index not in reading or not times:
+            continue
+        first_needed[index] = min(times)
+        earliest = min(earliest, by_index[index].packets[first_needed[index]].start.seconds)
+    target = earliest - SEEK_MARGIN
+    if target <= 0:
+        return None
+    base = Fraction(video.time_base)
+    incoming.seek(int((target + origin) / base), stream=video, backward=True, any_frame=False)
+    return _Landing(analysis, ticks_from(first + origin, base), first_needed)
