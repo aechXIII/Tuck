@@ -427,6 +427,7 @@ class FFmpegEngine:
         """Motionade's frames, made once into the workspace; every encode attempt reads them."""
         from ..motionade.chain import motionade_chain
         from ..motionade.job import prepare_motionade
+        from ..motionade.resources import MotionadeMemoryError
         from ..motionade.timing import timeline_duration
         from ..motionade.verification import verify_frames
 
@@ -465,6 +466,8 @@ class FFmpegEngine:
             verify_frames(output, rate, expected, check_cancel)
         except EncodeCancelled:
             raise
+        except MotionadeMemoryError as exc:
+            raise EncodeError(str(exc), stderr=exc.detail) from exc
         except ValueError as exc:
             raise EncodeError(str(exc)) from exc
 
@@ -1360,6 +1363,7 @@ class FFmpegEngine:
         from ..motionade.chain import motionade_chain
         from ..motionade.diagnostics import read_tail
         from ..motionade.job import prepare_motionade
+        from ..motionade.resources import MotionadeMemoryError
         from ..motionade.timing import timeline_duration
         from ..motionade.verification import verify_frames
 
@@ -1404,7 +1408,10 @@ class FFmpegEngine:
             raise
         except ValueError as exc:
             log = output.with_suffix(".encode.log")
-            detail = read_tail(log, _MAX_STDERR_DIAG) if log.is_file() else str(exc)
+            if isinstance(exc, MotionadeMemoryError):
+                detail = exc.detail
+            else:
+                detail = read_tail(log, _MAX_STDERR_DIAG) if log.is_file() else str(exc)
             self._last_stderr = detail
             raise EncodeError(str(exc), stderr=detail) from exc
         return output

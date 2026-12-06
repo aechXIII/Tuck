@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, TypeAlias
 from tuck.media_libraries import load_media_libraries
 from tuck.motionade.direct_decode import DirectDecode, Planes, open_direct, packed_planes
 from tuck.motionade.engine import RUNTIME_ABI
-from tuck.motionade.resources import MemoryGuard
+from tuck.motionade.resources import MemoryGuard, MotionadeMemoryError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -656,7 +656,7 @@ def render(payload: dict[str, object]) -> None:
             return packed_planes(picture, width, height)
         return picture
 
-    failures: list[str] = []
+    failures: list[Exception] = []
     memory_guard = MemoryGuard() if "resources" in payload else None
 
     @ReadFrame
@@ -686,7 +686,7 @@ def render(payload: dict[str, object]) -> None:
                 destination[:, :plane_width] = pictures[plane]
             return 0
         except (ValueError, IndexError) as exc:
-            failures.append(str(exc))
+            failures.append(exc)
             return 1
 
     @ReleaseFrame
@@ -699,7 +699,7 @@ def render(payload: dict[str, object]) -> None:
         if pointer:
             return pointer
         if failures:
-            raise RuntimeError(failures[-1])
+            raise _first_failure(failures)
         detail = library.osvp_error()
         raise RuntimeError((detail or b"SVP rendering failed").decode("utf-8", errors="replace"))
 
@@ -842,12 +842,27 @@ def render(payload: dict[str, object]) -> None:
             print(json.dumps({"source_cache": stream.statistics()}), file=sys.stderr, flush=True)
 
 
+def _first_failure(failures: list[Exception]) -> Exception:
+    """What a failed frame read stops the render with: a memory stop wins, since the reads that
+    fail after it only fail because of it."""
+    for failure in failures:
+        if isinstance(failure, MotionadeMemoryError):
+            return failure
+    return RuntimeError(str(failures[-1]))
+
+
 def main() -> None:
     try:
         payload = json.loads(Path(sys.argv[-1]).read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("SVP received an invalid job")
         render(payload)
+    except MotionadeMemoryError as exc:
+        traceback.print_exc()
+        # the system's words last, where the export's details read the log from
+        print(f"Memory stop: {exc.detail}", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(exc.exit_code)
     except BaseException:
         traceback.print_exc()
         sys.stderr.flush()

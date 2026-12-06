@@ -6,8 +6,14 @@ import pytest
 
 from tuck.motionade.resources import (
     GIB,
+    LOW_MEMORY,
+    MEMORY_UNREAD,
+    MEMORY_UNREAD_EXIT,
+    MIB,
     MIN_CACHE,
+    MemoryGuard,
     MemorySnapshot,
+    MotionadeMemoryError,
     ResourceBudget,
     describe_budget,
     device_bytes,
@@ -93,8 +99,37 @@ def test_commit_counts_the_graphics_buffers_at_one_and_a_half_times():
 
 
 def test_almost_no_free_memory_is_still_refused():
-    with pytest.raises(ValueError, match="Not enough available memory"):
+    with pytest.raises(MotionadeMemoryError) as refused:
         _plan(MemorySnapshot(GIB, 64 * GIB, 16 * GIB))
+    assert str(refused.value) == (
+        "Not enough memory left to start (1 GB, it needs 2 GB). Close other apps and try again."
+    )
+    assert "1.00 GiB memory, 64.00 GiB commit available" in refused.value.detail
+
+
+def test_the_refusal_names_the_lower_of_memory_and_commit_rounded_down():
+    with pytest.raises(MotionadeMemoryError, match=r"left to start \(1\.9 GB, it needs 2 GB\)"):
+        _plan(MemorySnapshot(64 * GIB, int(1.99 * GIB), 16 * GIB))
+
+
+def test_memory_running_low_stops_the_export_in_plain_words():
+    guard = MemoryGuard(snapshot=lambda: MemorySnapshot(100 * MIB, 8 * GIB, None))
+    for _ in range(2):
+        with pytest.raises(MotionadeMemoryError) as stopped:
+            guard.check()
+        assert str(stopped.value) == LOW_MEMORY
+        assert stopped.value.detail == "Available system memory fell below 256 MiB"
+
+
+def test_unreadable_memory_stops_the_export_with_its_own_exit_code():
+    def unreadable() -> MemorySnapshot:
+        raise OSError("counter missing")
+
+    with pytest.raises(MotionadeMemoryError) as stopped:
+        MemoryGuard(snapshot=unreadable).check()
+    assert str(stopped.value) == MEMORY_UNREAD
+    assert stopped.value.exit_code == MEMORY_UNREAD_EXIT
+    assert stopped.value.detail.endswith("counter missing")
 
 
 def test_the_log_line_names_what_was_short():

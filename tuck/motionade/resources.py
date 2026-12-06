@@ -40,6 +40,27 @@ DEVICE_MARGIN = Fraction(5, 4)
 # the buffers also count against commit, measured at up to 1.7 times their real size beside
 # the planned memory, so commit keeps one and a half times the estimate
 DEVICE_COMMIT = Fraction(3, 2)
+# the worker's exit codes for a memory stop, so the export can say so without its traceback
+LOW_MEMORY_EXIT = 17
+MEMORY_UNREAD_EXIT = 18
+LOW_MEMORY = "The computer ran low on memory. Close other apps and try again."
+MEMORY_UNREAD = "Couldn't check how much memory is free. Try again."
+
+
+class MotionadeMemoryError(ValueError):
+    """A memory failure in the Exports panel's words; `detail` keeps the system's words for Copy
+    details, and `exit_code` is what the worker exits with."""
+
+    def __init__(self, message: str, detail: str = "", exit_code: int = LOW_MEMORY_EXIT) -> None:
+        super().__init__(message)
+        self.detail = detail
+        self.exit_code = exit_code
+
+
+def _gigabytes(size: int) -> str:
+    # rounded down, so 1.97 GiB free never reads as the 2 GB it needs
+    tenths = max(0, size) * 10 // GIB
+    return f"{tenths // 10} GB" if tenths % 10 == 0 else f"{tenths / 10:.1f} GB"
 
 
 @dataclass(frozen=True)
@@ -114,7 +135,20 @@ def plan_resources(
         else snapshot.commit_headroom_bytes - SYSTEM_RESERVE
     )
     if host_limit <= 0 or (commit_limit is not None and commit_limit <= 0):
-        raise ValueError("Not enough available memory or system commit for motion rendering")
+        commit = snapshot.commit_headroom_bytes
+        left = (
+            snapshot.available_ram_bytes
+            if commit is None
+            else min(commit, snapshot.available_ram_bytes)
+        )
+        raise MotionadeMemoryError(
+            f"Not enough memory left to start ({_gigabytes(left)}, it needs "
+            f"{_gigabytes(SYSTEM_RESERVE)}). Close other apps and try again.",
+            "Not enough available memory or system commit for motion rendering: "
+            f"{snapshot.available_ram_bytes / GIB:.2f} GiB memory, "
+            + ("commit unknown" if commit is None else f"{commit / GIB:.2f} GiB commit")
+            + f" available, {SYSTEM_RESERVE / GIB:.2f} GiB needed",
+        )
     vram = None if cpu_only else snapshot.available_vram_bytes
     known = vram is not None
     # with no reading from the card, plan for 8 GiB, and never take that for a measured value
@@ -388,9 +422,9 @@ def read_memory_snapshot(*, query_vram: bool = True) -> MemorySnapshot:
 def ensure_headroom(snapshot: MemorySnapshot) -> None:
     """Stop source requests before external load exhausts the remaining host memory."""
     if snapshot.commit_headroom_bytes is not None and snapshot.commit_headroom_bytes < 256 * MIB:
-        raise ValueError("SVP stopped because available system commit fell below 256 MiB")
+        raise MotionadeMemoryError(LOW_MEMORY, "Available system commit fell below 256 MiB")
     if snapshot.available_ram_bytes < 256 * MIB:
-        raise ValueError("SVP stopped because available system memory fell below 256 MiB")
+        raise MotionadeMemoryError(LOW_MEMORY, "Available system memory fell below 256 MiB")
 
 
 class MemoryGuard:
@@ -418,7 +452,11 @@ class MemoryGuard:
             try:
                 snapshot = self._snapshot()
             except (OSError, KeyError, ValueError) as exc:
-                self._failure = ValueError("Could not read available system memory")
+                self._failure = MotionadeMemoryError(
+                    MEMORY_UNREAD,
+                    f"Could not read available system memory: {exc}",
+                    MEMORY_UNREAD_EXIT,
+                )
                 raise self._failure from exc
             try:
                 ensure_headroom(snapshot)

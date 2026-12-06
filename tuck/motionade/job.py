@@ -29,7 +29,12 @@ from .diagnostics import read_tail, save_failure
 from .direct_decode import HARDWARE_DECODERS, INTEL_DECODERS, DirectDecode
 from .engine import RUNTIME_ABI, find_engine
 from .resources import (
+    LOW_MEMORY,
+    LOW_MEMORY_EXIT,
+    MEMORY_UNREAD,
+    MEMORY_UNREAD_EXIT,
     MemorySnapshot,
+    MotionadeMemoryError,
     ResourceBudget,
     describe_budget,
     plan_resources,
@@ -338,6 +343,10 @@ def _finish_process(
                 process.wait(timeout=0.1)
             except subprocess.TimeoutExpired:
                 continue
+        if process.returncode == LOW_MEMORY_EXIT:
+            raise MotionadeMemoryError(LOW_MEMORY)
+        if process.returncode == MEMORY_UNREAD_EXIT:
+            raise MotionadeMemoryError(MEMORY_UNREAD, exit_code=MEMORY_UNREAD_EXIT)
         if process.returncode != 0:
             raise ValueError(
                 f"Motionade's {label} failed (exit code {process.returncode}). "
@@ -449,6 +458,10 @@ def _run_worker(
             if decode_log.is_file():
                 decode_detail = read_tail(decode_log, 600)
                 detail = f"{detail} {decode_detail}".strip()
+            if isinstance(exc, MotionadeMemoryError):
+                # the row says what happened; the worker's own words go to Copy details
+                exc.detail = detail
+                raise
             raise ValueError(f"{exc} {detail}".strip()) from exc
         # a numbered output is written in pieces; its first stands for them all
         written = output.with_name(output.name % 0) if "%" in output.name else output
