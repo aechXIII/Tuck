@@ -899,14 +899,14 @@ def test_keyframes_show_while_the_video_is_still_being_signed(media_tools, tmp_p
 
     path = create_source(media_tools, tmp_path / "source.mp4", duration=6)
     hashing, release = Event(), Event()
-    identity = service.index_identity
+    identity = service.quick_identity
 
     def slow_hash(source, cancel):
         hashing.set()
         assert release.wait(10)
         return identity(source, cancel)
 
-    monkeypatch.setattr(service, "index_identity", slow_hash)
+    monkeypatch.setattr(service, "quick_identity", slow_hash)
     cut_service = CutAnalysisService(
         scanner=lambda source, cancel, progress, known: analyzer()(
             source, cancel, progress, known, ffprobe=media_tools.ffprobe

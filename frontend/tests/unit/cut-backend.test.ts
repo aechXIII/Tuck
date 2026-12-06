@@ -70,7 +70,7 @@ test("cut previews keep the source container and carry unchecked notes and track
     assert.equal((await createTauriBackendClient(async () => ({data:{...plan,...broken}})).createPlan(request)).ok,false);
   }
 });
-test("cut previews of an MP4 accept the signature taken from its index", async () => {
+test("cut previews accept the signatures taken from an MP4's index or the file system", async () => {
   const plan = {
     operation:"cut",precision:"keyframes",container:"mp4",include_audio:true,
     output_path:"clip_cut.mp4",exported_duration:zero,estimated_bytes:1,
@@ -80,7 +80,11 @@ test("cut previews of an MP4 accept the signature taken from its index", async (
   };
   const request = {operation:"cut" as const,source:"clip.mp4",segments:[]};
   assert.ok((await createTauriBackendClient(async () => ({data:plan})).createPlan(request)).ok);
-  for (const signature of ["b".repeat(63),`other:${"b".repeat(64)}`,`mp4-index:${"B".repeat(64)}`]) {
+  for (const signature of [`file:${"c".repeat(64)}`,"d".repeat(64)]) {
+    const other = {...plan,source_identity:{...plan.source_identity,signature}};
+    assert.ok((await createTauriBackendClient(async () => ({data:other})).createPlan(request)).ok);
+  }
+  for (const signature of ["b".repeat(63),`other:${"b".repeat(64)}`,`mp4-index:${"B".repeat(64)}`,`file:${"b".repeat(63)}`]) {
     const broken = {...plan,source_identity:{...plan.source_identity,signature}};
     assert.equal((await createTauriBackendClient(async () => ({data:broken})).createPlan(request)).ok,false);
   }

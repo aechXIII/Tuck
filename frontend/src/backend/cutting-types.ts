@@ -300,7 +300,8 @@ export function isCutPlanPayload(value: unknown): value is CutPlanPayload {
     && typeof identity.mtime_ns === "string"
     && /^\d+$/.test(identity.mtime_ns)
     && typeof identity.signature === "string"
-    // an MP4 or MOV is signed by its index and says so (FINGERPRINT_PREFIX in mp4_index.py)
-    && /^(mp4-index:)?[a-f0-9]{64}$/.test(identity.signature)
+    // a signature not made by hashing every byte says how it was made: an MP4 or MOV's index
+    // (FINGERPRINT_PREFIX in mp4_index.py) or the file system's change record (change_record.py)
+    && /^(mp4-index:|file:)?[a-f0-9]{64}$/.test(identity.signature)
   );
 }

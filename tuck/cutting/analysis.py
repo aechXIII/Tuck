@@ -34,6 +34,7 @@ from ..models.cutting import (
     TrackPackets,
 )
 from ..request_work import RequestWork
+from .change_record import RECORD_PREFIX, change_signature
 from .mp4_index import FINGERPRINT_PREFIX, index_fingerprint, index_timeline
 from .timeline import (
     MAX_PACKETS,
@@ -111,15 +112,23 @@ def source_identity(
 ) -> SourceIdentity:
     """The video's size, time and signature, to tell whether it changed.
 
-    An MP4 or MOV is signed by what a cut plan depends on (`index_fingerprint`); anything else,
-    and any identity made by hashing every byte (`like`, from a plan saved before), is hashed
-    whole, so two signatures are always made the same way before they're compared.
+    An MP4 or MOV is signed by what a cut plan depends on (`index_fingerprint`), anything else
+    by the file system's change record (`change_signature`), and a video on a drive without one
+    is hashed whole. `like`, an identity from before, is made again the same way, so two
+    signatures are always made alike before they're compared.
     """
     resolved = _video_file(path)
     if like is None or like.signature.startswith(FINGERPRINT_PREFIX):
         identity = _index_identity(resolved, cancel)
         if identity is not None:
             return identity
+    if like is None or like.signature.startswith(RECORD_PREFIX):
+        identity = _record_identity(resolved)
+        if identity is not None:
+            return identity
+        if like is not None:
+            # it had a record before: it was just written, or is being written now
+            raise CutAnalysisError("source_changed", "The video changed. Read its keyframes again.")
     before = resolved.stat()
     # the signature hashes the list of piece hashes: the file is still read once, front to
     # back, but its pieces are hashed on several threads
@@ -493,9 +502,11 @@ def analyze_source(
     """Read the keyframes and packet timing of `path`.
 
     `identity`, when given, is what the video must still be. An MP4 or MOV is signed by its
-    index before the scan and again after it. Any other video is signed by the scan itself
-    (`SigningReader`), so its keyframes always belong to the bytes signed: signing it before
-    and after left an edit made during the scan and undone later paired with the wrong bytes.
+    index before the scan and again after it, and any other video by the file system's change
+    record, which moves on every write, so an edit made during the scan and undone later still
+    shows. A video on a drive without that record is signed by the scan itself
+    (`SigningReader`), so its keyframes always belong to the bytes signed: hashing it before
+    and after left such an edit paired with the wrong bytes.
     """
     check_cancel(cancel)
     binary = ffprobe or find_ffprobe()
@@ -507,10 +518,12 @@ def analyze_source(
         # ffprobe runs as its own process, so the track list is read while the packets are
         inventory = pool.submit(read_inventory, resolved, cancel, binary)
         try:
-            if identity is None or identity.signature.startswith(FINGERPRINT_PREFIX):
-                expected = identity or index_identity(resolved, cancel)
-            else:
+            if identity is None:
+                expected = quick_identity(resolved, cancel)
+            elif is_hashed(identity):
                 expected = None
+            else:
+                expected = identity
             if expected is None:
                 scanned, signed = _signed_scan(resolved, cancel, on_progress, max_packets)
                 if identity is not None and signed != identity:
@@ -537,9 +550,24 @@ def analyze_source(
     return _analysis(identity, streams, version, timeline, unverified, issues, on_progress)
 
 
-def index_identity(path: Path, cancel: Event) -> SourceIdentity | None:
-    """The identity of an MP4 or MOV, signed by its index; None for a video the scan signs."""
-    return _index_identity(_video_file(path), cancel)
+def quick_identity(path: Path, cancel: Event) -> SourceIdentity | None:
+    """The identity of a video signed without reading all of it: an MP4 or MOV by its index,
+    anything else by the file system's change record. None for a video the scan signs."""
+    resolved = _video_file(path)
+    return _index_identity(resolved, cancel) or _record_identity(resolved)
+
+
+def is_hashed(identity: SourceIdentity) -> bool:
+    """Whether the identity was made by hashing every byte of the video."""
+    return not identity.signature.startswith((FINGERPRINT_PREFIX, RECORD_PREFIX))
+
+
+def _record_identity(resolved: Path) -> SourceIdentity | None:
+    signature = change_signature(resolved)
+    if signature is None:
+        return None
+    stat = resolved.stat()
+    return SourceIdentity(str(resolved), stat.st_size, stat.st_mtime_ns, signature)
 
 
 def _index_identity(resolved: Path, cancel: Event) -> SourceIdentity | None:

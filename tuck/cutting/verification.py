@@ -621,7 +621,7 @@ def verify_cut_output(
     binary = ffprobe or find_ffprobe()
     if not binary:
         raise _failed("FFprobe is not available.")
-    # without an analysis the source is hashed here; otherwise the caller hashed it already
+    # without an analysis the source is checked here; otherwise the caller checked it already
     analysis = analysis or prepare_cut(plan, cancel, binary)
     check_source_unchanged(plan)
     try:
@@ -642,7 +642,8 @@ def verify_cut_output(
             frames = _verify_boundaries(plan, output, analysis, cancel, shift)
     except FFmpegError as exc:
         raise _failed(f"the media could not be read ({exc}).") from exc
-    # hash every byte again: an edit that keeps the size and time must still stop publishing
+    # sign the source again: an edit during the copy that keeps the size and time must still
+    # stop publishing
     validate_cut_source(plan, cancel)
     return CutVerification(video, audio, frames)
 

@@ -25,15 +25,15 @@ from .analysis import (
     ProgressCallback,
     analysis_version,
     analyze_source,
-    index_identity,
+    is_hashed,
     preview_keyframes,
+    quick_identity,
 )
-from .mp4_index import FINGERPRINT_PREFIX
 from .planner import CutPlanChanged, plan_cut
 from .timeline import MAX_PACKETS
 
-# the scanner is given an MP4's identity, just signed from its index; any other video is signed
-# by the scan itself
+# the scanner is given the identity just signed from an MP4's index or the file system's change
+# record; a video with neither is signed by the scan itself
 Scanner = Callable[[Path, Event, ProgressCallback, SourceIdentity | None], CutAnalysis]
 # shows keyframes before the checked scan has them; nothing it finds is used to plan. The
 # checked scan starts once it calls the last argument or returns.
@@ -227,9 +227,10 @@ class CutAnalysisService:
         )
 
     def plan_for_export(self, request: CutRequest, fingerprint: str) -> CutPlan:
-        # result() turns away a video whose size or time changed; every byte is hashed again
-        # when the export starts (validate_cut_source), so hashing here too only made adding a
-        # long recording to Exports slow, and could run past the request's time limit
+        # result() turns away a video whose size or time changed; the source is signed again
+        # when the export starts (validate_cut_source), which may mean hashing every byte, so
+        # doing it here too only made adding a long recording to Exports slow, and could run
+        # past the request's time limit
         analysis = self.result(Path(request.source))
         current = plan_cut(request, analysis)
         if current.fingerprint != fingerprint:
@@ -280,13 +281,13 @@ class CutAnalysisService:
                 return self._cache.get((known, version))
             # a video the scan signs is found by its size and time: reading every byte to look
             # it up was half the work again. One edited while keeping both is turned away when
-            # the export signs every byte
+            # the export hashes every byte
             for (identity, kept), analysis in reversed(self._cache.items()):
                 if (
                     kept == version
                     and identity.path == str(path)
                     and (identity.size, identity.mtime_ns) == (stat.st_size, stat.st_mtime_ns)
-                    and not identity.signature.startswith(FINGERPRINT_PREFIX)
+                    and is_hashed(identity)
                 ):
                     return analysis
             return None
@@ -353,7 +354,7 @@ class CutAnalysisService:
             released.wait()
             try:
                 version = self._version()
-                known = index_identity(work.path, work.cancel)
+                known = quick_identity(work.path, work.cancel)
                 result = None if work.again else self._cached(work.path, known, version)
                 if result is None:
                     result = self._scanner(work.path, work.cancel, progress, known)

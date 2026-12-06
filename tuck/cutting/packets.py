@@ -65,7 +65,7 @@ def prepare_cut(
     source, output = Path(plan.identity.path), Path(plan.output_path)
     if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
         raise CutAnalysisError("invalid_output", "Choose an output name different from the source.")
-    # the identity check above hashed every byte, so an analysis of the same bytes still holds
+    # the identity check above found the bytes unchanged, so an analysis of them still holds
     analysis = plan.analysis if reuse_analysis else None
     if analysis is None or analysis.identity != plan.identity:
         analysis = analyze_source(source, cancel, lambda _: None, plan.identity, ffprobe=ffprobe)
